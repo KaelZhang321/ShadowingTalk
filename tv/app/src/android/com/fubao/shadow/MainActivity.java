@@ -176,7 +176,7 @@ public final class MainActivity extends Activity implements Ui.Host {
         ensureRecognizer();
         try { sr.cancel(); } catch (Exception ignored) { }
         Intent it = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
-        it.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, mode == null ? RecognizerIntent.LANGUAGE_MODEL_FREE_FORM : RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+        it.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
         it.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
         it.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3);
         it.putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, getPackageName());
@@ -272,6 +272,12 @@ public final class MainActivity extends Activity implements Ui.Host {
             case KeyEvent.KEYCODE_V: return "v";        // 语音指令浮层（应用内快捷键，避免系统拦截 231）
             case KeyEvent.KEYCODE_MENU: return "menu";  // 跟读主屏「更多」二级菜单
             case KeyEvent.KEYCODE_SEARCH: return "v";
+            // 电视遥控器原生媒体键：跟读与泛听时直接可用，无需先找到屏幕胶囊
+            case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE: return "playpause";
+            case KeyEvent.KEYCODE_MEDIA_PLAY: return "play";
+            case KeyEvent.KEYCODE_MEDIA_PAUSE: return "pause";
+            case KeyEvent.KEYCODE_MEDIA_FAST_FORWARD: return "ff";
+            case KeyEvent.KEYCODE_MEDIA_REWIND: return "rewind";
             case 231: /* KEYCODE_VOICE_ASSIST / 遥控器麦克风键（部分机型系统会拦截为 assist） */
             case KeyEvent.KEYCODE_ASSIST: return "voice";
             case KeyEvent.KEYCODE_0: case KeyEvent.KEYCODE_NUMPAD_0: return "0";
@@ -293,7 +299,8 @@ public final class MainActivity extends Activity implements Ui.Host {
         String k = mapKey(keyCode);
         if (k == null) return super.onKeyDown(keyCode, event);
         boolean oneShot = "ok".equals(k) || "back".equals(k) || "t".equals(k) || "m".equals(k) || "voice".equals(k)
-                || "v".equals(k) || "menu".equals(k)
+                || "v".equals(k) || "menu".equals(k) || "playpause".equals(k) || "play".equals(k) || "pause".equals(k)
+                || "ff".equals(k) || "rewind".equals(k)
                 || (k.length() == 1 && Character.isDigit(k.charAt(0)));
         if (oneShot && event.getRepeatCount() > 0) return true;
         if (ui != null) ui.onKey(k);

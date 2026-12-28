@@ -22,6 +22,7 @@ import com.fubao.shadow.core.ReviewQueue;
 import com.fubao.shadow.core.ShadowScore;
 import com.fubao.shadow.core.Shelf;
 import com.fubao.shadow.core.Steps;
+import com.fubao.shadow.core.TvNav;
 import com.fubao.shadow.core.VocabBook;
 import com.fubao.shadow.core.VoiceCommands;
 import com.fubao.shadow.core.WordResolver;
@@ -80,6 +81,13 @@ public final class Ui {
     public int viewW = 1920, viewH = 1080;
     public float scaleX = 1f, scaleY = 1f;
     public final List<Node> nodes = new ArrayList<Node>();
+    public int nodesEpoch = 0;                       // 每次 Pages.draw 重建节点后自增，驱动 traceState 汇总缓存
+    private long cachedNodesEpoch = -1;
+    private String cachedNaJson = "[]", cachedNacJson = "{}";
+    public final TvNav tvNav = new TvNav();
+    // 返回列表页时延迟到下一帧节点重建后再恢复的焦点（action + data）与滚动位置
+    private String pendingFocusAction = null, pendingFocusData = null;
+    private int pendingFocusScroll = 0;
     public int foc = 0;
     public final int[] vpPage = new int[2], vpWord = new int[2], vpAi = new int[2];
     public int pageScroll = 0, pageMaxScroll = 0, wordScroll = 0, wordMaxScroll = 0, aiScroll = 0, aiMaxScroll = 0;
@@ -248,8 +256,9 @@ public final class Ui {
 
     // ---------------------------------------------------------------- 服务地址配置（双端形态：无电脑 / 无 adb）
 
-    /** 设置页按 8 打开服务地址配置浮层。 */
+    /** 打开服务地址配置浮层（设置页可见按钮「服务地址与连接」或按 8）。 */
     public void openServerSetup() {
+        closeAllModals();
         serverSetupOpen = true; serverSetupEditing = false; serverSetupInput = ""; serverSetupMsg = "";
         foc = 0;
         host.invalidate(); traceState();
@@ -431,6 +440,12 @@ public final class Ui {
 
     public void show(String p) {
         if (p == null) return;
+        final String prevPage = cur;
+        if ("shelf".equals(prevPage) && !"shelf".equals(p)) {
+            Node sf = nodeAt(foc);
+            tvNav.saveShelfPos(pageScroll, sf == null ? "" : sf.action, sf == null ? "" : sf.data);
+        }
+        if (!"home".equals(p)) tvNav.resetExitConfirm();
         boolean wasPractice = "practice".equals(cur);
         boolean wasListen = "listen".equals(cur);
         if ("practice".equals(p)) epoch++;
@@ -457,6 +472,7 @@ public final class Ui {
         stopRecPlayer();
         oneShotUntil = 0;
         if ("practice".equals(p)) {
+            if (!wasPractice) tvNav.noteEnterPractice(prevPage);
             ensureSec();
             P.resetForStep();
             P.cc = Steps.CC[P.step];
@@ -504,9 +520,31 @@ public final class Ui {
             foc = userLevel >= 1 ? clamp(userLevel - 1, 0, 2) : 0;
         } else if ("review".equals(p)) {
             foc = 0;
+        } else if ("shelf".equals(p) && tvNav.shouldRestoreShelfFrom(prevPage)) {
+            // 从课程子页返回语料册：下一帧节点建好后恢复到离开前的滚动与焦点卡片
+            pendingFocusScroll = tvNav.shelfScroll();
+            pendingFocusAction = tvNav.shelfAction();
+            pendingFocusData = tvNav.shelfData();
+            pageScroll = pendingFocusScroll;
         }
         host.invalidate();
         traceState();
+    }
+
+    /** 由 Pages.draw 在节点重建后调用：把延迟恢复的焦点卡片定位到节点列表并确保可见。 */
+    public void applyPendingFocus(List<Node> list) {
+        if (pendingFocusAction == null) return;
+        String wantA = pendingFocusAction, wantD = pendingFocusData;
+        pendingFocusAction = null; pendingFocusData = null;
+        pageScroll = Math.max(0, pendingFocusScroll);
+        for (int i = 0; i < list.size(); i++) {
+            Node n = list.get(i);
+            if (wantA.equals(n.action) && (wantD.length() == 0 || wantD.equals(n.data))) {
+                foc = i;
+                ensureVisible(n);
+                break;
+            }
+        }
     }
 
     private void initHardChecked() {
@@ -516,9 +554,6 @@ public final class Ui {
         hardChecked = new boolean[shown];
         for (int i = 0; i < shown && i < 3; i++) hardChecked[i] = true;
     }
-
-    @SuppressWarnings("unused")
-    private static void unused() { }
 
     public List<HardItem> hardItems() {
         List<HardItem> out = new ArrayList<HardItem>();
@@ -546,8 +581,34 @@ public final class Ui {
         }
     }
 
+    /** 当前顶层浮层名称（唯一事实源；word 之上再开 ai 时返回 ai）。 */
+    public String modalName() {
+        return serverSetupOpen ? "server" : voiceOpen ? "voice" : menuOpen ? "menu" : aiOpen ? "ai" : wordOpen ? "word" : loopOpen ? "loop" : "";
+    }
+
     public boolean anyModal() {
-        return wordOpen || aiOpen || loopOpen || menuOpen || voiceOpen || serverSetupOpen;
+        return modalName().length() > 0;
+    }
+
+    /**
+     * 返回键统一先关最上层浮层：返回 true 表示本次返回已被浮层消费。
+     * 收敛原先散落在 handleBack / onKey 中的两段重复 serverSetup 特判。
+     */
+    private boolean closeTopModal() {
+        if (serverSetupOpen) {
+            if (serverSetupEditing) { serverSetupEditing = false; serverSetupMsg = ""; host.invalidate(); traceState(); }
+            else { serverSetupOpen = false; host.invalidate(); traceState(); }
+            return true;
+        }
+        if (voiceOpen) { closeVoice(); return true; }
+        if (menuOpen) { closeMenu(); return true; }
+        if (aiOpen) {
+            if (aiShowPrompt) { aiShowPrompt = false; aiScroll = 0; toast("返回解析"); host.invalidate(); traceState(); return true; }
+            closeAi(); return true;
+        }
+        if (wordOpen) { closeWord(); return true; }
+        if (loopOpen) { closeLoop(); return true; }
+        return false;
     }
 
     // ---------------------------------------------------------------- 音频流
@@ -596,30 +657,27 @@ public final class Ui {
                         onPlayerCompleted();
                     }
                     @Override public void onError(int token, String msg) {
-                        if (myReq != streamReq) return;
-                        streamPreparing = false; streamReady = false; streamFailed = true; streamErr = msg;
-                        Model.Video cv = corpus != null ? corpus.byId(vid) : curVideo;
-                        streamAudioUnavailable = cv != null && !cv.audioPlayable;
-                        streamErrorCount++; lastNetErr = "stream: " + msg;
-                        P.playing = false; P.paused = false;
-                        if ("listen".equals(cur)) { listenOn = false; listenPaused = false; listenFocusPause(); }
-                        toast(streamAudioUnavailable ? "本课程暂无音频源 · 可换一门可播放课程" : "在线流播放出错 · 按 OK 重试");
-                        host.invalidate(); traceState();
+                        handleStreamError(myReq, vid, msg, false);
                     }
                 });
             }
             @Override public void fail(String err) {
-                if (myReq != streamReq) return;
-                streamPreparing = false; streamReady = false; streamFailed = true; streamErr = err;
-                Model.Video cv = corpus != null ? corpus.byId(vid) : curVideo;
-                streamAudioUnavailable = OnlineApi.isAudioUnavailable(err) || (cv != null && !cv.audioPlayable);
-                streamErrorCount++; lastNetErr = "stream: " + err;
-                P.playing = false; P.paused = false;
-                if ("listen".equals(cur)) { listenOn = false; listenPaused = false; listenFocusPause(); }
-                toast(streamAudioUnavailable ? "本课程暂无音频源 · 可换一门可播放课程" : "在线取流失败 · 按 OK 重试");
-                host.invalidate(); traceState();
+                handleStreamError(myReq, vid, err, true);
             }
         });
+    }
+
+    /** 取流失败 / 播放器错误的统一收尾（原先 onError 与 fail 各写一份，字段与 toast 文案不一致）。 */
+    private void handleStreamError(int myReq, String vid, String err, boolean fromFetch) {
+        if (myReq != streamReq) return;
+        streamPreparing = false; streamReady = false; streamFailed = true; streamErr = err;
+        Model.Video cv = corpus != null ? corpus.byId(vid) : curVideo;
+        streamAudioUnavailable = (fromFetch && OnlineApi.isAudioUnavailable(err)) || (cv != null && !cv.audioPlayable);
+        streamErrorCount++; lastNetErr = "stream: " + err;
+        P.playing = false; P.paused = false;
+        if ("listen".equals(cur)) { listenOn = false; listenPaused = false; listenFocusPause(); }
+        toast(streamAudioUnavailable ? "本课程暂无音频源 · 可换一门可播放课程" : (fromFetch ? "在线取流失败 · 点「重试」或换一门课" : "音频播放中断 · 点「重试」恢复"));
+        host.invalidate(); traceState();
     }
 
     private void onPlayerCompleted() {
@@ -1409,8 +1467,9 @@ public final class Ui {
         WordResolver.WordInfo info = WordResolver.resolve(deck, raw);
         if (info.raw.isEmpty()) return;
         if (ctx == null) ctx = QuoteFinder.find(deck, corpus, curVideo, secIdx, info.raw);
+        closeAllModals();
         wordInfo = info; wordCtx = ctx; wordKey = info.key != null ? info.key : info.raw; wordFrom = from;
-        wordOpen = true; aiOpen = false; aiShowPrompt = false; menuOpen = false; loopOpen = false;
+        wordOpen = true;
         wordScroll = 0; aiScroll = 0; foc = 0;
         host.invalidate(); traceState();
     }
@@ -1512,7 +1571,8 @@ public final class Ui {
 
     public void openLoop() {
         if (loopOpen) return;
-        menuOpen = false; loopOpen = true; foc = 0;
+        closeAllModals();
+        loopOpen = true; foc = 0;
         host.invalidate(); traceState();
     }
 
@@ -1529,7 +1589,7 @@ public final class Ui {
     public void openMenu() {
         if (!"practice".equals(cur)) return;
         if (menuOpen) return;
-        wordOpen = false; aiOpen = false; loopOpen = false;
+        closeAllModals();
         menuOpen = true; foc = 0;
         traceEvt("menu_open");
         host.invalidate(); traceState();
@@ -1544,14 +1604,16 @@ public final class Ui {
     public void menuItem(String key) {
         if (key == null) return;
         traceEvt("menu_item\",\"key\":\"" + esc(key) + "\"");
-        if ("cc".equals(key)) { menuOpen = false; toggleCC(); foc = 1; host.invalidate(); traceState(); }
-        else if ("speed".equals(key)) { menuOpen = false; toggleSpeed(); foc = 1; host.invalidate(); traceState(); }
-        else if ("word".equals(key)) { menuOpen = false; foc = 1; enterWordMode(); }
-        else if ("aiSent".equals(key)) { menuOpen = false; openAi("sent"); }
-        else if ("loop".equals(key)) { menuOpen = false; openLoop(); }
-        else if ("voice".equals(key)) { menuOpen = false; openVoice(); }
-        else if ("hard".equals(key)) { menuOpen = false; initHardChecked(); show("hard"); }
-        else if ("quick".equals(key)) { menuOpen = false; foc = 1; toggleQuickMode(); }
+        menuOpen = false;
+        if ("cc".equals(key)) { toggleCC(); foc = 1; }
+        else if ("speed".equals(key)) { toggleSpeed(); foc = 1; }
+        else if ("word".equals(key)) { foc = 1; enterWordMode(); return; }
+        else if ("aiSent".equals(key)) { openAi("sent"); return; }
+        else if ("loop".equals(key)) { openLoop(); return; }
+        else if ("voice".equals(key)) { openVoice(); return; }
+        else if ("hard".equals(key)) { initHardChecked(); show("hard"); return; }
+        else if ("quick".equals(key)) { foc = 1; toggleQuickMode(); return; }
+        host.invalidate(); traceState();
     }
 
     public void stepLoop(String key, int d) {
@@ -1805,7 +1867,7 @@ public final class Ui {
         if (busyMsg != null || isLoading()) return;
         if (P.recording) { toast("录音中 · 先按 OK 结束录音再用语音指令"); return; }
         if (voiceOpen) return;
-        wordOpen = false; aiOpen = false; loopOpen = false; menuOpen = false;
+        closeAllModals();
         pendingVoice = null;
         voiceOpen = true; voiceListening = true; voiceText = ""; voicePartial = ""; voiceErr = ""; voiceSay = ""; foc = 0;
         voiceTries++;
@@ -2434,12 +2496,31 @@ public final class Ui {
 
     public void onKey(String k) {
         if (busyMsg != null) return;
+        // 电视遥控器原生媒体键（▶/⏸、⏪、⏩）：跟读页直接控制播放/切句，浮层打开时不穿透到底层
+        if ("playpause".equals(k) || "play".equals(k) || "pause".equals(k)) {
+            if (!anyModal()) {
+                if ("practice".equals(cur)) {
+                    if ("play".equals(k) && (P.recording || (P.playing && !P.paused))) return;
+                    if ("pause".equals(k) && !(P.playing && !P.paused) && !P.recording) return;
+                    togglePlay();
+                } else if ("listen".equals(cur)) toggleListen();
+            }
+            host.invalidate(); traceState(); return;
+        }
+        if ("ff".equals(k) || "rewind".equals(k)) {
+            if (!anyModal() && "practice".equals(cur) && !wordMode) {
+                if ("ff".equals(k)) nextSent(); else prevSent();
+            }
+            host.invalidate(); traceState(); return;
+        }
         if ("voice".equals(k) || "v".equals(k)) {
+            if (serverSetupOpen) return;
             if (voiceOpen) closeVoice(); else openVoice();
             host.invalidate(); traceState();
             return;
         }
         if ("menu".equals(k)) {
+            if (serverSetupOpen) return;
             if (menuOpen) closeMenu();
             else if (!anyModal() && "practice".equals(cur)) openMenu();
             host.invalidate(); traceState();
@@ -2463,7 +2544,12 @@ public final class Ui {
             if (isLoading()) return;
             int d = k.charAt(0) - '0';
             if ("settings".equals(cur) && d == 8) { openServerSetup(); return; }
-            String p = d == 0 ? PAGES[9] : PAGES[d - 1];
+            // 数字快捷键只保留 5 个有意义的导航：1 首页 / 2 语料册 / 5 继续跟读 / 9 学习记录 / 0 设置；
+            // 跟读与泛听播放中屏蔽，防止误触打断。旧 3/4/6/7/8 跳进 video/section/hard/compare/summary
+            // 无上下文，且 8 跳小结会直接把未练小节标记为已完成并写盘，已移除。
+            if ("practice".equals(cur) || "listen".equals(cur)) return;
+            String p = d == 0 ? "settings" : d == 1 ? "home" : d == 2 ? "shelf" : d == 5 ? "practice" : d == 9 ? "stats" : null;
+            if (p == null) return;
             closeAllModals();
             shadowPending = false;
             navigate(p);
@@ -2483,6 +2569,7 @@ public final class Ui {
             return;
         }
         if ("t".equals(k)) {
+            if (serverSetupOpen) return;
             if (loopOpen) closeLoop();
             else if (!aiOpen && !wordOpen && !menuOpen && !voiceOpen) openLoop();
             host.invalidate(); traceState();
@@ -2582,28 +2669,23 @@ public final class Ui {
     }
 
     private void handleBack() {
-        if (serverSetupOpen) {
-            if (serverSetupEditing) { serverSetupEditing = false; serverSetupMsg = ""; }
-            else serverSetupOpen = false;
-            return;
-        }
-        if (voiceOpen) { closeVoice(); return; }
-        if (menuOpen) { closeMenu(); return; }
-        if (aiOpen) {
-            if (aiShowPrompt) { aiShowPrompt = false; aiScroll = 0; toast("返回解析"); host.invalidate(); traceState(); return; }
-            closeAi(); return;
-        }
-        if (wordOpen) { closeWord(); return; }
-        if (loopOpen) { closeLoop(); return; }
+        if (closeTopModal()) return;
         if ("practice".equals(cur) && wordMode) { exitWordMode(); return; }
         if ("practice".equals(cur)) {
             if (P.recording) { finishRecording(); return; }
             shadowPending = false;
-            saveLast(); show("section"); return;
+            saveLast();
+            show(tvNav.backFromPractice());   // 1 次返回回到真实来源（语料册原卡片位置 / 句子清单 / 视频地图）
+            return;
         }
         if ("section".equals(cur)) { show("video"); return; }
         if ("video".equals(cur)) { show("shelf"); return; }
-        if ("home".equals(cur)) { host.exitApp(); return; }
+        if ("home".equals(cur)) {
+            // 电视规范防误触退出：2.5 秒内连按两次返回才退出
+            if (tvNav.shouldExitHome(now())) host.exitApp();
+            else { toast("再按一次 ‹返回› 退出鹦鹉跟读"); host.invalidate(); traceState(); }
+            return;
+        }
         if ("shelf".equals(cur)) { show("home"); return; }
         if ("hard".equals(cur) || "compare".equals(cur)) { show("practice"); return; }
         if ("review".equals(cur) || "listen".equals(cur) || "level".equals(cur)) { show("home"); return; }
@@ -2658,6 +2740,7 @@ public final class Ui {
             case "words": show("words"); break;
             case "stats": show("stats"); break;
             case "settings": show("settings"); break;
+            case "serverSetup": openServerSetup(); break;
             case "home": show("home"); break;
             case "openReal": {
                 Model.Video v = corpus == null ? null : corpus.byId(e.data);
@@ -2865,7 +2948,8 @@ public final class Ui {
                     + " recOk=" + (lastRec != null && lastRec.ok) + " recMs=" + (lastRec != null ? lastRec.durMs : 0)
                     + " shadow=" + (shadowPending ? 1 : 0) + " recPurpose=" + recPurpose + " score=" + (lastScore == null ? -1 : lastScore.total)
                     + " quick=" + (P.quick ? 1 : 0) + " stepNo=" + P.stepNo() + "/" + P.stepTotal() + " stepName=" + stepLabel(P.step)
-                    + " audioPlayable=" + (curVideo == null || curVideo.audioPlayable) + " audioWarn=" + (showAudioBanner() ? 1 : 0);
+                    + " audioPlayable=" + (curVideo == null || curVideo.audioPlayable) + " audioWarn=" + (showAudioBanner() ? 1 : 0)
+                    + " origin=" + tvNav.backFromPractice();
             case "hard": return "items=" + hardCount + " checked=" + hardCheckedCount();
             case "compare": return "recOk=" + (lastRec != null && lastRec.ok) + " recMs=" + (lastRec != null ? lastRec.durMs : 0)
                     + " onsetMs=" + (lastRec != null ? lastRec.onsetMs : -1) + " pauseRatio=" + (lastRec != null ? String.format(java.util.Locale.US, "%.2f", lastRec.pauseRatio) : "0")
@@ -2927,24 +3011,29 @@ public final class Ui {
         b.append("STATE {\"page\":\"").append(esc(cur)).append("\",\"foc\":").append(foc).append(",\"n\":").append(nodes.size());
         Node f = nodeAt(foc);
         b.append(",\"fl\":\"").append(esc(f == null ? "" : f.label)).append("\",\"fa\":\"").append(esc(f == null ? "" : f.action)).append("\"");
-        b.append(",\"na\":[");
-        for (int i = 0; i < nodes.size() && i < 160; i++) { if (i > 0) b.append(','); b.append('"').append(esc(nodes.get(i).action)).append('"'); }
-        b.append("]");
-        // v1.4：按 action 汇总计数（na 受 logcat 单行长度限制只取前 160 项，全站语料数千节点时不够用）
-        b.append(",\"nac\":{");
-        java.util.LinkedHashMap<String, Integer> nm = new java.util.LinkedHashMap<String, Integer>();
-        for (int i = 0; i < nodes.size(); i++) {
-            String a = nodes.get(i).action;
-            Integer c = nm.get(a);
-            nm.put(a, c == null ? 1 : c + 1);
+        if (cachedNodesEpoch != nodesEpoch) {
+            StringBuilder nb = new StringBuilder(1024), nc = new StringBuilder(512);
+            nb.append('['); nc.append('{');
+            for (int i = 0; i < nodes.size() && i < 160; i++) { if (i > 0) nb.append(','); nb.append('"').append(esc(nodes.get(i).action)).append('"'); }
+            nb.append(']');
+            java.util.LinkedHashMap<String, Integer> nm = new java.util.LinkedHashMap<String, Integer>();
+            for (int i = 0; i < nodes.size(); i++) {
+                String a = nodes.get(i).action;
+                Integer c = nm.get(a);
+                nm.put(a, c == null ? 1 : c + 1);
+            }
+            boolean firstNa = true;
+            for (java.util.Map.Entry<String, Integer> en : nm.entrySet()) {
+                if (!firstNa) nc.append(',');
+                firstNa = false;
+                nc.append('"').append(esc(en.getKey())).append("\":").append(en.getValue());
+            }
+            nc.append('}');
+            cachedNaJson = nb.toString(); cachedNacJson = nc.toString(); cachedNodesEpoch = nodesEpoch;
         }
-        boolean firstNa = true;
-        for (java.util.Map.Entry<String, Integer> en : nm.entrySet()) {
-            if (!firstNa) b.append(',');
-            firstNa = false;
-            b.append('"').append(esc(en.getKey())).append("\":").append(en.getValue());
-        }
-        b.append("},\"modal\":\"").append(voiceOpen ? "voice" : menuOpen ? "menu" : aiOpen ? "ai" : wordOpen ? "word" : loopOpen ? "loop" : "").append("\"");
+        b.append(",\"na\":").append(cachedNaJson);
+        b.append(",\"nac\":").append(cachedNacJson);
+        b.append(",\"modal\":\"").append(modalName()).append("\"");
         b.append(",\"menu\":").append(menuOpen).append(",\"voice\":").append(voiceOpen).append(",\"listening\":").append(voiceListening);
         b.append(",\"voiceText\":\"").append(esc(voiceText)).append("\",\"voiceErr\":\"").append(esc(voiceErr)).append("\"");
         b.append(",\"score\":").append(lastScore == null ? -1 : lastScore.total).append(",\"scoreValid\":").append(lastScore != null && lastScore.valid);

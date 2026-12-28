@@ -26,6 +26,16 @@ public final class Kit {
     private final RectF r = new RectF();
     private final Path path = new Path();
     private final Path iconPath = new Path();
+    private final Paint.FontMetrics fm = new Paint.FontMetrics();
+    private final TextPaint ellPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+
+    // 绘制热点缓存：电视低端主线程上避免每帧重复 measure/ellipsize/StaticLayout/LinearGradient 分配
+    private final android.util.LruCache<String, String> ellCache = new android.util.LruCache<String, String>(256);
+    private final android.util.LruCache<String, StaticLayout> layoutCache = new android.util.LruCache<String, StaticLayout>(96);
+    private static final int GRAD_CACHE_N = 12;
+    private final LinearGradient[] gradCache = new LinearGradient[GRAD_CACHE_N];
+    private final String[] gradKeys = new String[GRAD_CACHE_N];
+    private int gradCursor = 0;
 
     public void use(Canvas canvas) { this.c = canvas; }
 
@@ -38,10 +48,24 @@ public final class Kit {
         c.drawRoundRect(rect(x, y, w, h), rad, rad, p);
     }
 
+    private LinearGradient cachedGrad(float x, float y, float w, float h, int c1, int c2, boolean horizontal, String tag) {
+        String key = tag + '|' + (int) (x * 4) + ',' + (int) (y * 4) + ',' + (int) (w * 4) + ',' + (int) (h * 4)
+                + ',' + c1 + ',' + c2 + ',' + (horizontal ? 1 : 0);
+        for (int i = 0; i < GRAD_CACHE_N; i++) {
+            if (key.equals(gradKeys[i])) return gradCache[i];
+        }
+        LinearGradient g = tag.equals("h")
+                ? new LinearGradient(x, y, horizontal ? x + w : x, horizontal ? y : y + h, c1, c2, Shader.TileMode.CLAMP)
+                : new LinearGradient(x, y, x + w, y + h, new int[]{c1, c2}, null, Shader.TileMode.CLAMP);
+        gradKeys[gradCursor] = key; gradCache[gradCursor] = g;
+        gradCursor = (gradCursor + 1) % GRAD_CACHE_N;
+        return g;
+    }
+
     public void gradRound(float x, float y, float w, float h, float rad, int c1, int c2, boolean horizontal) {
         p.setStyle(Paint.Style.FILL);
         p.setColor(0xFFFFFFFF); // 清掉上一次 setColor 残留的 alpha（否则渐变会被半透明调制变暗）
-        p.setShader(new LinearGradient(x, y, horizontal ? x + w : x, horizontal ? y : y + h, c1, c2, Shader.TileMode.CLAMP));
+        p.setShader(cachedGrad(x, y, w, h, c1, c2, horizontal, "h"));
         c.drawRoundRect(rect(x, y, w, h), rad, rad, p);
         p.setShader(null);
     }
@@ -49,7 +73,18 @@ public final class Kit {
     public void fillRoundGrad(float x, float y, float w, float h, float rad, int[] colors) {
         p.setStyle(Paint.Style.FILL);
         p.setColor(0xFFFFFFFF);
-        p.setShader(new LinearGradient(x, y, x + w, y + h, colors, null, Shader.TileMode.CLAMP));
+        String key = "m|" + (int) (x * 4) + ',' + (int) (y * 4) + ',' + (int) (w * 4) + ',' + (int) (h * 4)
+                + ',' + java.util.Arrays.hashCode(colors);
+        LinearGradient g = null;
+        for (int i = 0; i < GRAD_CACHE_N; i++) {
+            if (key.equals(gradKeys[i])) { g = gradCache[i]; break; }
+        }
+        if (g == null) {
+            g = new LinearGradient(x, y, x + w, y + h, colors, null, Shader.TileMode.CLAMP);
+            gradKeys[gradCursor] = key; gradCache[gradCursor] = g;
+            gradCursor = (gradCursor + 1) % GRAD_CACHE_N;
+        }
+        p.setShader(g);
         c.drawRoundRect(rect(x, y, w, h), rad, rad, p);
         p.setShader(null);
     }
@@ -118,7 +153,7 @@ public final class Kit {
     public float textL(String s, float x, float cy, float size, int color, boolean bold) {
         if (s == null || s.isEmpty()) return 0;
         setupText(size, color, bold, null);
-        Paint.FontMetrics fm = tp.getFontMetrics();
+        tp.getFontMetrics(fm);
         float y = cy - (fm.ascent + fm.descent) / 2f;
         c.drawText(s, x, y, tp);
         return tp.measureText(s);
@@ -144,21 +179,29 @@ public final class Kit {
 
     public float baselineIn(float top, float h, float size, boolean bold) {
         setupText(size, 0, bold, null);
-        Paint.FontMetrics fm = tp.getFontMetrics();
+        tp.getFontMetrics(fm);
         return top + (h - (fm.descent - fm.ascent)) / 2f - fm.ascent;
     }
 
-    /** 单行省略（超宽截断加 …）。 */
+    /** 单行省略（超宽截断加 …）；结果缓存避免一帧数百次重复截断与 String 分配。 */
     public String ellipsize(String s, float size, boolean bold, float maxW) {
         if (s == null) return "";
-        if (textW(s, size, bold) <= maxW) return s;
-        return TextUtils.ellipsize(s, typePaint(size, bold), maxW, TextUtils.TruncateAt.END).toString();
+        if (s.length() <= 4 && textW(s, size, bold) <= maxW) return s;
+        String key = (int) (size * 2) + (bold ? "B" : "R") + (int) maxW + ':' + s;
+        String hit = ellCache.get(key);
+        if (hit != null) return hit;
+        String out = s;
+        if (textW(s, size, bold) > maxW) {
+            ellPaint.setTextSize(size); ellPaint.setTypeface(bold ? BOLD : REG);
+            out = TextUtils.ellipsize(s, ellPaint, maxW, TextUtils.TruncateAt.END).toString();
+        }
+        ellCache.put(key, out);
+        return out;
     }
 
     public TextPaint typePaint(float size, boolean bold) {
-        TextPaint t = new TextPaint(Paint.ANTI_ALIAS_FLAG);
-        t.setTextSize(size); t.setTypeface(bold ? BOLD : REG);
-        return t;
+        ellPaint.setTextSize(size); ellPaint.setTypeface(bold ? BOLD : REG);
+        return ellPaint;
     }
 
     /** 单行省略绘制（左对齐中心 y）。 */
@@ -181,6 +224,10 @@ public final class Kit {
     }
 
     public StaticLayout layout(String text, int width, float size, int color, boolean bold, Typeface tf, float mult, int maxLines) {
+        String key = width + "|" + size + "|" + color + "|" + (bold ? 1 : 0) + "|" + (tf == null ? 0 : tf.hashCode())
+                + "|" + mult + "|" + maxLines + "|" + (text == null ? "" : text);
+        StaticLayout hit = layoutCache.get(key);
+        if (hit != null) return hit;
         TextPaint t = new TextPaint(Paint.ANTI_ALIAS_FLAG);
         t.setTextSize(size); t.setColor(color); t.setTypeface(tf != null ? tf : (bold ? BOLD : REG));
         width = Math.max(8, width);
@@ -190,9 +237,13 @@ public final class Kit {
                     .setLineSpacing(0, mult)
                     .setIncludePad(false);
             if (maxLines > 0) b.setMaxLines(maxLines).setEllipsize(TextUtils.TruncateAt.END);
-            return b.build();
+            StaticLayout sl = b.build();
+            layoutCache.put(key, sl);
+            return sl;
         }
-        return new StaticLayout(text == null ? "" : text, t, width, Layout.Alignment.ALIGN_NORMAL, mult, 0, false);
+        StaticLayout sl = new StaticLayout(text == null ? "" : text, t, width, Layout.Alignment.ALIGN_NORMAL, mult, 0, false);
+        layoutCache.put(key, sl);
+        return sl;
     }
 
     public void drawLayout(StaticLayout sl, float x, float y) {

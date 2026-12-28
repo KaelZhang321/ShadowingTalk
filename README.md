@@ -147,7 +147,7 @@ belong to their respective creators and platforms; this project does not redistr
 
 ```bash
 ./tools/start_server.sh                   # 一键启动在线服务（随包语料，UDP 8766 + 内置云端地址）
-adb install -r tv/dist/shadowing-tv.apk   # 电视开机自动连云端；设置页按 8 可切换/自定义服务地址
+adb install -r tv/dist/shadowing-tv.apk   # 电视开机自动连云端；设置页选中「服务地址与连接」按钮（或按 8）可切换/自定义服务地址
 (cd tv && ./tools/run_unit_tests.sh)      # 50 项单元测试
 ```
 

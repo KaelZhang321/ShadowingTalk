@@ -56,7 +56,7 @@ public final class Pages {
 
     public void draw(Canvas c) {
         k.use(c);
-        boolean modal = ui.wordOpen || ui.aiOpen || ui.loopOpen || ui.menuOpen || ui.voiceOpen || ui.serverSetupOpen;
+        boolean modal = ui.modalName().length() > 0;
         regEnabled = !modal && ui.busyMsg == null && !ui.isLoading();
         // 记住上一帧焦点节点的 action / data：单行滑动筛选条据此把焦点胶囊滑入可视区（节点索引保持稳定）
         if (ui.foc >= 0 && ui.foc < ui.nodes.size()) {
@@ -68,6 +68,8 @@ public final class Pages {
             prevFocData = "";
         }
         ui.nodes.clear();
+        nodePoolIdx = 0;   // 必须在 clear() 之后复位池游标，避免覆写仍被引用的旧 Node
+        ui.nodesEpoch++;   // 通知 traceState 的 na/nac 汇总缓存失效
         sampleRec();
         bg();
         if (ui.isLoading() || ui.corpus == null) {
@@ -104,15 +106,17 @@ public final class Pages {
             regEnabled = false;
         }
         drawToast();
+        // 返回语料册时恢复离开前的滚动与焦点卡片（子页返回原位，不弹回顶部筛选行）
+        ui.applyPendingFocus(ui.nodes);
         if (ui.foc >= ui.nodes.size()) ui.foc = Math.max(0, ui.nodes.size() - 1);
         // 节点在本帧重建后再输出一次 STATE，保证日志里的 fl / fa / na 与屏幕一致（实机自动化断言用）
-        int modalId = ui.voiceOpen ? 5 : ui.serverSetupOpen ? 6 : ui.menuOpen ? 4 : ui.aiOpen ? 2 : ui.wordOpen ? 1 : ui.loopOpen ? 3 : 0;
+        String modalName = ui.modalName();
         Node fn = ui.foc >= 0 && ui.foc < ui.nodes.size() ? ui.nodes.get(ui.foc) : null;
         String flab = fn == null ? "" : fn.label;
-        if (ui.cur != lastTracePage || ui.foc != lastTraceFoc || modalId != lastTraceModal
+        if (ui.cur != lastTracePage || ui.foc != lastTraceFoc || !modalName.equals(lastTraceModalName)
                 || ui.nodes.size() != lastTraceN || ui.wordMode != lastTraceWordMode || !flab.equals(lastTraceLabel)
                 || ui.aiRevealed != lastTraceAiRevealed) {
-            lastTracePage = ui.cur; lastTraceFoc = ui.foc; lastTraceModal = modalId;
+            lastTracePage = ui.cur; lastTraceFoc = ui.foc; lastTraceModalName = modalName;
             lastTraceN = ui.nodes.size(); lastTraceWordMode = ui.wordMode; lastTraceLabel = flab;
             lastTraceAiRevealed = ui.aiRevealed;
             if (!ui.isLoading() && ui.corpus != null) ui.traceState();
@@ -120,7 +124,8 @@ public final class Pages {
     }
 
     private String lastTracePage = "";
-    private int lastTraceFoc = -2, lastTraceModal = -1, lastTraceN = -1;
+    private String lastTraceModalName = "";
+    private int lastTraceFoc = -2, lastTraceN = -1;
     private boolean lastTraceWordMode = false;
     private String lastTraceLabel = "\u0000";
     private boolean lastTraceAiRevealed = false;
@@ -151,9 +156,25 @@ public final class Pages {
 
     // ================================================================ 通用部件
 
+    // 节点对象池：语料册全站 764 个卡片节点每帧重建时复用 Node 实例，避免每帧数百次对象分配
+    private final Path cardClipPath = new Path();
+    private final RectF cardClipRect = new RectF();
+    private final android.graphics.Rect bmSrc = new android.graphics.Rect();
+    private final android.graphics.Rect bmDst = new android.graphics.Rect();
+    private final RectF bmDstF = new RectF();
+    private final List<Node> nodePool = new ArrayList<Node>();
+    private int nodePoolIdx = 0;
+
     private int reg(String action, String data, String label, String group, float x, float y, float w, float h, float rad, int scroll) {
         if (!regEnabled) return -1;
-        Node n = new Node();
+        Node n;
+        if (nodePoolIdx < nodePool.size()) {
+            n = nodePool.get(nodePoolIdx);
+        } else {
+            n = new Node();
+            nodePool.add(n);
+        }
+        nodePoolIdx++;
         n.action = action; n.data = data == null ? "" : data; n.label = label == null ? "" : label;
         n.group = group == null ? "" : group;
         n.set(x, y, w, h, rad);
@@ -356,13 +377,17 @@ public final class Pages {
             k.p.setStyle(Paint.Style.FILL); k.p.setShader(null); k.p.setColor(0xFF16222E);
             k.c.drawRect(x, y, x + w, y + h, k.p);
             k.p.setColor(0xFFFFFFFF);
-            android.graphics.Rect srcI = new android.graphics.Rect(0, 0, bm.getWidth(), bm.getHeight());
-            android.graphics.Rect dstI = new android.graphics.Rect();
-            new RectF(dx, dy, dx + dw, dy + dh).roundOut(dstI);
-            k.c.drawBitmap(bm, srcI, dstI, k.p);
+            bmSrc.set(0, 0, bm.getWidth(), bm.getHeight());
+            bmDstF.set(dx, dy, dx + dw, dy + dh);
+            bmDstF.roundOut(bmDst);
+            k.c.drawBitmap(bm, bmSrc, bmDst, k.p);
         } else {
+            // 无可达封面时的本地矢量占位：品牌渐变 + 播放图标 + 频道名（不使用 Unicode 符号冒充图标）
             k.gradRound(x, y, w, h, 0, 0xFF2B3E52, 0xFF1B2A3A, true);
-            k.textC("▶ " + ui.kit.ellipsize(v.channel, Math.min(26f, h * 0.2f), true, w - 40), x + w / 2f, y + h / 2f, Math.min(26f, h * 0.2f), 0xCCFFFFFF, true);
+            float isz = Math.min(40f, h * 0.28f);
+            k.fillCircle(x + w / 2f, y + h * 0.40f, isz * 0.88f, 0x33FFFFFF);
+            k.icon("play", x + w / 2f, y + h * 0.40f, isz * 0.95f, Theme.TEAL);
+            k.textC(ui.kit.ellipsize(v.channel, Math.min(24f, h * 0.19f), true, w - 48), x + w / 2f, y + h * 0.74f, Math.min(24f, h * 0.19f), 0xCCFFFFFF, true);
         }
     }
 
@@ -407,7 +432,7 @@ public final class Pages {
         Model.Corpus c = ui.corpus;
         Model.Video v = ui.curVideo;
         if (v == null && !c.videos.isEmpty()) v = c.videos.get(0);
-        header("PARROT SHADOWING TV · C 在线形态 · V" + Ui.VERSION + " 原生客户端", "鹦鹉跟读 TV",
+        header("PARROT SHADOWING TV · V" + Ui.VERSION, "鹦鹉跟读 TV",
                 "在线语料库（YouTube 字幕 / 哔哩哔哩音频）· " + c.videos.size() + " 个视频 · 人工 CC / 自动字幕 · 七步法", null);
 
         float hx = 144, hy = 192, hw = 984, hh = 376;
@@ -488,9 +513,9 @@ public final class Pages {
         btnI("book", "words", "", "生词本 · 词库", "生词本 · 词库 " + ui.vocab.size() + " 词", 144, 842, 360, 52, false, false, "", Node.SCROLL_NONE, 18, 19);
         btnI("chart", "stats", "", "学习记录", "学习记录 · 8 周计划 / 基线", 520, 842, 380, 52, false, false, "", Node.SCROLL_NONE, 18, 19);
         btnI("gear", "settings", "", "设置与诊断", "设置与诊断 · LLM " + (ui.llmConfigured ? "已配置" : "未配置"), 916, 842, 400, 52, false, false, "", Node.SCROLL_NONE, 18, 19);
-        k.textR("按 1–9 / 0 快捷切页 · V 语音指令", R, 868, 15, Theme.MUTED, false);
+        k.textR("语音搜索可直接说：开始跟读 / 查单词 / 泛听模式", R, 868, 15, Theme.MUTED, false);
 
-        hint("‹←→↑↓› 移动焦点 · ‹OK› 进入 · ‹1–9/0› 快捷切页 · 跟读主屏 ‹V› 语音指令 · ‹T› 复读次数 · ‹M› 录音 · ‹返回› 回退");
+        hint("‹←→↑↓› 移动焦点 · ‹OK› 进入 · ‹返回› 回退（连按两次退出）");
     }
 
     private void quickCard(int i, float qy, float qw, float qh, String action, String icon, String title, String tagText, String desc, int tagBg, int tagFg) {
@@ -747,11 +772,12 @@ public final class Pages {
             String label = k.ellipsize(Fmt.capFirst(v.title), 18, true, 300);
             int idx = reg("openReal", v.id, label, "", x, yy, cw, chh, 20, Node.SCROLL_PAGE);
             if (yy + chh < vTop - 24 || yy > vBot + 24) continue;   // 屏外卡片：保留焦点节点（索引稳定），跳过绘制与封面加载
-            Path p = new Path();
-            p.addRoundRect(new RectF(x, yy, x + cw, yy + chh), 20, 20, Path.Direction.CW);
+            cardClipPath.reset();
+            cardClipRect.set(x, yy, x + cw, yy + chh);
+            cardClipPath.addRoundRect(cardClipRect, 20, 20, Path.Direction.CW);
             k.fillRound(x - 2, yy + 5, cw + 4, chh, 22, 0x40050A0F);
             k.c.save();
-            k.c.clipPath(p);
+            k.c.clipPath(cardClipPath);
             k.fillRound(x, yy, cw, chh, 20, Theme.CARD);
             thumb(v, x, yy, cw, th);              // 16:9 完整封面（不裁切）
             k.line(x, yy + th, x + cw, yy + th, Theme.LINE, 1f);
@@ -1194,7 +1220,7 @@ public final class Pages {
             btn("retryAudio", "", "重试当前课程音频", "重试当前课程音频",
                     rx + 26, ry + 194, rw - 52, 46, false, false, "", Node.SCROLL_NONE, 16, 17);
         }
-        hint("‹←→› 切句 / 选胶囊 · ‹↑› 选词 · ‹OK› 确认 · 「跟读评分」听原声后自动录音并出分 · 「更多」字幕/语速/选词/AI/复读/语音 · ‹V› 语音指令 · ‹返回›");
+        hint("‹←→› 切句 / 选胶囊 · ‹OK› 确认 · ‹菜单键› 更多功能（字幕 / 语速 / 查词 / AI / 快练）· ‹返回› 回来源页");
     }
 
     // ================================================================ 难点屏
@@ -1678,12 +1704,9 @@ public final class Pages {
         }
         k.line(lx + 30, ry - 6, lx + lw - 30, ry - 6, Theme.LINE, 1f);
         k.textL("数据流说明", lx + 30, ry + 18, 15, Theme.TEAL, true);
-        String flow = "1. 启动 → 手动地址 / UDP 8766 局域网发现 / 内置云端 → GET /api/catalog（按 8 可配置服务地址）。\n"
-                + "2. 跟读 → GET /api/stream/<id> 解析直链 → MediaPlayer 流式播放，不保存媒体文件。\n"
-                + "3. 评分 → AudioRecord 50ms 能量包络在本机与 ShadowScore 计算（WAV 仅存 App 私有目录用于回放）。\n"
-                + "4. 语音 → SpeechRecognizer 调电视系统语音识别，VoiceCommands 解析执行；「交给电视助手」走 ACTION_ASSIST。\n"
-                + "5. AI 解析 → POST /api/ai → 服务端代理 LLM；Key 只在服务端环境变量，不下发客户端、不写日志；未配置 / 失败回退本地模板。\n"
-                + "6. 生词本 / 学习进度 / 复习队列 / 基线 / 档位 → SharedPreferences（本机）。";
+        String flow = "1. 课程目录、字幕与音频都在线获取；音频经哔哩哔哩或云端服务流式播放，不在电视落地影片文件。\n"
+                + "2. 跟读评分与语音指令在电视上本地处理；AI 解析经云端服务代理，密钥只保存在服务器。\n"
+                + "3. 生词本、学习进度、复习记录与档位保存在本机，换服务地址不会丢失。";
         k.wrap(flow, lx + 30, ry + 34, lw - 60, 13.5f, Theme.MUTED, false, 1.4f, 11);
 
         // 右上：AI 解析（LLM）
@@ -1739,7 +1762,7 @@ public final class Pages {
                 {"最近绘制耗时", ui.lastDrawMs + " ms"},
                 {"峰值绘制耗时", ui.maxDrawMs + " ms"},
                 {"绘制帧数", String.valueOf(ui.drawFrames)},
-                {"刷新方式", "Choreographer 帧回调 + 按需 invalidate"},
+                {"刷新方式", "按需重绘（播放 / 录音 / 动画时约 30fps）"},
                 {"在线目录时间", ui.onlineCatalogAt > 0 ? "已获取" : "—"},
                 {"复读次数配置", ui.loopCfg.csv() + " = " + ui.loopCfg.total() + " 遍 / 句"}
         };
@@ -1750,12 +1773,12 @@ public final class Pages {
             k.textEll(b[i][1], cx, cy + 9, 16, Theme.INK, true, 360);
         }
 
-        // 底部按钮：先注册「重新加载在线目录」（foc=0），再注册「测试 LLM 连接」
-        btnI("replay", "reload", "", "重新加载在线目录", "重新加载在线目录", 144, 860, 300, 50, true, false, "", Node.SCROLL_NONE, 16, 20);
-        k.textEll("OK 重新 GET /api/catalog（不清除生词本 / 学习进度 / 复习队列 / 档位）", 464, 886, 15, Theme.MUTED, false, 730);
+        // 底部与卡片内操作按钮：顺序保持 reload → llmTest → serverSetup；新「服务地址」按钮紧邻 reload 右侧，方向键可达
+        btnI("replay", "reload", "", "重新加载在线目录", "重新加载在线目录", 144, 860, 290, 50, true, false, "", Node.SCROLL_NONE, 16, 20);
+        btnI("gear", "serverSetup", "", "服务地址与连接", "服务地址与连接", 448, 860, 260, 50, false, false, "", Node.SCROLL_NONE, 16, 20);
         btnI("spark", "llmTest", "", "测试 LLM 连接", ui.llmBusy ? "测试中…" : "测试连接（调用 /api/ai）", rx + 30, ry0 + 166, 300, 46, false, false, "", Node.SCROLL_NONE, 14, 17);
-        k.textL("Parrot Shadowing TV · 原生 Android TV 客户端 · Sony BRAVIA 4K VH22（Android 12 / 1920×1080 UI）", 144, 932, 13, Theme.MUTED, false);
-        hint("‹8› 服务地址配置（云端默认 / 局域网扫描 / 自定义 IP）· ‹OK› 重新加载目录 / 测试 LLM 连接 · ‹返回› 首页");
+        k.textL("Parrot Shadowing TV · 原生 Android TV 客户端 · " + ui.api.base(), 144, 932, 13, Theme.MUTED, false);
+        hint("‹OK› 执行选中操作 · ‹返回› 首页");
     }
 
     // ================================================================ 今日复习（Anki 简化节奏：1→3→7→15 天）

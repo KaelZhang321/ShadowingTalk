@@ -360,7 +360,7 @@ def main():
     check('卡片可连续下移（列表滚动，焦点始终在视频卡片上）', st.get('fa') == 'openReal' and st.get('fl') != first_card, '%s → %s' % (first_card, st.get('fl')))
     shots.append(shot('05_shelf_scrolled.png'))
 
-    # 卡片 OK 直接开练第 1 节 → 跟读主屏；返回键逐级回退：section → video 小节地图 → shelf
+    # 卡片 OK 直接开练第 1 节 → 跟读主屏；返回键 1 次回到语料册原卡片位置（不再强塞 section/video 中间页）
     n0 = log.mark()
     key('KEYCODE_DPAD_CENTER')
     st = wait_state(log, n0, lambda o: o.get('page') == 'practice' and o.get('n', 0) >= 6 and 'streamErr=' in o.get('info', ''), 20, '卡片 OK → 直接开练')
@@ -377,12 +377,19 @@ def main():
     check('首帧出声时间已记录（firstAudioMs）', bool(m) and int(m.group(3)) >= 0, st2.get('info'))
     n0 = log.mark()
     key('KEYCODE_BACK')
-    st = wait_state(log, n0, lambda o: o.get('page') == 'section' and o.get('n', 0) >= 6, 5, '返回小节句子清单')
-    check('返回键：跟读主屏 → 小节句子清单（列出本节句子）', st.get('page') == 'section' and 'sents=' in st.get('info', ''), st.get('info'))
+    st = wait_state(log, n0, lambda o: o.get('page') == 'shelf' and o.get('n', 0) >= 40 and o.get('fa') == 'openReal', 5, '1 次返回回到语料册原位置')
+    check('返回键：跟读主屏 → 1 次回到语料册并恢复原卡片焦点（电视位置记忆）',
+          st.get('page') == 'shelf' and st.get('fa') == 'openReal' and st.get('fl') == first_card,
+          'page=%s fa=%s fl=%s (want %s)' % (st.get('page'), st.get('fa'), st.get('fl'), first_card))
+    # 显式进入句子清单与视频小节地图，保留两页结构断言与截图（不依赖旧的强塞返回路径）
+    n0 = log.mark()
+    adb('shell', 'am', 'start', '-a', 'android.intent.action.VIEW', '-d', 'shadowingtv://section')
+    st = wait_state(log, n0, lambda o: o.get('page') == 'section' and o.get('n', 0) >= 6, 5, '深链进入小节句子清单')
+    check('小节句子清单（列出本节句子）', 'sents=' in st.get('info', ''), st.get('info'))
     n0 = log.mark()
     key('KEYCODE_BACK')
     st = wait_state(log, n0, lambda o: o.get('page') == 'video' and o.get('n', 0) >= 4, 5, '返回视频分段 / 小节地图')
-    check('返回键：句子清单 → 视频分段 / 小节地图（segs / rests 在线加载）',
+    check('句子清单 → 视频分段 / 小节地图（segs / rests 在线加载）',
           st.get('page') == 'video' and 'segs=0 ' not in st.get('info', '') and 'rests=' in st.get('info', ''), st.get('info'))
     shots.append(shot('07_video_map.png'))
     n0 = log.mark()
@@ -884,7 +891,8 @@ def main():
         facts['drawFrames'] = int(m2.group(3))
         facts['streamErrCnt'] = int(m2.group(4))
     check('设置页展示 LLM 代理状态：已配置 · mock-shadow-tutor · 服务端 v1.4.0（客户端不持有 Key）',
-          'llm=1' in info and 'llmModel=mock-shadow-tutor' in info and 'serverVer=1.4.0' in info and st.get('na') == ['reload', 'llmTest'],
+          'llm=1' in info and 'llmModel=mock-shadow-tutor' in info and 'serverVer=1.4.0' in info
+          and st.get('na') == ['reload', 'serverSetup', 'llmTest'],
           'na=%s info=%s' % (st.get('na'), info))
     # 设置页「测试 LLM 连接」：UP 到按钮 → OK → /api/health + 一次性 /api/ai 小提示词
     n0 = log.mark()
@@ -898,6 +906,17 @@ def main():
     check('设置页「测试 LLM 连接」成功（POST /api/ai 返回 mock-shadow-tutor）',
           ev.get('ok') is True and ev.get('model') == 'mock-shadow-tutor' and ev.get('chars', 0) > 0, ev)
     shots.append(shot('34_settings.png'))
+
+    # 设置页可见按钮「服务地址与连接」：方向键可达（不再只能靠隐藏数字键 8），OK 打开浮层、返回关闭
+    st = key_to(log, 'serverSetup', 'KEYCODE_DPAD_LEFT', 6)
+    n0 = log.mark()
+    key('KEYCODE_DPAD_CENTER')
+    st = wait_state(log, n0, lambda o: o.get('modal') == 'server' and o.get('page') == 'settings', 4, '服务地址浮层打开')
+    check('服务地址浮层打开（modal=server）', st.get('modal') == 'server', 'modal=%s' % st.get('modal'))
+    n0 = log.mark()
+    key('KEYCODE_BACK')
+    st = wait_state(log, n0, lambda o: o.get('modal') == '' and o.get('page') == 'settings', 4, '返回关闭服务地址浮层')
+    check('返回键关闭服务地址浮层回到设置页', st.get('modal') == '' and st.get('page') == 'settings', st.get('page'))
 
     n0 = log.mark()
     key('KEYCODE_9')
