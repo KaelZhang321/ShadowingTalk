@@ -33,7 +33,16 @@ TV_ROOT = os.path.dirname(HERE)
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 import bili_seed
-FETCH_PY = os.path.join(TV_ROOT, 'tools', 'fetch_youtube_corpus.py')
+for _cand_fpy in (os.path.join(HERE, 'tools', 'fetch_youtube_corpus.py'),
+                  os.path.join(HERE, 'fetch_youtube_corpus.py'),
+                  os.path.join(TV_ROOT, 'tools', 'fetch_youtube_corpus.py')):
+    if os.path.exists(_cand_fpy):
+        FETCH_PY = _cand_fpy
+        break
+else:
+    FETCH_PY = os.path.join(TV_ROOT, 'tools', 'fetch_youtube_corpus.py')
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
 
 _spec = importlib.util.spec_from_file_location('fetch_youtube_corpus', FETCH_PY)
 F = importlib.util.module_from_spec(_spec)
@@ -145,7 +154,26 @@ def lan_ips():
     return out
 
 
-CORPUS_JSON = os.path.join(TV_ROOT, 'data', 'youtube_corpus.json')
+def _pick_data_path(fname, env_name):
+    cand_env = os.environ.get(env_name, '').strip()
+    if cand_env:
+        return cand_env
+    in_data = os.path.join(HERE, 'data', fname)
+    if os.path.exists(in_data):
+        return in_data
+    flat = os.path.join(HERE, fname)
+    if os.path.exists(flat):
+        return flat
+    return os.path.join(TV_ROOT, 'data', fname)
+
+
+CORPUS_JSON = _pick_data_path('youtube_corpus.json', 'CORPUS_JSON')
+
+# 本机独立模式（--local-mac）专用状态：默认关闭，Android 电视服务端完全不受影响
+LOCAL_MAC = False
+LOCAL_DATA_DIR = ''
+LOCAL_MEDIA = {}       # vid -> 本机磁盘音频绝对路径
+CUSTOM_IDS = []        # 自定义导入课程 id（新的在前）
 _CORPUS_FALLBACK = None
 
 
@@ -177,10 +205,17 @@ def load_prebuilt_corpus():
         STATE['corpusMode'] = 'prebuilt'
         STATE['building'] = False
         STATE['ready'].set()
+        if LOCAL_MAC:
+            load_local_custom_courses()
         log('预装配语料已加载：%d / %d（免字幕缓存，音频按需在线解析）' % (len(videos), len(VIDEO_IDS)))
         return True
     except Exception as e:  # noqa
-        log('预装配语料加载失败，回退在线抓取：', e)
+        log('预装配语料加载失败：', e)
+        if LOCAL_MAC:
+            load_local_custom_courses()
+            STATE['building'] = False
+            STATE['ready'].set()
+            return True
         return False
 
 
@@ -190,8 +225,8 @@ def load_prebuilt_corpus():
 # 由 data/bili_audio_map.json 提供 YouTube ID → (bvid, cid) 映射；
 # 服务端运行时仅需调用 playurl 取签名音频直链并按 Range 透传，无需 yt-dlp、无全量内存缓冲。
 
-BILI_MAP_JSON = os.environ.get('BILI_MAP_JSON', os.path.join(TV_ROOT, 'data', 'bili_audio_map.json'))
-BILI_SEED_JSON = os.environ.get('BILI_SEED_JSON', os.path.join(TV_ROOT, 'data', 'bili_catalog_seed.json'))
+BILI_MAP_JSON = _pick_data_path('bili_audio_map.json', 'BILI_MAP_JSON')
+BILI_SEED_JSON = _pick_data_path('bili_catalog_seed.json', 'BILI_SEED_JSON')
 BILI_DISABLED = os.environ.get('BILI_DISABLED', '').strip().lower() in ('1', 'true', 'yes')
 BILI_API = 'https://api.bilibili.com/x/player/playurl'
 BILI_UA = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
@@ -553,6 +588,13 @@ def _download_media(vid, sess):
 def stream_info(vid):
     """在线取流入口：已映射 B 站音频的课程直接返回代理地址（按需解析，无需预缓冲）；其余走 YouTube 内存缓冲。"""
     now = time.time()
+    if LOCAL_MAC and find_local_media(vid):
+        return {
+            'videoId': vid, 'url': '/api/audio/' + vid, 'proxy': '/api/audio/' + vid,
+            'mime': 'audio/mp4', 'format': 'm4a', 'source': 'local-file',
+            'resolveMs': 0, 'requestMs': 0, 'resolvedAt': now,
+            'expiresAt': int(now + 3600), 'expiresInSec': 3600, 'cached': True, 'bufferKB': 0,
+        }
     if vid in BILI_MAP:
         m = BILI_MAP[vid]
         return {
@@ -612,6 +654,121 @@ def stream_info(vid):
 
 # ---------------------------------------------------------------- HTTP
 
+def find_local_media(vid):
+    """查找本机磁盘已落地的课程音频（导入课程与已缓存的原生课程）。"""
+    if not LOCAL_MAC:
+        return None
+    p = LOCAL_MEDIA.get(vid)
+    if p and os.path.isfile(p) and os.path.getsize(p) > 32_768:
+        return p
+    media_dir = os.path.join(LOCAL_DATA_DIR, 'media')
+    for ext in ('.m4a', '.mp4', '.m4s'):
+        q = os.path.join(media_dir, vid + ext)
+        if os.path.isfile(q) and os.path.getsize(q) > 32_768:
+            return q
+    return None
+
+
+def custom_courses_file():
+    return os.path.join(LOCAL_DATA_DIR, 'custom_courses.json')
+
+
+def persist_local_custom_courses():
+    items = []
+    for vid in CUSTOM_IDS:
+        v = STATE['videos'].get(vid)
+        if not v:
+            continue
+        items.append({'video': v, 'audioPath': LOCAL_MEDIA.get(vid, find_local_media(vid) or '')})
+    try:
+        tmp = custom_courses_file() + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump({'items': items}, f, ensure_ascii=False, separators=(',', ':'))
+        os.replace(tmp, custom_courses_file())
+    except Exception as e:  # noqa
+        log('[local] 持久化自定义课程失败：', e)
+
+
+def load_local_custom_courses():
+    if not LOCAL_MAC:
+        return
+    fp = custom_courses_file()
+    if not os.path.exists(fp):
+        return
+    try:
+        with open(fp, 'r', encoding='utf-8') as f:
+            data = json.load(f)
+        added = 0
+        for it in (data.get('items') or []):
+            v = it.get('video')
+            ap = it.get('audioPath') or ''
+            if not isinstance(v, dict) or not v.get('id'):
+                continue
+            vid = v['id']
+            STATE['videos'][vid] = v
+            if vid not in VIDEO_IDS:
+                VIDEO_IDS.append(vid)
+            if vid not in CUSTOM_IDS:
+                CUSTOM_IDS.append(vid)
+            if ap and os.path.isfile(ap):
+                LOCAL_MEDIA[vid] = ap
+            added += 1
+        log('[local] 已恢复本机导入课程：%d 门' % added)
+    except Exception as e:  # noqa
+        log('[local] 读取自定义课程失败：', e)
+
+
+def register_local_custom_course(v, audio_path, is_bili):
+    vid = v['id']
+    with MEDIA_LOCK:
+        STATE['videos'][vid] = v
+        if vid not in VIDEO_IDS:
+            VIDEO_IDS.append(vid)
+        if vid in CUSTOM_IDS:
+            CUSTOM_IDS.remove(vid)
+        CUSTOM_IDS.insert(0, vid)
+        if audio_path:
+            LOCAL_MEDIA[vid] = audio_path
+        v['audioPlayable'] = True
+        v['audioSource'] = 'bilibili' if (is_bili or vid in BILI_MAP) else 'youtube'
+    persist_local_custom_courses()
+
+
+LOCAL_YT_DL_LOCK = threading.Lock()
+
+
+def ensure_local_media_download(vid):
+    """本机模式下非 B 站映射课程：直接用内嵌 yt-dlp 把音频下载到本地磁盘（带锁防并发重下），随后走文件 Range。"""
+    existing = find_local_media(vid)
+    if existing:
+        return existing
+    with LOCAL_YT_DL_LOCK:
+        existing = find_local_media(vid)
+        if existing:
+            return existing
+        media_dir = os.path.join(LOCAL_DATA_DIR, 'media')
+        os.makedirs(media_dir, exist_ok=True)
+        out_tpl = os.path.join(media_dir, vid + '.%(ext)s')
+        yt_dlp_cmd = [sys.executable, '-m', 'yt_dlp', '--no-warnings', '--no-playlist', '--no-update',
+                      '-f', 'bestaudio[ext=m4a]/bestaudio[ext=mp4]', '--force-overwrites',
+                      '-o', out_tpl, 'https://www.youtube.com/watch?v=' + vid]
+        import subprocess as sp
+        last_err = ''
+        for attempt in range(3):
+            r = sp.run(yt_dlp_cmd, stdout=sp.PIPE, stderr=sp.PIPE, timeout=420)
+            if r.returncode == 0:
+                got = find_local_media(vid)
+                if got:
+                    LOCAL_MEDIA[vid] = got
+                    return got
+            err = r.stderr.decode('utf-8', 'replace')
+            lines = [ln.strip() for ln in err.splitlines() if ln.strip()]
+            last_err = ' | '.join(lines[-2:])[:240] or ('rc=%d' % r.returncode)
+            log('[local] %s 本机音频下载第 %d 次失败：%s' % (vid, attempt + 1, last_err))
+            time.sleep(1.5 * (attempt + 1))
+        raise RuntimeError('本机 YouTube 音频下载失败：' + last_err)
+
+
 def lite_video(v, yt_ok=None):
     """语料册条目：保留全部元数据与小节摘要，去掉句子正文等重字段。"""
     lite = {k: v[k] for k in v if k not in ('sections', 'chapters', 'restSections')}
@@ -620,8 +777,11 @@ def lite_video(v, yt_ok=None):
     is_bili = v.get('id') in BILI_MAP
     if yt_ok is None:
         yt_ok = check_youtube()
+    if LOCAL_MAC and v.get('customLocal'):
+        is_bili = (is_bili or v.get('audioSource') == 'bilibili')
+    local_file = find_local_media(v['id'])
     lite['audioSource'] = 'bilibili' if is_bili else 'youtube'
-    lite['audioPlayable'] = bool(is_bili or yt_ok)
+    lite['audioPlayable'] = bool(is_bili or yt_ok or local_file)
     return lite
 
 
@@ -713,10 +873,89 @@ class Handler(BaseHTTPRequestHandler):
         self.close_connection = True
         return 502
 
+    def _serve_local_file(self, path):
+        """本机磁盘音频 Range 直出（支持 200 / 206 / 416）。"""
+        try:
+            total = os.path.getsize(path)
+        except OSError:
+            self._send(404, {'error': 'file_missing'})
+            self.close_connection = True
+            return 404
+        rng = (self.headers.get('Range') or '').strip()
+        start, end, status = 0, total - 1, 200
+        if rng.startswith('bytes='):
+            m = re.match(r'(\d*)-(\d*)$', rng[6:])
+            if not m:
+                self.send_response(416)
+                self.send_header('Content-Range', 'bytes */%d' % total)
+                self.send_header('Content-Length', '0')
+                self.end_headers()
+                self.close_connection = True
+                return 416
+            ga, gb = m.group(1), m.group(2)
+            if ga == '' and gb != '':
+                n_tail = int(gb)
+                start = max(0, total - n_tail); end = total - 1
+            else:
+                start = int(ga) if ga else 0
+                end = int(gb) if gb else total - 1
+            if start >= total or start > end:
+                self.send_response(416)
+                self.send_header('Content-Range', 'bytes */%d' % total)
+                self.send_header('Content-Length', '0')
+                self.end_headers()
+                self.close_connection = True
+                return 416
+            end = min(end, total - 1)
+            status = 206
+        n = max(0, end - start + 1)
+        self.send_response(status)
+        self.send_header('Content-Type', 'audio/mp4')
+        self.send_header('Content-Length', str(n))
+        self.send_header('Accept-Ranges', 'bytes')
+        if status == 206:
+            self.send_header('Content-Range', 'bytes %d-%d/%d' % (start, end, total))
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('Access-Control-Allow-Origin', '*')
+        self.end_headers()
+        try:
+            with open(path, 'rb') as f:
+                f.seek(start)
+                rem = n
+                while rem > 0:
+                    chunk = f.read(min(65536, rem))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    rem -= len(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except Exception as e:  # noqa
+            log('[local] 本地音频发送异常 %r' % e)
+        self.close_connection = True
+        return status
+
     def _serve_audio(self, vid):
-        """音频流代理：B 站映射走 CDN Range 透传；其余等待 YouTube 内存缓冲后按 Range 发送。"""
+        """音频流代理：本机模式优先本地文件直出/落盘，B 站映射走 CDN Range 透传，云端其余走内存缓冲。"""
         if vid not in VIDEO_IDS:
             self._send(404, {'error': 'unknown video', 'videoId': vid}); return 404
+        if LOCAL_MAC:
+            local_p = find_local_media(vid)
+            if local_p:
+                return self._serve_local_file(local_p)
+            if vid not in BILI_MAP:
+                if not check_youtube():
+                    self._send(502, {'error': 'audio_unavailable',
+                                     'detail': '本机暂时连不上 YouTube：可在「设置 → 本机引擎」配置代理，或改用哔哩哔哩链接'})
+                    self.close_connection = True
+                    return 502
+                try:
+                    local_p = ensure_local_media_download(vid)
+                    return self._serve_local_file(local_p)
+                except Exception as e:  # noqa
+                    self._send(502, {'error': 'audio_unavailable', 'detail': str(e)[:240]})
+                    self.close_connection = True
+                    return 502
         if vid in BILI_MAP:
             return self._serve_bili_audio(vid)
         if not check_youtube():
@@ -814,7 +1053,7 @@ class Handler(BaseHTTPRequestHandler):
                     'discoveryPort': DISCOVERY_PORT,
                     'corpusMode': STATE.get('corpusMode', 'online'),
                     'biliMapped': len(BILI_MAP),
-                    'audioPlayableCount': len(BILI_MAP),
+                    'audioPlayableCount': (sum(1 for vv in STATE['videos'].values() if find_local_media(vv['id']) or vv['id'] in BILI_MAP or check_youtube()) if LOCAL_MAC else len(BILI_MAP)),
                     'biliPlayurlOk': BILI_STATS['playurlOk'],
                     'lastMapRefreshAt': BILI_STATS['lastMapRefreshAt'],
                     'youtubeReachable': check_youtube(),
@@ -822,6 +1061,15 @@ class Handler(BaseHTTPRequestHandler):
                     'lanIps': lan_ips(),
                     'llm': llm_status(),
                 })
+            elif path == '/api/custom/import_status' and LOCAL_MAC:
+                import local_import
+                q = urllib.parse.parse_qs(u.query or '')
+                jid = (q.get('id') or [''])[0]
+                j = local_import.get_job(jid)
+                if not j:
+                    code = 404; self._send(404, {'ok': False, 'error': 'unknown_job'})
+                else:
+                    self._send(200, {'ok': True, 'job': j})
             elif path == '/api/catalog':
                 if not STATE['ready'].is_set():
                     STATE['ready'].wait(timeout=120)
@@ -829,7 +1077,8 @@ class Handler(BaseHTTPRequestHandler):
                     code = 503
                     self._send(503, {'error': 'building', 'videosReady': len(STATE['videos']), 'videosTotal': len(VIDEO_IDS)})
                 else:
-                    vids = [STATE['videos'][v] for v in VIDEO_IDS if v in STATE['videos']]
+                    ordered_ids = (CUSTOM_IDS + [x for x in VIDEO_IDS if x not in set(CUSTOM_IDS)]) if LOCAL_MAC else VIDEO_IDS
+                    vids = [STATE['videos'][v] for v in ordered_ids if v in STATE['videos']]
                     meta = {
                         'source': 'parroto.app 全站课程同步（25 主题 / 1712 门）· 可播课程取 YouTube 人工 CC 英文字幕；在线服务实时装配',
                         'fetchedAt': datetime.now(TZ_CN).isoformat(timespec='seconds'),
@@ -906,7 +1155,32 @@ class Handler(BaseHTTPRequestHandler):
         path = u.path.rstrip('/') or '/'
         code = 200
         try:
-            if path == '/api/ai':
+            if path.startswith('/api/custom/') or path == '/api/local/llm_config':
+                if not LOCAL_MAC:
+                    code = 403; self._send(403, {'ok': False, 'detail': '仅 Mac 本机独立引擎开放此接口'})
+                elif path == '/api/custom/import':
+                    import local_import
+                    body = self._read_json(limit=32768) or {}
+                    try:
+                        jid, _ = local_import.start_import(str(body.get('url') or ''))
+                        self._send(200, {'ok': True, 'jobId': jid})
+                    except ValueError as e:
+                        code = 400; self._send(400, {'ok': False, 'detail': str(e)})
+                elif path == '/api/custom/import_finish_asr':
+                    import local_import
+                    body = self._read_json(limit=32_000_000) or {}
+                    ok, msg = local_import.finish_asr(str(body.get('jobId') or ''), body.get('tokens') or [])
+                    if ok:
+                        self._send(200, {'ok': True})
+                    else:
+                        code = 400; self._send(400, {'ok': False, 'detail': msg})
+                elif path == '/api/local/llm_config':
+                    body = self._read_json(limit=16384) or {}
+                    LLM['base'] = str(body.get('base') or '').strip().rstrip('/')
+                    LLM['key'] = str(body.get('key') or '').strip()
+                    LLM['model'] = str(body.get('model') or '').strip() or 'gpt-4o-mini'
+                    self._send(200, {'ok': True, 'llm': llm_status()})
+            elif path == '/api/ai':
                 body = self._read_json()
                 if not isinstance(body, dict):
                     code = 400; self._send(400, {'ok': False, 'error': 'bad_json', 'detail': '请求体需为 JSON 对象（≤ 64KB）'})
@@ -960,6 +1234,26 @@ class Handler(BaseHTTPRequestHandler):
             log('POST %-29s %d %4dms' % (path[:29], code, (time.time() - t0) * 1000))
 
 
+def _watch_parent_process(ppid):
+    """kqueue EVFILT_PROC + NOTE_EXIT：App 退出/崩溃/被强杀时，内嵌引擎自动结束，不残留孤儿进程。"""
+    if sys.platform != 'darwin':
+        return
+    import select
+    try:
+        os.kill(ppid, 0)
+    except OSError:
+        os._exit(0)
+    try:
+        kq = select.kqueue()
+        ev = select.kevent(ppid, select.KQ_FILTER_PROC, select.KQ_EV_ADD, select.KQ_NOTE_EXIT)
+        kq.control([ev], 0, 0)
+        while True:
+            if kq.control(None, 1, 3600):
+                os._exit(0)
+    except Exception:  # noqa
+        pass
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--host', default='0.0.0.0')
@@ -967,6 +1261,10 @@ def main():
     ap.add_argument('--cache', default='/tmp/shadowing_online_cache')
     ap.add_argument('--discovery-port', type=int, default=DISCOVERY_PORT, help='UDP 服务发现端口（默认 8766）')
     ap.add_argument('--no-warm', action='store_true', help='不预热（仅供离线调试）')
+    ap.add_argument('--local-mac', action='store_true', help='Mac App 内嵌本机独立引擎模式（仅监听 127.0.0.1）')
+    ap.add_argument('--local-data-dir', default='', help='本机引擎可写数据目录（自定义课程/音频缓存/deno缓存）')
+    ap.add_argument('--no-discovery', action='store_true', help='不启动 UDP 局域网服务发现')
+    ap.add_argument('--parent-pid', type=int, default=0, help='本机模式下父进程 PID（父进程退出时本地引擎自动退出）')
     ap.add_argument('--llm-base', default=None, help='OpenAI 兼容 API 基址（默认取环境变量 LLM_BASE_URL）')
     ap.add_argument('--llm-key', default=None, help='LLM API Key（默认取环境变量 LLM_API_KEY；不写日志）')
     ap.add_argument('--llm-model', default=None, help='LLM 模型名（默认取环境变量 LLM_MODEL）')
@@ -976,6 +1274,25 @@ def main():
         signal.signal(signal.SIGHUP, _reload_bili_map)
     except Exception:  # noqa
         pass
+    global LOCAL_MAC, LOCAL_DATA_DIR
+    if args.local_mac:
+        LOCAL_MAC = True
+        LOCAL_DATA_DIR = os.path.abspath(args.local_data_dir or args.cache)
+        for sub in ('media', 'subs', 'deno_cache'):
+            os.makedirs(os.path.join(LOCAL_DATA_DIR, sub), exist_ok=True)
+        os.environ['DENO_DIR'] = os.path.join(LOCAL_DATA_DIR, 'deno_cache')
+        os.environ['DENO_NO_UPDATE_CHECK'] = '1'
+        os.environ['PYTHONDONTWRITEBYTECODE'] = '1'
+        import local_import
+        local_import.init({
+            'F': F,
+            'media_dir': os.path.join(LOCAL_DATA_DIR, 'media'),
+            'subs_dir': os.path.join(LOCAL_DATA_DIR, 'subs'),
+            'on_course_ready': register_local_custom_course,
+        })
+        STATE['corpusMode'] = 'local-mac'
+        if args.parent_pid > 1:
+            threading.Thread(target=_watch_parent_process, args=(args.parent_pid,), daemon=True).start()
     STATE['cache'] = args.cache
     check_youtube(force=True)
     if args.llm_base is not None: LLM['base'] = args.llm_base.strip().rstrip('/')
@@ -985,7 +1302,8 @@ def main():
         STATE['building'] = False; STATE['ready'].set()
     else:
         threading.Thread(target=warm_up, args=(args.cache,), daemon=True).start()
-    start_discovery(args.discovery_port, args.port)
+    if not args.no_discovery and not args.local_mac:
+        start_discovery(args.discovery_port, args.port)
     srv = ThreadingHTTPServer((args.host, args.port), Handler)
     srv.daemon_threads = True
     log('shadowing-online v%s listening on http://%s:%d (cache=%s, lan=%s, llm=%s model=%s)' % (

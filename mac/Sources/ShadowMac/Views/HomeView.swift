@@ -13,14 +13,14 @@ struct HomeView: View {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("鹦鹉跟读").font(.system(size: 30, weight: .bold))
-                        Text("七步影子跟读法 · 与云端语料实时同步 · 内置 Anki 词根词库与节奏评分")
+                        Text(app.engineMode == "local" ? "七步影子跟读法 · 本机独立引擎运行（无需外部服务器） · 内置 Anki 词根词库与节奏评分" : "七步影子跟读法 · 与云端语料实时同步 · 内置 Anki 词根词库与节奏评分")
                             .font(.callout).foregroundStyle(.secondary)
                     }
                     Spacer()
                     VStack(alignment: .trailing, spacing: 8) {
                         StreakTimerPill()
                         HStack(spacing: 6) {
-                        BrandBadge(text: app.health != nil ? "云端在线 · 语料 \(app.meta?.videoCount ?? app.health?.videosReady ?? 0) 门" : "云端未连接",
+                        BrandBadge(text: app.health != nil ? "\(app.engineMode == "local" ? "本机引擎" : "云端在线") · 语料 \(app.meta?.videoCount ?? app.health?.videosReady ?? 0) 门" : (app.engineMode == "local" ? "本机引擎启动中…" : "云端未连接"),
                                    color: app.health != nil ? Theme.teal : Theme.amber)
                         BrandBadge(text: (app.health?.llm.configured ?? false) ? "LLM 已配置" : "本地词根模板讲解",
                                    color: (app.health?.llm.configured ?? false) ? Theme.violet : .secondary)
@@ -51,6 +51,28 @@ struct HomeView: View {
                     quickLink("设置与诊断", "gearshape.fill", .secondary) { app.selection = .settings }
                 }
 
+                // 自定义链接学习入口横幅
+                HStack(spacing: 14) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 12).fill(Theme.skyLight)
+                        Image(systemName: "link.badge.plus").font(.system(size: 22, weight: .bold)).foregroundStyle(Theme.brandGreenDark)
+                    }
+                    .frame(width: 46, height: 46)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("添加自定义链接学习").font(.system(size: 16, weight: .heavy)).foregroundStyle(Theme.heading)
+                        Text("粘贴 YouTube 或 B站视频链接，本机直接解析字幕、切句与音频，离线可学且句尾干净")
+                            .font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
+                    }
+                    Spacer()
+                    Button { app.importModel.openSheet() } label: {
+                        Label(app.importModel.isRunning ? "导入中…" : "添加链接", systemImage: "plus")
+                    }
+                    .buttonStyle(.borderedProminent).tint(Theme.brandGreen)
+                }
+                .padding(14)
+                .background(RoundedRectangle(cornerRadius: 16).fill(Theme.surface))
+                .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Theme.stroke))
+
                 // 可播课程推荐
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
@@ -61,7 +83,7 @@ struct HomeView: View {
                             .buttonStyle(.link)
                     }
                     if app.catalogLoading && app.catalog.isEmpty {
-                        HStack { ProgressView(); Text("正在从云端加载语料目录…").foregroundStyle(.secondary) }
+                        HStack { ProgressView(); Text(app.engineMode == "local" ? "正在启动本机独立引擎并加载语料…" : "正在从云端加载语料目录…").foregroundStyle(.secondary) }
                             .padding(.vertical, 30)
                     } else if let err = app.catalogError, app.catalog.isEmpty {
                         VStack(alignment: .leading, spacing: 8) {

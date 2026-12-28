@@ -487,6 +487,12 @@ struct SettingsView: View {
     @State private var msg = ""
     @State private var micStatusText = ""
     @State private var confirmReset = false
+    @State private var draftProxy = ""
+    @State private var proxyMsg = ""
+    @State private var draftLLMBase = ""
+    @State private var draftLLMKey = ""
+    @State private var draftLLMModel = ""
+    @State private var llmMsg = "" 
 
     var body: some View {
         ScrollView {
@@ -546,7 +552,98 @@ struct SettingsView: View {
                     }
                 }
 
-                settingGroup(title: "精讲与云端服务", icon: "network") {
+                settingGroup(title: "数据来源与本机独立引擎", icon: "desktopcomputer") {
+                    settingRow("当前数据来源", sub: "默认使用 App 内置的本机引擎（Python/yt-dlp/语料/切句全部随包内置，无需连接外部服务器）；也可切换成与 Android 电视共用远端服务端。") {
+                        pillMenu(value: app.engineMode == "local" ? "本机独立引擎" : "远程服务端") {
+                            Button("本机独立引擎（默认）") { Task { await app.setEngineMode("local") } }
+                            Button("远程服务端（与电视共用）") { Task { await app.setEngineMode("remote", remoteBase: draftBase) } }
+                        }
+                    }
+                    dividerLine()
+                    settingRow("本机引擎状态", sub: app.localEngine.statusText) {
+                        HStack(spacing: 8) {
+                            BrandBadge(text: app.localEngine.isReady ? "运行中" : (app.health != nil ? "已就绪" : "未连接"),
+                                       color: app.localEngine.isReady ? Theme.brandGreen : Theme.amber)
+                            if let h = app.health {
+                                BrandBadge(text: h.youtubeReachable ? "YouTube 可达" : "YouTube 直连不可达",
+                                           color: h.youtubeReachable ? Theme.brandGreen : Theme.amber)
+                            }
+                        }
+                    }
+                    if app.engineMode == "local" {
+                        dividerLine()
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("YouTube 网络代理（可选）").font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.textPrimary)
+                            Text("B站链接国内直连无需代理；YouTube 链接需要本机可访问 YouTube。不填时自动读取 macOS 系统代理；也可手动填如 http://127.0.0.1:7890，或填 none 强制直连。")
+                                .font(.system(size: 11.5)).foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+                            HStack(spacing: 10) {
+                                TextField("自动（系统代理） / http://127.0.0.1:7890 / none", text: $draftProxy)
+                                    .textFieldStyle(.plain).font(.system(size: 12.5, design: .monospaced))
+                                    .padding(.horizontal, 12).padding(.vertical, 8)
+                                    .background(RoundedRectangle(cornerRadius: 10).fill(Color.white))
+                                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.borderGray))
+                                Button("应用并重启引擎") {
+                                    proxyMsg = "正在重启本机引擎…"
+                                    Task {
+                                        let ok = await app.restartLocalEngineWithProxy(draftProxy)
+                                        proxyMsg = ok ? "已应用并重启成功！当前 YouTube 状态：\(app.health?.youtubeReachable == true ? "可达" : "不可达（B站链接不受影响）")。" : "重启后未就绪：\(app.localEngine.errorMessage)"
+                                    }
+                                }.toyPrimary(fontSize: 12)
+                                Button("使用系统代理") { draftProxy = ""; proxyMsg = "已切回自动系统代理"; Task { _ = await app.restartLocalEngineWithProxy("") } }
+                                    .toyOutline(fontSize: 12)
+                            }
+                            if !proxyMsg.isEmpty {
+                                Text(proxyMsg).font(.system(size: 12)).foregroundStyle(Theme.brandGreenDark)
+                            }
+                            Text("提示：内置了 yt-dlp 与单文件 deno 用于解 YouTube JS 挑战，其他 Mac 无需安装 Homebrew、Node 或 ffmpeg。常用本地代理端口如 Clash 默认 7890。")
+                                .font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
+                        }
+                        .padding(16)
+                        dividerLine()
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("可选：本机 AI 大模型配置（OpenAI 兼容接口）").font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.textPrimary)
+                            Text("不填时「AI 讲整句/单词」自动用本地模板生成。Key 仅保存在本机偏好并传给 127.0.0.1 本机引擎进程，不上传任何第三方服务器。")
+                                .font(.system(size: 11.5)).foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+                            TextField("Base URL（如 https://api.openai.com/v1）", text: $draftLLMBase)
+                                .textFieldStyle(.roundedBorder).font(.system(size: 12, design: .monospaced))
+                            HStack(spacing: 10) {
+                                SecureField("API Key", text: $draftLLMKey)
+                                    .textFieldStyle(.roundedBorder).font(.system(size: 12, design: .monospaced))
+                                TextField("模型（如 gpt-4o-mini）", text: $draftLLMModel)
+                                    .textFieldStyle(.roundedBorder).font(.system(size: 12, design: .monospaced)).frame(width: 170)
+                            }
+                            HStack(spacing: 10) {
+                                Button("保存 LLM 配置") {
+                                    Task {
+                                        let ok = await app.applyLocalLLMConfig(llmBase: draftLLMBase, key: draftLLMKey, model: draftLLMModel)
+                                        llmMsg = ok ? "已保存并推送给本机引擎（当前 LLM：\(app.health?.llm.configured == true ? "已启用" : "未启用，回退本地模板")）" : "保存失败：本机引擎未运行"
+                                    }
+                                }.toyOutline(fontSize: 12)
+                                Button("清空（用本地模板）") {
+                                    draftLLMBase = ""; draftLLMKey = ""; draftLLMModel = "gpt-4o-mini"
+                                    Task { _ = await app.applyLocalLLMConfig(llmBase: "", key: "", model: "gpt-4o-mini"); llmMsg = "已清空，恢复本地模板讲解" }
+                                }.buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
+                                Spacer()
+                            }
+                            if !llmMsg.isEmpty { Text(llmMsg).font(.system(size: 11.5)).foregroundStyle(Theme.brandGreenDark) }
+                        }
+                        .padding(16)
+                        dividerLine()
+                        settingRow("本机引擎诊断与日志", sub: "自定义导入的课程音频、字幕缓存与引擎日志都保存在这里（App 退出或崩溃时引擎进程会自动退出）。") {
+                            HStack(spacing: 8) {
+                                Button("打开数据目录") {
+                                    NSWorkspace.shared.activateFileViewerSelecting([app.localEngine.dataDir])
+                                }.toyOutline(fontSize: 12)
+                                Button("查看日志") {
+                                    let log = app.localEngine.dataDir.appendingPathComponent("engine.log")
+                                    NSWorkspace.shared.open(log)
+                                }.toyOutline(fontSize: 12)
+                            }
+                        }
+                    }
+                }
+
+                settingGroup(title: "精讲与远程服务端（可选）", icon: "network") {
                     settingRow("精讲朗读语速", sub: "三卡精讲中英分段 TTS 的每分钟词数（130–205）。") {
                         HStack(spacing: 6) {
                             Button("慢") { app.prefs.lessonSpeechRate = max(130, app.prefs.lessonSpeechRate - 10); app.savePrefs() }.toyOutline(fontSize: 12)
@@ -560,15 +657,15 @@ struct SettingsView: View {
                     }
                     dividerLine()
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("在线数据与音频服务地址").font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.textPrimary)
-                        Text("默认连接云端服务；也可改成你自己的服务器 IP 或域名。").font(.system(size: 11.5)).foregroundStyle(Theme.textSecondary)
+                        Text("远程服务端地址（仅「远程服务端」模式使用，主要供 Android 电视）").font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.textPrimary)
+                        Text("Mac 本机独立模式下无需填写此项；若要使用远端服务器（如 152.136.109.23:8765），填好后点击下方「保存并切到远程」。").font(.system(size: 11.5)).foregroundStyle(Theme.textSecondary)
                         HStack(spacing: 10) {
                             TextField("http://152.136.109.23:8765", text: $draftBase)
                                 .textFieldStyle(.plain).font(.system(size: 13, design: .monospaced))
                                 .padding(.horizontal, 12).padding(.vertical, 9)
                                 .background(RoundedRectangle(cornerRadius: 11).fill(Color.white))
                                 .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(Theme.borderGray))
-                            Button(saving ? "测试中…" : "保存并校验") { Task { await saveAndTest() } }.toyPrimary(fontSize: 12).disabled(saving)
+                            Button(saving ? "测试中…" : "保存并切到远程") { Task { await saveAndTest() } }.toyPrimary(fontSize: 12).disabled(saving)
                             Button("默认地址") { draftBase = AppDefaults.defaultBase; Task { await saveAndTest() } }.toyOutline(fontSize: 12)
                             Button("仅测试") { Task { await testOnly() } }.buttonStyle(.plain).font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.primaryBlueDark)
                         }
@@ -653,14 +750,19 @@ struct SettingsView: View {
                     .padding(16)
                 }
 
-                Text("鹦鹉跟读 Mac v1.2.0 · SwiftUI / AppKit / AVFoundation 原生实现 · UI 布局参考 TideSparrow/shadowing-english (MIT)")
+                Text("鹦鹉跟读 Mac v1.4.0 · 内置本机独立引擎（语料/取流/切句/导入）· SwiftUI / AVFoundation 原生实现")
                     .font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
                     .frame(maxWidth: .infinity, alignment: .center).padding(.top, 4)
             }
             .padding(.horizontal, 28).padding(.top, 8).padding(.bottom, 30)
         }
         .onAppear {
-            draftBase = app.baseURL
+            draftBase = UserDefaults.standard.string(forKey: "shadow.serverBase") ?? AppDefaults.defaultBase
+            if app.engineMode != "local" { draftBase = app.baseURL }
+            draftProxy = UserDefaults.standard.string(forKey: "shadow.localProxy") ?? ""
+            draftLLMBase = UserDefaults.standard.string(forKey: "shadow.llmBase") ?? ""
+            draftLLMKey = UserDefaults.standard.string(forKey: "shadow.llmKey") ?? ""
+            draftLLMModel = UserDefaults.standard.string(forKey: "shadow.llmModel") ?? "gpt-4o-mini"
             micStatusText = currentMicText()
         }
         .confirmationDialog("确定重置全部学习进度、短语、精讲与词库？此操作不可撤销。", isPresented: $confirmReset, titleVisibility: .visible) {
@@ -757,11 +859,15 @@ struct SettingsView: View {
         msg = ""
         let b = APIClient.shared.normalizeBase(draftBase)
         draftBase = b
-        app.baseURL = b
-        UserDefaults.standard.set(b, forKey: "shadow.serverBase")
-        app.catalog = []
-        app.courseCache = [:]
-        await app.refreshHealthAndCatalog(base: b)
+        if app.engineMode != "remote" {
+            await app.setEngineMode("remote", remoteBase: b)
+        } else {
+            app.baseURL = b
+            UserDefaults.standard.set(b, forKey: "shadow.serverBase")
+            app.catalog = []
+            app.courseCache = [:]
+            await app.refreshHealthAndCatalog(base: b)
+        }
         msg = app.health != nil
             ? "连接成功！服务地址已保存为 \(b)。"
             : (app.catalogError.map { "已保存地址，但连接失败：\($0)" } ?? "连接失败，请检查服务器地址或网络。")

@@ -2,7 +2,7 @@
 
 [![Latest Release](https://img.shields.io/github/v/release/KaelZhang321/shadowing-tv?label=release)](https://github.com/KaelZhang321/shadowing-tv/releases/latest) [![Downloads](https://img.shields.io/github/downloads/KaelZhang321/shadowing-tv/total)](https://github.com/KaelZhang321/shadowing-tv/releases)
 
-[English](README.md) | [简体中文](#简体中文) · [Project Site](https://KaelZhang321.github.io/shadowing-tv/) · [Latest Release / 下载 APK](https://github.com/KaelZhang321/shadowing-tv/releases/latest) · [APK (raw)](tv/dist/shadowing-tv.apk) · **Mac 原生版 v1.3.1**：[mac/README.md](mac/README.md)（[DMG 下载](https://github.com/KaelZhang321/shadowing-tv/releases/download/mac-v1.3.1/ParrotShadowingMac-v1.3.1-macOS-arm64.dmg) · [zip 下载](https://github.com/KaelZhang321/shadowing-tv/releases/download/mac-v1.3.1/ParrotShadowingMac-v1.3.1-macOS-arm64.zip)）
+[English](README.md) | [简体中文](#简体中文) · [Project Site](https://KaelZhang321.github.io/shadowing-tv/) · [Latest Release / 下载 APK](https://github.com/KaelZhang321/shadowing-tv/releases/latest) · [APK (raw)](tv/dist/shadowing-tv.apk) · **Mac 原生版 v1.4.0**：[mac/README.md](mac/README.md)（[DMG 下载](https://github.com/KaelZhang321/shadowing-tv/releases/download/mac-v1.4.0/ParrotShadowingMac-v1.4.0-macOS-arm64.dmg) · [zip 下载](https://github.com/KaelZhang321/shadowing-tv/releases/download/mac-v1.4.0/ParrotShadowingMac-v1.4.0-macOS-arm64.zip)）
 
 A native **Android TV** shadowing (repeat-after-speech) English learning app with a companion
 online corpus service. Built for the 10-foot living-room experience: remote-control navigation,
@@ -107,7 +107,7 @@ Set `BILI_DISABLED=1` to force YouTube-only, or `BILI_MAP_JSON=/path/to/map.json
 | `tv/tools/` | APK build, unit-test runner, e2e & LLM fallback harness, mock LLM |
 | `tv/docs/` | Product README, API spec, test report, 53 UI screenshots |
 | `tv/dist/` | Signed v1.4.0 APK |
-| `mac/` | Native macOS client (Swift / SwiftUI / AVFoundation) sharing the same 7-step & scoring core ([mac/README.md](mac/README.md)) |
+| `mac/` | Native macOS client (Swift / SwiftUI / AVFoundation) with embedded local engine & custom URL import — zero external server dependency ([mac/README.md](mac/README.md)) |
 | `server/app.py` | Online corpus / streaming / LLM proxy service |
 | `tools/` | Corpus sync, whole-sentence segmentation, A/B evaluator, brand asset generator |
 | `index.html`, `assets/` | Bilingual GitHub Pages landing site |
@@ -157,6 +157,6 @@ adb install -r tv/dist/shadowing-tv.apk   # 电视开机自动连云端；设置
 
 ### Mac 原生桌面版（macOS 13+ / Apple Silicon）
 
-另附纯 Swift / SwiftUI / AVFoundation 原生实现的 Mac 客户端（非网页套壳）：连接同一云端服务，支持语料册筛选、七步跟读与快练、点击查词与 Mac 原生朗读、麦克风录音节奏评分、词根词库、间隔复习与音频本机离线缓存。**v1.1.0** 进一步整合参考项目 [TideSparrow/shadowing-english](https://github.com/TideSparrow/shadowing-english)（MIT）的自由精听工作台（与七步并存）、AB 区间循环时间轴、词下释义全文阅读器、三卡精讲与本地缓存免 Token、短语闪卡间隔复习、同句多次录音历史、十级成长 XP/徽章与 CSV/TSV 导出。**v1.2.0** 进一步按参考项目的桌面端样式、布局与排版全面重构 UI（多邻国式品牌绿/蓝玩具设计令牌、奶油彩泡背景、圆角 34 浮动侧栏、隐藏侧栏的深色舞台 + 逐句精听白面板、暖米三卡精讲与蓝框看中文想英文复习闪卡等）。**v1.3.0** 进一步从参考源码机制层整合四件事：统一毫秒半开区间 `[A,B)` 与句子重叠推导（点选多句循环、独立 A/B 手柄预览、字幕偏移 ±3s、循环外才退出、进度条不再改 A）、基于 `AVAssetReader` 的原生 16kHz 原声截取与 `.m4a` 片段导出（不依赖 ffmpeg）、三遍学习法与连续通读切换、以及「去头静音双波形叠加 + 免费本机词识别匹配 + 点词片段回放 + 发音要领建议」的跟读对照台。**v1.3.1** 根治句尾多余音频：移除固定 +380ms 尾垫，新增局部波谷声学切句与采样级物理精剪 WAV 播放（文件末尾即切点，100% 不播出下一句首词或字幕未标注的观众笑声），未缓存首遍走零尾垫紧凑区间加 `forwardPlaybackEndTime` 精确停。安装包（DMG / zip）发布在独立 Release [`mac-v1.3.1`](https://github.com/KaelZhang321/shadowing-tv/releases/tag/mac-v1.3.1)（Mac 1.3.0 / 1.2.0 / 1.1.0 / 1.0.0 历史包分别保留在 `mac-v1.3.0`、`mac-v1.2.0`、`mac-v1.1.0` 与 `v1.4.0`），构建与使用说明见 [`mac/README.md`](mac/README.md)。
+另附纯 Swift / SwiftUI / AVFoundation 原生实现的 Mac 客户端（非网页套壳）：默认使用内置本机独立引擎（也可切换远端服务）；支持语料册筛选、七步跟读与快练、点击查词与 Mac 原生朗读、麦克风录音节奏评分、词根词库、间隔复习与音频本机离线缓存。**v1.1.0** 进一步整合参考项目 [TideSparrow/shadowing-english](https://github.com/TideSparrow/shadowing-english)（MIT）的自由精听工作台（与七步并存）、AB 区间循环时间轴、词下释义全文阅读器、三卡精讲与本地缓存免 Token、短语闪卡间隔复习、同句多次录音历史、十级成长 XP/徽章与 CSV/TSV 导出。**v1.2.0** 进一步按参考项目的桌面端样式、布局与排版全面重构 UI（多邻国式品牌绿/蓝玩具设计令牌、奶油彩泡背景、圆角 34 浮动侧栏、隐藏侧栏的深色舞台 + 逐句精听白面板、暖米三卡精讲与蓝框看中文想英文复习闪卡等）。**v1.3.0** 进一步从参考源码机制层整合四件事：统一毫秒半开区间 `[A,B)` 与句子重叠推导（点选多句循环、独立 A/B 手柄预览、字幕偏移 ±3s、循环外才退出、进度条不再改 A）、基于 `AVAssetReader` 的原生 16kHz 原声截取与 `.m4a` 片段导出（不依赖 ffmpeg）、三遍学习法与连续通读切换、以及「去头静音双波形叠加 + 免费本机词识别匹配 + 点词片段回放 + 发音要领建议」的跟读对照台。**v1.3.1** 根治句尾多余音频：移除固定 +380ms 尾垫，新增局部波谷声学切句与采样级物理精剪 WAV 播放（文件末尾即切点，100% 不播出下一句首词或字幕未标注的观众笑声），未缓存首遍走零尾垫紧凑区间加 `forwardPlaybackEndTime` 精确停。（早期历史包分别保留在 `mac-v1.3.1`、`mac-v1.3.0`、`mac-v1.2.0`、`mac-v1.1.0` 与 `v1.4.0`），构建与使用说明见 [`mac/README.md`](mac/README.md)。 **v1.4.0** 进一步把整套服务端能力内置进 Mac App（仅监听 `127.0.0.1` 的本机独立引擎：内嵌 CPython + yt-dlp + deno + 全部 764 门字幕语料，彻底摆脱对外部服务器的依赖，也不需要用户安装 Python/Homebrew/ffmpeg/Node/Deno），并支持在 App 内直接粘贴 YouTube / 哔哩哔哩链接导入学习（YouTube 自动对齐 CC 字幕；B站等无字幕视频自动下载音频并调用 macOS 端侧英文语音识别分句，导入后音频与全节字幕永久离线可学）。安装包（DMG / zip）发布在独立 Release [`mac-v1.4.0`](https://github.com/KaelZhang321/shadowing-tv/releases/tag/mac-v1.4.0)（历史 Mac 1.3.1 / 1.3.0 / 1.2.0 / 1.1.0 / 1.0.0 与 TV `v1.4.0` 均原样保留）。
 
 源码采用 MIT 协议；课程名称、封面、字幕与音频归原作者及平台所有，本项目不分发这些内容。

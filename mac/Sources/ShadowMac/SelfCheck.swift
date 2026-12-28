@@ -30,23 +30,45 @@ enum SelfCheck {
     @MainActor
     static func runAll() async -> Bool {
         failedChecks = 0
-        let base = UserDefaults.standard.string(forKey: "shadow.serverBase") ?? AppDefaults.defaultBase
+        let localEngine = LocalEngine()
+        defer { localEngine.stopSync() }
+        let startedBase = await localEngine.ensureStarted()
+        check(!startedBase.isEmpty && LocalEngine.isLocalhostURL(startedBase), "本机独立引擎启动并仅监听 127.0.0.1",
+              startedBase.isEmpty ? localEngine.errorMessage : startedBase)
+        guard !startedBase.isEmpty else { return false }
+        let base = startedBase
         var allOk = true
 
         do {
-            let h = try await APIClient.shared.health(base)
-            check(h.ok && h.videosReady > 0, "云端 /api/health", "videos=\(h.videosReady), biliMapped=\(h.biliMapped), playable=\(h.audioPlayableCount), llm=\(h.llm.configured)")
+            let _ = try await APIClient.shared.importCustomLink(base, url: "https://example.com/not-video")
+            check(false, "自定义导入接口对非法平台链接返回参数错误")
+        } catch let e as APIError {
+            if case .http(let code, _) = e { check(code == 400, "自定义导入接口参数校验（本机接口已挂载）", "HTTP \(code)") }
+            else { check(false, "自定义导入接口参数校验", e.localizedDescription) }
         } catch {
-            check(false, "云端 /api/health", error.localizedDescription)
+            check(false, "自定义导入接口参数校验", error.localizedDescription)
+        }
+        do {
+            try await APIClient.shared.configureLocalLLM(base, llmBase: "", key: "", model: "")
+            check(true, "本机 LLM 配置热更新接口可用", "未配置 Key 时回退本地模板")
+        } catch {
+            check(false, "本机 LLM 配置热更新接口可用", error.localizedDescription)
+        }
+
+        do {
+            let h = try await APIClient.shared.health(base)
+            check(h.ok && h.videosReady > 0, "本机引擎 /api/health", "videos=\(h.videosReady), biliMapped=\(h.biliMapped), playable=\(h.audioPlayableCount), llm=\(h.llm.configured)")
+        } catch {
+            check(false, "本机引擎 /api/health", error.localizedDescription)
             return false
         }
 
         let cat: CatalogResponse
         do {
             cat = try await APIClient.shared.catalog(base)
-            check(cat.videos.count >= 100, "云端 /api/catalog", "\(cat.videos.count) 门课程，meta 可播 \(cat.meta.audioPlayableCount)")
+            check(cat.videos.count >= 100, "本机引擎 /api/catalog", "\(cat.videos.count) 门课程，meta 可播 \(cat.meta.audioPlayableCount)")
         } catch {
-            check(false, "云端 /api/catalog", error.localizedDescription)
+            check(false, "本机引擎 /api/catalog", error.localizedDescription)
             return false
         }
 

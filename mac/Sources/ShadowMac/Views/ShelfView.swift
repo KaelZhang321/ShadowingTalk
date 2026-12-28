@@ -6,6 +6,7 @@ struct ShelfView: View {
 
     @State private var query = ""
     @State private var onlyPlayable = false
+    @State private var onlyCustom = false
     @State private var levelFilter = "全部"
     @State private var topicFilter = "全部主题"
     @State private var channelFilter = "全部频道"
@@ -21,6 +22,13 @@ struct ShelfView: View {
                     Text("在线语料册").font(.system(size: 26, weight: .bold))
                     Text("\(filtered.count) / \(app.catalog.count) 门").font(.callout).foregroundStyle(.secondary)
                     Spacer()
+                    Button {
+                        app.importModel.openSheet()
+                    } label: {
+                        Label(app.importModel.isRunning ? "导入中…" : "添加链接", systemImage: "plus.link")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Theme.brandGreen)
                     if app.catalogLoading { ProgressView().controlSize(.small) }
                     Button {
                         app.detailCourse = nil
@@ -45,6 +53,8 @@ struct ShelfView: View {
                     .frame(maxWidth: 360)
 
                     Toggle("仅看可播放音频", isOn: $onlyPlayable)
+                        .toggleStyle(.checkbox)
+                    Toggle("我导入的", isOn: $onlyCustom)
                         .toggleStyle(.checkbox)
 
                     Picker("难度", selection: $levelFilter) {
@@ -101,6 +111,7 @@ struct ShelfView: View {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
         var list = app.catalog.filter { v in
             if onlyPlayable && !v.audioPlayable { return false }
+            if onlyCustom && !v.id.hasPrefix("imp_") { return false }
             if levelFilter != "全部" && v.level != levelFilter { return false }
             if topicFilter != "全部主题" && v.topic != topicFilter && !v.topics.contains(topicFilter) { return false }
             if channelFilter != "全部频道" && v.channel != channelFilter { return false }

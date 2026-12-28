@@ -1,0 +1,596 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""本机独立引擎专用：自定义链接（YouTube / B站）导入流水线。
+
+仅在 server/app.py 以 --local-mac 启动时挂载；公网电视服务端绝不开放此模块，避免暴露开放代理解析接口。
+字幕优先走平台人工 CC / 自动字幕（json3 + ASR 词级对齐 + DP 整句切分）；
+B 站等无英文字幕链接回退「下载本地音频 → macOS SpeechTranscriber 分片识别 → 回传词时间轴 → 整句装配」。
+"""
+import glob
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import uuid
+
+JOBS = {}
+JOBS_LOCK = threading.Lock()
+CFG = {}
+
+
+def init(cfg):
+    """cfg 由 app.py 注入：F、media_dir、subs_dir、on_course_ready(v, audio_path, is_bili)。"""
+    CFG.update(cfg)
+
+
+def normalize_target(raw):
+    s = (raw or '').strip()
+    if not s:
+        raise ValueError('请粘贴视频链接（YouTube 或哔哩哔哩）')
+    if re.match(r'^BV[0-9A-Za-z]{10}$', s):
+        return 'bilibili', 'https://www.bilibili.com/video/' + s
+    if re.match(r'^[A-Za-z0-9_-]{11}$', s):
+        return 'youtube', 'https://www.youtube.com/watch?v=' + s
+    if not re.match(r'^https?://', s, re.I):
+        s = 'https://' + s
+    host = (s.split('/')[2] or '').lower() if '/' in s[8:] else ''
+    if 'bilibili.com' in host or 'b23.tv' in host:
+        return 'bilibili', s
+    if 'youtube.com' in host or 'youtu.be' in host:
+        return 'youtube', s
+    raise ValueError('暂只支持 YouTube（youtube.com / youtu.be）或哔哩哔哩（bilibili.com / b23.tv）链接，收到：' + s[:120])
+
+
+def _public_job(j):
+    if not j:
+        return None
+    return {
+        'jobId': j['jobId'],
+        'status': j['status'],
+        'stage': j.get('stage', ''),
+        'progress': round(float(j.get('progress', 0.0)), 3),
+        'message': j.get('message', ''),
+        'videoId': j.get('videoId', ''),
+        'title': j.get('title', ''),
+        'needAsr': j['status'] == 'need_asr',
+        'audioPath': j.get('audioPath', '') if j['status'] == 'need_asr' else '',
+        'alreadyExists': bool(j.get('alreadyExists', False)),
+    }
+
+
+def get_job(job_id):
+    with JOBS_LOCK:
+        j = JOBS.get(job_id)
+        return _public_job(j)
+
+
+def get_audio_path(job_id):
+    with JOBS_LOCK:
+        j = JOBS.get(job_id)
+        if not j or j.get('status') != 'need_asr':
+            return None
+        return j.get('audioPath')
+
+
+def start_import(raw_url):
+    kind, url = normalize_target(raw_url)
+    job_id = uuid.uuid4().hex[:12]
+    with JOBS_LOCK:
+        # 简单容量控制：只保留最近 30 个任务
+        for old in list(JOBS.keys())[:-30]:
+            JOBS.pop(old, None)
+        JOBS[job_id] = {
+            'jobId': job_id, 'status': 'running', 'stage': '校验链接', 'progress': 0.02,
+            'message': '准备解析链接…', 'videoId': '', 'title': '', 'kind': kind, 'url': url,
+        }
+    threading.Thread(target=_run_fetch, args=(job_id,), daemon=True, name='custom-import-' + job_id).start()
+    return job_id, url
+
+
+def _set(job_id, **kw):
+    with JOBS_LOCK:
+        j = JOBS.get(job_id)
+        if j is not None:
+            j.update(kw)
+
+
+def _ytdlp_cmd():
+    # 直接复用当前内嵌 Python 解释器跑 -m yt_dlp，避免 PATH / shebang 依赖
+    return [sys.executable, '-m', 'yt_dlp', '--no-warnings', '--no-playlist', '--no-update']
+
+
+def _run_cmd(cmd, cwd, timeout, stage_cb=None):
+    env = dict(os.environ)
+    env['PYTHONDONTWRITEBYTECODE'] = '1'
+    env.setdefault('DENO_NO_UPDATE_CHECK', '1')
+    p = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+    out_lines, err_lines = [], []
+
+    def _drain(pipe, store):
+        try:
+            for raw in pipe:
+                s = raw.decode('utf-8', 'replace').strip()
+                if s:
+                    store.append(s)
+                    del store[:-40]
+                    if stage_cb:
+                        stage_cb(s)
+        except Exception:
+            pass
+
+    t_out = threading.Thread(target=_drain, args=(p.stdout, out_lines), daemon=True)
+    t_err = threading.Thread(target=_drain, args=(p.stderr, err_lines), daemon=True)
+    t_out.start()
+    t_err.start()
+    t_out.join(timeout=timeout)
+    if t_out.is_alive():
+        p.kill()
+        raise RuntimeError('解析超时（超过 %d 秒），请检查网络或代理设置' % timeout)
+    t_err.join(timeout=5)
+    p.wait(timeout=10)
+    return p.returncode, out_lines, err_lines
+
+
+def _slim_meta(info):
+    dur = info.get('duration') or 0
+    try:
+        dur_sec = max(1, int(round(float(dur))))
+    except Exception:
+        dur_sec = 0
+    chaps = []
+    for ch in (info.get('chapters') or []):
+        if isinstance(ch, dict):
+            chaps.append({'title': ch.get('title') or '', 'start_time': ch.get('start_time') or 0,
+                          'end_time': ch.get('end_time') or 0})
+    return {
+        'id': str(info.get('id') or ''),
+        'title': info.get('title') or str(info.get('id') or '自定义课程'),
+        'channel': info.get('channel') or info.get('uploader') or '自定义导入',
+        'uploader': info.get('uploader') or info.get('channel') or '自定义导入',
+        'duration': dur_sec,
+        'view_count': int(info.get('view_count') or 0),
+        'upload_date': str(info.get('upload_date') or ''),
+        'thumbnail': info.get('thumbnail') or '',
+        'description': info.get('description') or '',
+        'categories': info.get('categories') or ['自定义课程'],
+        'tags': info.get('tags') or [],
+        'chapters': chaps,
+        'language': info.get('language') or 'en',
+    }
+
+
+def _find_human_sub(work, raw_vid, F):
+    hp = F.human_sub_path(work, raw_vid)
+    if hp and os.path.exists(hp):
+        return hp
+    # 兜底：任何平台字幕 json3（排除 en-orig 纯自动对齐流）
+    for p in sorted(glob.glob(os.path.join(work, raw_vid + '*.json3'))):
+        if not p.endswith('.en-orig.json3'):
+            return p
+    return None
+
+
+def _download_local_audio(job_id, work, raw_vid, vid, url):
+    _set(job_id, status='running', stage='下载课程音频到本机', progress=0.42,
+         message='正在把原声音频保存到本机（之后离线也能练）…')
+    tmp_dir = os.path.join(work, 'audio_dl')
+    os.makedirs(tmp_dir, exist_ok=True)
+    dest = os.path.join(CFG['media_dir'], vid + '.m4a')
+
+    last_err = ''
+    for selector in ('bestaudio[ext=m4a]/bestaudio[ext=mp4]', 'bestaudio'):
+        out_tpl = os.path.join(tmp_dir, raw_vid + '.%(ext)s')
+        cmd = _ytdlp_cmd() + [
+            '--retries', '3', '--extractor-retries', '2', '--socket-timeout', '25',
+            '-f', selector, '--force-overwrites', '-o', out_tpl, url,
+        ]
+        prog_re = re.compile(r'\[download\]\s+(\d+(?:\.\d+)?)%')
+
+        def _prog(line):
+            nonlocal_prog = prog_re.search(line)
+            if nonlocal_prog:
+                pct = float(nonlocal_prog.group(1)) / 100.0
+                _set(job_id, progress=min(0.78, 0.42 + pct * 0.36),
+                     message='下载音频中 %d%%' % int(pct * 100))
+
+        try:
+            rc, out_l, err_l = _run_cmd(cmd, tmp_dir, timeout=600, stage_cb=_prog)
+        except Exception as e:  # noqa
+            last_err = str(e)
+            continue
+        if rc == 0:
+            cands = []
+            for ext in ('.m4a', '.mp4', '.m4s', '.webm', '.mkv'):
+                cands.extend(glob.glob(os.path.join(tmp_dir, raw_vid + '*' + ext)))
+            cands = [p for p in cands if os.path.isfile(p) and os.path.getsize(p) > 32_768
+                     and not p.endswith('.part')]
+            if cands:
+                src = sorted(cands, key=lambda p: 0 if p.endswith('.m4a') else 1)[0]
+                if not src.endswith(('.m4a', '.mp4', '.m4s')):
+                    # AVPlayer 需要 MP4 家族容器；非 m4a/mp4 兜底失败并明确提示
+                    last_err = '下载到的音频容器不是 MP4/M4A（%s），本机原生播放器无法直接解码' % os.path.splitext(src)[1]
+                    continue
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
+                os.replace(src, dest)
+                return dest
+            last_err = '音频文件下载后未找到有效文件'
+        else:
+            last_err = '；'.join(err_l[-2:])[:260] or ('yt-dlp rc=%d' % rc)
+    raise RuntimeError('音频下载失败：' + last_err)
+
+
+def _run_fetch(job_id):
+    F = CFG['F']
+    with JOBS_LOCK:
+        j = JOBS.get(job_id)
+        if not j:
+            return
+        kind, url = j['kind'], j['url']
+    work = os.path.join(CFG['subs_dir'], job_id)
+    os.makedirs(work, exist_ok=True)
+    try:
+        _set(job_id, stage='提取视频信息与字幕', progress=0.08, message='正在用内置 yt-dlp 解析链接与英文字幕…')
+        cmd = _ytdlp_cmd() + ['--retries', '2', '--extractor-retries', '2', '--socket-timeout', '20',
+                              '--skip-download', '--write-info-json', '-o', '%(id)s', '--paths', work]
+        if kind == 'youtube':
+            cmd += ['--write-subs', '--write-auto-subs', '--sub-langs', 'en,en-US,en-GB,en-orig',
+                    '--sub-format', 'json3']
+        else:
+            cmd += ['--write-subs']
+        cmd.append(url)
+
+        def _meta_prog(line):
+            if 'Downloading' in line:
+                _set(job_id, message=line[:110])
+
+        rc, out_l, err_l = _run_cmd(cmd, work, timeout=180, stage_cb=_meta_prog)
+        infos = sorted(glob.glob(os.path.join(work, '*.info.json')), key=os.path.getmtime, reverse=True)
+        if not infos or not os.path.isfile(infos[0]):
+            detail = '；'.join(err_l[-3:])[:280] or '未获取到视频信息'
+            hint = ''
+            if kind == 'youtube':
+                hint = '（YouTube 需要本机网络可访问 YouTube；若处于代理环境，可在「设置 → 本机引擎」填代理地址后重试）'
+            raise RuntimeError('视频信息解析失败：' + detail + hint)
+        if rc != 0:
+            # yt-dlp 字幕部分失败但 info.json 已写出时仍可继续
+            _set(job_id, message='部分字幕轨未取到，检查可用字幕文件…')
+
+        info = json.load(open(infos[0], 'r', encoding='utf-8'))
+        if isinstance(info.get('entries'), list) and info['entries']:
+            first = info['entries'][0]
+            if isinstance(first, dict) and first.get('id'):
+                info = first
+        raw_vid = str(info.get('id') or os.path.basename(infos[0]).replace('.info.json', '')).strip()
+        if not raw_vid:
+            raise RuntimeError('未能解析出视频 ID')
+        is_bili = kind == 'bilibili' or str(raw_vid).startswith('BV')
+        vid = 'imp_' + raw_vid
+        slim = _slim_meta(info)
+        slim['id'] = vid
+        title = slim['title']
+        _set(job_id, title=title, videoId=vid, progress=0.25, message='已获取《%s》信息' % title[:48])
+
+        dest = _download_local_audio(job_id, work, raw_vid, vid, url)
+        _set(job_id, progress=0.84, stage='整理字幕与整句切分', message='正在切句、词级对齐与音变语块标注…')
+
+        human = []
+        hp = _find_human_sub(work, raw_vid, F)
+        if hp:
+            try:
+                human = F.read_human_events(hp)
+            except Exception:
+                human = []
+        # B站若恰好有 en.json3 已由上面拿到；再兜底看有没有其它英文字幕轨
+        if not human:
+            for extra in sorted(glob.glob(os.path.join(work, '*.en*.json3'))):
+                try:
+                    ev = F.read_human_events(extra)
+                    if ev:
+                        human = ev
+                        break
+                except Exception:
+                    continue
+
+        if human:
+            asr_path = os.path.join(work, raw_vid + '.en-orig.json3')
+            asr = F.read_asr_words(asr_path) if os.path.exists(asr_path) else []
+            # 若只有自动字幕 en.json3 而词时间也主要来自它，asr_words 为空时 global_align 会按字符位置回退
+            v = F.build_video(vid, slim, human, asr, max_preview_sections=10000)
+            if v and v.get('totalSentences', 0) >= 1:
+                v['captionsKind'] = '英文字幕对齐' if kind == 'youtube' else '平台字幕'
+                _finalize(job_id, v, dest, is_bili, url)
+                shutil.rmtree(work, ignore_errors=True)
+                return
+
+        # 无可用英文字幕（常见于 B 站）→ 交给 Mac 端侧语音识别
+        audio_path = dest
+        with JOBS_LOCK:
+            j = JOBS.get(job_id)
+            if j is not None:
+                j['pending'] = {'vid': vid, 'slim': slim, 'is_bili': is_bili, 'url': url}
+                j['status'] = 'need_asr'
+                j['stage'] = '需要本机语音识别'
+                j['progress'] = 0.86
+                j['audioPath'] = audio_path
+                j['message'] = '该视频没有可用英文字幕，将调用 macOS 本机语音识别生成字幕与词级时间轴（首次请在系统弹窗允许「语音识别」权限）。'
+    except Exception as e:  # noqa
+        _set(job_id, status='error', stage='导入失败', message=str(e)[:360])
+
+
+def _finalize(job_id, v, audio_path, is_bili, url):
+    _set(job_id, status='running', stage='保存课程到本机书架', progress=0.96, message='正在写入本机语料库…')
+    v['customLocal'] = True
+    v['audioPlayable'] = True
+    v['audioSource'] = 'bilibili' if is_bili else 'youtube'
+    v['customUrl'] = url
+    CFG['on_course_ready'](v, audio_path, is_bili)
+    _set(job_id, status='done', stage='完成', progress=1.0,
+         videoId=v['id'], title=v['title'],
+         message='导入完成：共 %d 句 / %d 个小节（全部带逐句字幕，可离线播放）' % (v['totalSentences'], len(v['sections'])))
+
+
+def finish_asr(job_id, tokens):
+    with JOBS_LOCK:
+        j = JOBS.get(job_id)
+        if not j:
+            return False, '导入任务不存在或已过期，请重新提交链接'
+        if j.get('status') != 'need_asr':
+            return False, '该任务当前不在等待语音识别状态'
+        j['status'] = 'running'
+        j['stage'] = '装配整句与词级时间轴'
+        j['progress'] = 0.92
+        j['message'] = '已收到本机语音识别词序列，正在切句与标注…'
+    threading.Thread(target=_run_asr_build, args=(job_id, tokens), daemon=True,
+                     name='custom-asr-build-' + job_id).start()
+    return True, ''
+
+
+def _run_asr_build(job_id, tokens):
+    F = CFG['F']
+    try:
+        with JOBS_LOCK:
+            j = JOBS.get(job_id)
+            pend = dict(j['pending']) if j and j.get('pending') else None
+            audio_path = os.path.join(CFG['media_dir'], (pend['vid'] if pend else '') + '.m4a')
+        if not pend:
+            raise RuntimeError('任务上下文丢失，请重新导入')
+        items = []
+        for t in (tokens or []):
+            txt = str(t.get('text') or '').strip()
+            if not txt:
+                continue
+            try:
+                s0 = int(round(float(t.get('startMs') or 0)))
+                s1 = int(round(float(t.get('endMs') or (s0 + 160))))
+            except Exception:
+                continue
+            if s1 <= s0:
+                s1 = s0 + 120
+            parts = txt.split()
+            if not parts:
+                continue
+            weights = [max(1, len(re.sub(r'[^A-Za-z0-9]', '', p))) for p in parts]
+            tot = sum(weights) or 1
+            acc = 0
+            for idx, (p, wgt) in enumerate(zip(parts, weights)):
+                ps = s0 + int((s1 - s0) * (acc / tot))
+                acc += wgt
+                pe = s1 if idx == len(parts) - 1 else ps + max(60, (s1 - s0) // max(1, len(parts)))
+                clean = F.clean_text(p)
+                norm = F.normalize_word(clean)
+                if not norm:
+                    continue
+                items.append({'w': clean, 'norm': norm, 't': ps, 'end': pe})
+        items.sort(key=lambda x: x['t'])
+        if len(items) < 5:
+            raise RuntimeError('本机语音识别未得到有效英文词序列（可能录音过轻、非英文语音或权限被拒绝）')
+
+        events, cur = [], []
+        boundary_words = {'because', 'unless', 'otherwise', 'however', 'therefore', 'so'}
+        for it in items:
+            if cur:
+                gap = it['t'] - cur[-1]['end']
+                span = it['end'] - cur[0]['t']
+                lw = cur[-1]['norm']
+                should_split = (gap > 600 and len(cur) >= 4) or span >= 9500 or len(cur) >= 14 \
+                    or (lw in boundary_words and len(cur) >= 6) or lw in ('success.', 'pursue.', 'becoming.')
+                if should_split:
+                    t0 = cur[0]['t']
+                    t1 = max(t0 + 300, min(it['t'], cur[-1]['end'] + 120))
+                    txt = ' '.join(x['w'] for x in cur).strip()
+                    if txt and txt[0].isalpha():
+                        txt = txt[0].upper() + txt[1:]
+                    if txt and txt[-1] not in '.?!':
+                        txt += '.'
+                    events.append({'start': t0, 'dur': max(300, t1 - t0), 'text': txt})
+                    cur = []
+            cur.append(it)
+        if cur:
+            t0 = cur[0]['t']
+            t1 = max(t0 + 300, cur[-1]['end'])
+            txt = ' '.join(x['w'] for x in cur).strip()
+            if txt and txt[0].isalpha():
+                txt = txt[0].upper() + txt[1:]
+            if txt and txt[-1] not in '.?!':
+                txt += '.'
+            events.append({'start': t0, 'dur': max(300, t1 - t0), 'text': txt})
+        asr_words = [{'w': it['norm'], 't': it['t']} for it in items]
+
+        v = F.build_video(pend['vid'], pend['slim'], events, asr_words, max_preview_sections=10000)
+        if not v or v.get('totalSentences', 0) < 1:
+            v = _fallback_build_from_words(F, pend['vid'], pend['slim'], items)
+        # 本机 ASR 可能不带标点/大写：做轻量排版美化（不改词数与词时间）
+        for sec in v['sections']:
+            for s in sec['sentences']:
+                txt = s['text'].strip()
+                if txt:
+                    for i, ch in enumerate(txt):
+                        if ch.isalpha():
+                            txt = txt[:i] + txt[i].upper() + txt[i + 1:]
+                            break
+                    if txt[-1] not in '.?!':
+                        txt += '.'
+                    s['text'] = txt
+        v = _polish_asr_sentences(F, v)
+        v['captionsKind'] = '本机语音识别'
+        v['captionSource'] = 'macos-speech-ondevice'
+        _finalize(job_id, v, audio_path, pend['is_bili'], pend['url'])
+        subs_job_dir = os.path.join(CFG['subs_dir'], job_id)
+        shutil.rmtree(subs_job_dir, ignore_errors=True)
+    except Exception as e:  # noqa
+        _set(job_id, status='error', stage='语音识别装配失败', message=str(e)[:360])
+
+
+def _fallback_build_from_words(F, vid, meta, items):
+    """极端情况下 segment_sentences 句数不足时，直接按词间隔/长度成句并保留精确词时间。"""
+    chunks, cur = [], []
+    for it in items:
+        if cur and (len(cur) >= 11 or it['t'] - cur[-1]['t'] > 600):
+            chunks.append(cur)
+            cur = []
+        cur.append(it)
+    if cur:
+        chunks.append(cur)
+    secs_in = []
+    for grp in chunks:
+        st = max(0, grp[0]['t'] - 60)
+        en = max(st + 240, grp[-1]['end'] + 40)
+        text = ' '.join(x['w'] for x in grp)
+        s = {
+            'text': text, 'startMs': int(st), 'endMs': int(en), 'durMs': int(en - st),
+            'words': [{'w': x['w'], 't': max(0, x['t'] - int(st))} for x in grp],
+            '_boundary': 1,
+        }
+        s['changes'] = F.detect_changes(s['words'])
+        s['chunks'] = F.extract_chunks(s['text'])
+        secs_in.append(s)
+    # 复用 build_video 的小节封装与统计结构：直接构造等价结构
+    sections = []
+    cur, idx = [], 1
+    for s in secs_in:
+        span = (s['endMs'] - cur[0]['startMs']) if cur else 0
+        if cur and (len(cur) >= 6 or span >= 45000):
+            sections.append(cur); idx += 1; cur = []
+        cur.append(s)
+    if cur:
+        sections.append(cur)
+    sec_out = []
+    for i, sec in enumerate(sections):
+        wms = F.wpm_of(sec)
+        lv, basis = F.est_level(wms['wpm'], wms['stats']['longPct'], wms['stats']['avgWords'])
+        sec_out.append({
+            'id': '%s-%02d' % (vid, i + 1), 'n': i + 1,
+            'startMs': sec[0]['startMs'], 'endMs': sec[-1]['endMs'],
+            'startLabel': F.fmt_mmss(sec[0]['startMs']), 'endLabel': F.fmt_mmss(sec[-1]['endMs']),
+            'durationSec': round((sec[-1]['endMs'] - sec[0]['startMs']) / 1000.0, 1),
+            'sentenceCount': len(sec), 'wpm': wms['wpm'], 'level': lv, 'levelBasis': basis,
+            'difficulty': '难' if wms['wpm'] >= 160 else '易', 'hardBase': '难' if wms['wpm'] >= 160 else '易',
+            'changes': sorted({c['type'] for x in sec for c in x['changes']}),
+            'sentences': [
+                {'text': x['text'], 'startMs': x['startMs'], 'endMs': x['endMs'], 'durMs': x['durMs'],
+                 'words': x['words'], 'changes': x['changes'], 'chunks': x['chunks']} for x in sec
+            ],
+        })
+    all_w = F.wpm_of(secs_in)
+    lv, basis = F.est_level(all_w['wpm'], all_w['stats']['longPct'], all_w['stats']['avgWords'])
+    dur_ms = secs_in[-1]['endMs'] if secs_in else int(meta['duration']) * 1000
+    dur_s = max(int(meta['duration']), int(dur_ms // 1000))
+    title_full = meta.get('title') or vid
+    return {
+        'id': vid, 'videoId': vid, 'title': title_full[:80], 'titleFull': title_full,
+        'speaker': meta.get('uploader') or '', 'channel': meta.get('channel') or '',
+        'durationSec': dur_s, 'duration': F.fmt_mmss(dur_s * 1000),
+        'views': meta.get('view_count') or 0, 'viewsLabel': F.human_views(meta.get('view_count') or 0),
+        'uploadDate': meta.get('upload_date') or '', 'category': (meta.get('categories') or [''])[0],
+        'level': lv, 'levelBasis': basis, 'wpm': all_w['wpm'],
+        'longWordPct': round(all_w['stats']['longPct'], 2), 'avgWords': round(all_w['stats']['avgWords'], 1),
+        'topic': '自定义课程', 'topics': ['自定义课程'],
+        'thumbnail': meta.get('thumbnail') or '',
+        'captionsKind': '本机语音识别', 'captionLang': 'en', 'captionSource': 'macos-speech-ondevice',
+        'totalSentences': len(secs_in), 'totalSections': len(sec_out),
+        'chapters': [], 'sections': sec_out, 'restSections': [],
+        'stage': '初级' if lv in ('A1', 'A2') else '中级' if lv == 'B1' else '中高级' if lv == 'B2' else '高级',
+    }
+
+
+
+def _polish_asr_sentences(F, v):
+    """兜底切短 ASR 长句（>12s）并按最多 6 句分节；句子起止用区间线性插值，保证严格不重叠。"""
+    all_sents = []
+    for sec in (v.get('sections') or []):
+        for s in (sec.get('sentences') or []):
+            all_sents.append(s)
+    if not all_sents:
+        return v
+    total_ms = int(round(float(v.get('durationSec') or 0) * 1000)) or 0
+    sent_objs = []
+    for s in all_sents:
+        st, en = int(s['startMs']), max(int(s['startMs']) + 200, int(s['endMs']))
+        txt_full = s['text'].strip()
+        ws = [w['w'] for w in (s.get('words') or [])] or txt_full.split()
+        span = en - st
+        k = 1
+        if span > 12000:
+            k = max(2, int(span // 10000) + (1 if span % 10000 > 4000 else 0))
+            k = min(k, max(1, len(ws) // 5))
+        per = max(1, (len(ws) + k - 1) // k)
+        groups = [ws[i:i + per] for i in range(0, len(ws), per)] or [[txt_full]]
+        kk = len(groups)
+        prev_en = None
+        for j, gw in enumerate(groups):
+            gst = st + (span * j) // kk
+            gen = st + (span * (j + 1)) // kk if j < kk - 1 else en
+            if prev_en is not None:
+                gst = max(gst, prev_en)
+            if total_ms > 0:
+                gen = min(gen, total_ms)
+            gen = max(gst + 200, gen)
+            txt = ' '.join(gw).strip()
+            if txt:
+                for idx, ch in enumerate(txt):
+                    if ch.isalpha():
+                        txt = txt[:idx] + txt[idx].upper() + txt[idx + 1:]
+                        break
+                if txt[-1] not in '.?!':
+                    txt += '.'
+            words = [{'w': w, 't': gst + ((gen - gst) * m) // max(1, len(gw))} for m, w in enumerate(gw)]
+            s_new = {
+                'text': txt, 'startMs': gst, 'endMs': gen, 'durMs': gen - gst,
+                'words': words,
+                'changes': F.detect_changes(words),
+                'chunks': F.extract_chunks(txt),
+            }
+            sent_objs.append(s_new)
+            prev_en = gen
+
+    buckets = [sent_objs[i:i + 6] for i in range(0, len(sent_objs), 6)]
+    if len(buckets) >= 2 and len(buckets[-1]) == 1 and len(buckets[-2]) < 9:
+        last = buckets.pop()
+        buckets[-1].extend(last)
+    tmpl = (v.get('sections') or [{}])[0]
+    vid = v.get('id') or v.get('videoId') or 'imp'
+    new_secs = []
+    for idx, b in enumerate(buckets):
+        sec = dict(tmpl)
+        st, en = b[0]['startMs'], b[-1]['endMs']
+        wc = sum(len(x['words']) for x in b)
+        sec.update({
+            'id': f"{vid}-{idx+1:02d}", 'n': idx + 1,
+            'startMs': st, 'endMs': en,
+            'startLabel': F.fmt_mmss(st), 'endLabel': F.fmt_mmss(en),
+            'durationSec': round((en - st) / 1000.0, 1),
+            'sentenceCount': len(b),
+            'wpm': int(round(wc * 60000.0 / max(1000, en - st))),
+            'changes': sorted({c['type'] for s in b for c in (s.get('changes') or [])}),
+            'sentences': b,
+        })
+        new_secs.append(sec)
+    v['sections'] = new_secs
+    v['totalSections'] = len(new_secs)
+    v['totalSentences'] = len(sent_objs)
+    v['restSections'] = []
+    return v

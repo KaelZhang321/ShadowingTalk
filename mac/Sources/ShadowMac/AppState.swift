@@ -57,6 +57,9 @@ final class AppState: ObservableObject {
     private var toastTask: Task<Void, Never>?
 
     @Published var baseURL: String
+    @Published var engineMode: String // "local" = 本机独立引擎（默认），"remote" = 连接远端服务器
+    let localEngine = LocalEngine()
+    let importModel = CustomImportModel()
     @Published var health: HealthInfo?
     @Published var healthLoading = false
     @Published var catalog: [Video] = []
@@ -111,7 +114,14 @@ final class AppState: ObservableObject {
         MicRecorder.outputDirectory = dir.appendingPathComponent("recordings", isDirectory: true)
         ClipExtractor.workDirectory = dir.appendingPathComponent("clips", isDirectory: true)
 
-        baseURL = UserDefaults.standard.string(forKey: "shadow.serverBase") ?? AppDefaults.defaultBase
+        let savedMode = UserDefaults.standard.string(forKey: "shadow.engineMode") ?? "local"
+        let initialMode = (savedMode == "remote") ? "remote" : "local"
+        engineMode = initialMode
+        if initialMode == "local" {
+            baseURL = "http://127.0.0.1:18765"
+        } else {
+            baseURL = UserDefaults.standard.string(forKey: "shadow.serverBase") ?? AppDefaults.defaultBase
+        }
         if let d = try? Data(contentsOf: dir.appendingPathComponent("progress.json")),
            let p = try? JSONDecoder().decode(ProgressStore.self, from: d) {
             progress = p
@@ -124,6 +134,15 @@ final class AppState: ObservableObject {
         if let d = try? Data(contentsOf: dir.appendingPathComponent("prefs.json")),
            let p = try? JSONDecoder().decode(StudyPrefs.self, from: d) {
             prefs = p
+        }
+        if CommandLine.arguments.contains("--open-import-sheet") {
+            let prefill: String? = {
+                guard let i = CommandLine.arguments.firstIndex(of: "--open-import-sheet"), i + 1 < CommandLine.arguments.count else { return nil }
+                let next = CommandLine.arguments[i + 1]
+                return next.hasPrefix("-") ? nil : next
+            }()
+            selection = .shelf
+            importModel.openSheet(prefill: prefill)
         }
         if let d = try? Data(contentsOf: dir.appendingPathComponent("growth.json")),
            let g = try? JSONDecoder().decode(GrowthLedger.self, from: d) {
@@ -308,32 +327,114 @@ final class AppState: ObservableObject {
     // MARK: - 网络加载
 
     func refreshHealthAndCatalog(base: String? = nil) async {
-        let b = APIClient.shared.normalizeBase(base ?? baseURL)
-        if base != nil {
-            baseURL = b
-            UserDefaults.standard.set(b, forKey: "shadow.serverBase")
-        }
         healthLoading = true
+        catalogLoading = true
+        catalogError = nil
+
+        if engineMode == "local" {
+            let localBase = (base != nil && LocalEngine.isLocalhostURL(base!)) ? base! : await localEngine.ensureStarted()
+            guard !localBase.isEmpty else {
+                health = nil
+                catalogError = localEngine.errorMessage.isEmpty ? "本机独立引擎启动失败" : localEngine.errorMessage
+                healthLoading = false
+                catalogLoading = false
+                return
+            }
+            baseURL = localBase
+            do {
+                let h = try await APIClient.shared.health(localBase)
+                health = h
+            } catch {
+                health = nil
+                catalogError = error.localizedDescription
+            }
+            healthLoading = false
+            do {
+                let c = try await APIClient.shared.catalog(localBase)
+                catalog = c.videos
+                meta = c.meta
+                catalogError = nil
+            } catch {
+                catalogError = error.localizedDescription
+            }
+            catalogLoading = false
+            return
+        }
+
+        let b = APIClient.shared.normalizeBase(base ?? baseURL)
+        baseURL = b
+        UserDefaults.standard.set(b, forKey: "shadow.serverBase")
         do {
             let h = try await APIClient.shared.health(b)
             health = h
         } catch {
             health = nil
-            showToast(error.localizedDescription)
+            if base != nil { showToast(error.localizedDescription) }
         }
         healthLoading = false
 
-        catalogLoading = true
-        catalogError = nil
         do {
             let c = try await APIClient.shared.catalog(b)
             catalog = c.videos
             meta = c.meta
-            // 缓存轻量目录索引，方便下次未刷新前也能显示封面与标题
         } catch {
             catalogError = error.localizedDescription
         }
         catalogLoading = false
+    }
+
+    func setEngineMode(_ mode: String, remoteBase: String? = nil) async {
+        let next = (mode == "remote") ? "remote" : "local"
+        if next == engineMode {
+            if next == "local" { await refreshHealthAndCatalog() }
+            return
+        }
+        activePractice?.stopAll()
+        activePractice = nil
+        detailCourse = nil
+        courseCache = [:]
+        engineMode = next
+        UserDefaults.standard.set(next, forKey: "shadow.engineMode")
+        if next == "local" {
+            await refreshHealthAndCatalog()
+        } else {
+            localEngine.stopSync()
+            let saved = remoteBase ?? (UserDefaults.standard.string(forKey: "shadow.serverBase") ?? AppDefaults.defaultBase)
+            baseURL = APIClient.shared.normalizeBase(saved)
+            UserDefaults.standard.set(baseURL, forKey: "shadow.serverBase")
+            await refreshHealthAndCatalog(base: baseURL)
+        }
+    }
+
+    func restartLocalEngineWithProxy(_ proxy: String) async -> Bool {
+        activePractice?.stopAll()
+        activePractice = nil
+        courseCache = [:]
+        let b = await localEngine.restartWithProxy(proxy)
+        guard !b.isEmpty else {
+            catalogError = localEngine.errorMessage
+            return false
+        }
+        baseURL = b
+        let llmBase = UserDefaults.standard.string(forKey: "shadow.llmBase") ?? ""
+        let llmKey = UserDefaults.standard.string(forKey: "shadow.llmKey") ?? ""
+        let llmModel = UserDefaults.standard.string(forKey: "shadow.llmModel") ?? ""
+        if !llmBase.isEmpty, !llmKey.isEmpty {
+            try? await APIClient.shared.configureLocalLLM(b, llmBase: llmBase, key: llmKey, model: llmModel)
+        }
+        await refreshHealthAndCatalog(base: b)
+        return health != nil
+    }
+
+    func applyLocalLLMConfig(llmBase: String, key: String, model: String) async -> Bool {
+        UserDefaults.standard.set(llmBase, forKey: "shadow.llmBase")
+        UserDefaults.standard.set(key, forKey: "shadow.llmKey")
+        UserDefaults.standard.set(model, forKey: "shadow.llmModel")
+        let b = engineMode == "local" ? await localEngine.ensureStarted() : ""
+        guard !b.isEmpty else { return false }
+        try? await APIClient.shared.configureLocalLLM(b, llmBase: llmBase, key: key, model: model)
+        await refreshHealthAndCatalog(base: b)
+        return health != nil
     }
 
     func fetchFullVideo(_ lite: Video) async throws -> Video {

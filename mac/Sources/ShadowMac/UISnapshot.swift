@@ -21,9 +21,9 @@ enum UISnapshot {
         }
     }
 
-    private static func check(_ name: String, _ cond: Bool) {
+    private static func check(_ name: String, _ cond: Bool, _ detail: String = "") {
         functionalChecks.append((name, cond))
-        print("[UI_FUNC_CHECK] \(cond ? "PASS" : "FAIL") \(name)")
+        print("[UI_FUNC_CHECK] \(cond ? "PASS" : "FAIL") \(name)\(detail.isEmpty ? "" : ": \(detail)")")
         fflush(stdout)
     }
 
@@ -40,7 +40,6 @@ enum UISnapshot {
         }
         bringMainWindowFront()
 
-        app.baseURL = AppDefaults.defaultBase
         await app.refreshHealthAndCatalog()
         try? await Task.sleep(nanoseconds: 1_200_000_000)
         capture("01_home", app: app)
@@ -320,15 +319,47 @@ enum UISnapshot {
             check("选句循环测试会话存在", false)
         }
 
+        // 第 20 屏：添加自定义链接弹窗（生产导入状态机驱动，切到挂载 .sheet 的学习页再打开）
+        app.selection = .shelf
+        app.detailCourse = nil
+        try? await Task.sleep(nanoseconds: 1_200_000_000)
+        app.importModel.urlText = "https://www.bilibili.com/video/BV1YS4y1o7aq"
+        app.importModel.openSheet()
+        try? await Task.sleep(nanoseconds: 1_200_000_000)
+        capture("20_import_link", app: app, preferSheet: true)
+        let hasImportSheetWindow = NSApp.windows.contains { $0.isVisible && $0.frame.width > 400 && $0.frame.width < 1000 && $0.frame.height < 800 }
+        let winSizes = NSApp.windows.map { "\(Int($0.frame.width))x\(Int($0.frame.height))" }.joined(separator: ",")
+        check("添加链接弹窗在学习页以真实窗口呈现并绑定共享导入模型",
+              app.importModel.isPresented && !app.importModel.urlText.isEmpty && hasImportSheetWindow && hashes["20_import_link"] != nil,
+              "windows=[\(winSizes)]")
+        for w in NSApp.windows where w.isSheet { w.close() }
+        app.importModel.closeSheet()
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        check("添加链接弹窗关闭不触发后台导入", !app.importModel.isPresented && !app.importModel.isRunning)
+
+        // 第 21 屏：设置页滚到底部（本机 LLM 配置、数据目录/日志入口与版本号）
+        app.selection = .settings
+        try? await Task.sleep(nanoseconds: 1_200_000_000)
+        for w in NSApp.windows where w.frame.width > 900 {
+            if let sv = firstScrollView(in: w.contentView), let doc = sv.documentView {
+                let y = max(0, doc.frame.height - sv.contentView.bounds.height)
+                sv.contentView.scroll(to: NSPoint(x: 0, y: y))
+                sv.reflectScrolledClipView(sv.contentView)
+            }
+        }
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        capture("21_settings_engine", app: app)
+
         // 校验截图非空白、哈希互不相同，并且所有功能断言通过
         let values = Array(hashes.values)
         let unique = Set(values).count
         let failedNames = functionalChecks.filter { !$0.1 }.map { $0.0 }
-        let ok = hashes.count >= 19 && unique == hashes.count && pauseCheckPassed && failedNames.isEmpty
+        let ok = hashes.count >= 21 && unique == hashes.count && pauseCheckPassed && failedNames.isEmpty
         print("UI_SNAPSHOT_CAPTURED=\(hashes.count) UNIQUE_HASHES=\(unique) PAUSE_OK=\(pauseCheckPassed) FUNC_FAILED=\(failedNames.joined(separator: "|"))")
         print("UI_SNAPSHOT_RESULT=\(ok ? "PASS" : "FAIL")")
         fflush(stdout)
         try? FileManager.default.removeItem(atPath: NSTemporaryDirectory() + "parrot_shadow_test_support")
+        app.localEngine.stopSync()
         exit(ok ? 0 : 1)
     }
 
@@ -337,6 +368,15 @@ enum UISnapshot {
         let ref = ShadowScore.referenceRhythm(s: s, frames: frames)
         let env = Array(repeating: 4, count: 8) + ref.map { $0 > 0 ? 52 : 4 }
         return ShadowScore.score(s: s, recDurMs: s.durMs + 400, onsetMs: 400, avgDb: -30, peakDb: -12, pauseRatioIn: 0.12, env: env)
+    }
+
+    private static func firstScrollView(in view: NSView?) -> NSScrollView? {
+        guard let view else { return nil }
+        if let sv = view as? NSScrollView, sv.contentView.bounds.width > 500 { return sv }
+        for sub in view.subviews {
+            if let found = firstScrollView(in: sub) { return found }
+        }
+        return nil
     }
 
     private static func bringMainWindowFront() {

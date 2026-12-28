@@ -1,30 +1,63 @@
 # 鹦鹉跟读 Mac（原生版）· Parrot Shadowing Mac
 
-与「鹦鹉跟读 TV」同源的 **macOS 原生桌面客户端**：纯 **Swift + SwiftUI / AppKit + AVFoundation** 编写，不使用 Electron、WebView 网页套壳或 Python 打包。
+与「鹦鹉跟读 TV」同源的 **macOS 原生桌面客户端**：界面、播放、录音与评分用 **Swift + SwiftUI / AppKit + AVFoundation** 原生编写，不使用 Electron 或 WebView 网页套壳；自 v1.4.0 起在 App 资源目录内**内置本机独立引擎运行时**（完整服务端逻辑随包分发，仅监听本机回环地址）。
 
-- 当前版本：**`1.3.1`**（`CFBundleVersion = 5`，`CFBundleIdentifier = com.fubao.shadow.mac`）
+- 当前版本：**`1.4.0`**（`CFBundleVersion = 6`，`CFBundleIdentifier = com.fubao.shadow.mac`）
 - 系统要求：**macOS 13.0+**，**Apple Silicon（arm64）**
-- 默认云端服务：`http://152.136.109.23:8765`（可在「设置与诊断」里改为自己的服务器地址并测试连通）
+- 默认数据来源：**本机独立引擎**（内置在 App 内的 Python 3.12 + yt-dlp + deno + 语料/字幕/切句/导入服务端代码，只在 `127.0.0.1` 回环地址运行，**不依赖任何外部服务器**，也不要求用户另装 Python/Homebrew/ffmpeg/Node/Deno）
+- 远程服务端：仅作可选模式（例如 Android 电视仍在使用的 `http://152.136.109.23:8765`，或自建服务器）；可在「设置 → 数据来源与本机独立引擎」一键切换。
 - v1.1.0 在保留 v1.0 云端语料与七步跟读核心之上，吸收开源参考项目 [`TideSparrow/shadowing-english`](https://github.com/TideSparrow/shadowing-english)（MIT License）的 UI、布局、操作与功能理念，用原生 SwiftUI 重新设计实现，**不是搬运 Flutter 代码**。
 
 ## 下载与安装
 
-最新版 v1.3.1 发布在独立 GitHub Release **`mac-v1.3.1`**（与历史 TV 包、Mac 1.0.0 / 1.1.0 / 1.2.0 / 1.3.0 分开，互不覆盖）：
+最新版 v1.4.0 发布在独立 GitHub Release **`mac-v1.4.0`**（与历史 TV 包、Mac 1.0.0 / 1.1.0 / 1.2.0 / 1.3.0 / 1.3.1 分开，互不覆盖）：
 
-- `ParrotShadowingMac-v1.3.1-macOS-arm64.dmg`（推荐）：打开后把 `ParrotShadowingMac.app` 拖入 `Applications`。
-  - SHA-256：`bb0cd195a00a8d9ab78f5b293b9cba906b5251cf4b60b9a93c6da0d50b3b085e`
-- `ParrotShadowingMac-v1.3.1-macOS-arm64.zip`：解压后把 App 拖入「应用程序」。
-  - SHA-256：`68a3e61b5127242f39343e7f3476d30b3cc90cc34fe45b3a06fe53cb15b14ade`
+- `ParrotShadowingMac-v1.4.0-macOS-arm64.dmg`（推荐，约 63 MB）：打开后把 `ParrotShadowingMac.app` 拖入 `Applications`（镜像内已带 `/Applications` 快捷方式）。
+  - SHA-256：`7c6f4a1e39022c3085b3ac258ee2d8f283a21ac7e504ff2e9817720e35b65133`
+- `ParrotShadowingMac-v1.4.0-macOS-arm64.zip`（约 58 MB）：解压后把 App 拖入「应用程序」。
+  - SHA-256：`b04c0fb7d67350a60e4308ee8a49504f8a6d0d230acb01b7c611b7154a782046`
 
-> 历史版本保留位置：Mac 1.3.0 在 `mac-v1.3.0`，Mac 1.2.0 在 `mac-v1.2.0`，Mac 1.1.0 在 `mac-v1.1.0`，Mac 1.0.0 在原 Release `v1.4.0` 资产中。
+> 历史版本保留位置：Mac 1.3.1 在 `mac-v1.3.1`，Mac 1.3.0 在 `mac-v1.3.0`，Mac 1.2.0 在 `mac-v1.2.0`，Mac 1.1.0 在 `mac-v1.1.0`，Mac 1.0.0 在原 Release `v1.4.0` 资产中（`v1.4.0` tag 是历史 TV/Mac 1.0 包，请勿混淆）。
 
-> **首次打开提示**：当前安装包使用本机 ad-hoc 签名（`codesign -s -`），未购买 Apple Developer 证书做公证。macOS Gatekeeper 首次可能提示「无法验证开发者」。处理方式：在 Finder 中**右键 App → 打开**，或执行：
+> **给其他 Mac 安装**：拷过去 `.dmg`（或 `.zip`）即可，**对方不需要安装任何其它应用**（不用装 Homebrew、Python、yt-dlp、ffmpeg、Node、Deno）。硬性前提：对方电脑必须是 **Apple Silicon（arm64）+ macOS 13.0 及以上**（Intel Mac 不支持）。首次打开因未做 Apple 公证可能提示「无法验证开发者」：在 Finder 中**右键 App → 打开**，或执行：
 >
 > ```bash
 > xattr -dr com.apple.quarantine /Applications/ParrotShadowingMac.app
 > ```
->
-> 应用不打包在沙盒内（保留本地文件读写与局域网/公网 HTTP 明文访问能力）。学习数据保存在 `~/Library/Application Support/ParrotShadowing/`，录音保存在其下 `recordings/`，课程音频缓存保存在 `~/Library/Caches/ParrotShadowing/`。麦克风权限与「语音识别」权限首次跟读词级匹配时由系统弹窗申请（也可只用波形对照与节奏评分）。
+
+> **权限说明**：本包为 ad-hoc 签名（`codesign -s -`），非沙盒运行（保留本机数据目录读写与内嵌本地服务子进程能力）。首次使用麦克风跟读或导入「无英文字幕」的链接需要本机语音识别时，系统会弹窗请求「麦克风」与「语音识别」权限，点击允许即可（在「系统设置 → 隐私与安全性」中也可手动开启）。所有数据保存在 `~/Library/Application Support/ParrotShadowing/`，本机引擎数据与自定义课程保存在其下 `local_engine/`。
+
+## v1.4.0：自定义链接导入 + 本机独立引擎（Mac 不再依赖外部服务端）
+
+### 1. 服务端代码整体搬进 Mac App，仅给本机服务
+- 原版 Android 电视使用的 Python 服务端 `server/app.py` 与切句/字幕工具 `tools/fetch_youtube_corpus.py` 新增 `--local-mac` 模式，连同可重定位 **CPython 3.12.12**、纯 Python **yt-dlp 2026.12.12**、**yt-dlp-ejs 0.9.0** 与单文件 **deno 2.9.10** 一起打进 `Contents/Resources/local-engine/`。
+- Mac App 启动时在本机 `127.0.0.1`（绝不绑 `0.0.0.0`，避免 macOS 防火墙弹窗与局域网暴露）探测 `18765–18804` 空闲端口并拉起本机 HTTP 引擎；`APIClient` / `PracticeSession` / 音频缓存层协议不变，只是把 `baseURL` 指向本机回环地址，访问本机地址强制绕过代理。
+- 本机模式不发 UDP 局域网发现广播；内置 `764` 门预装配语料与词级字幕秒级加载，`/api/catalog` 立即可用。
+- 生命周期双保险：退出 App 时 Swift `stopSync()` 主动结束子进程；同时子进程带 `--parent-pid`，用 macOS `kqueue(EVFILT_PROC, NOTE_EXIT)` 监听父进程，App 崩溃或被强杀时自动 `os._exit(0)`，不留孤儿 Python 进程（已实测）。
+- Android 电视继续用远端 `152.136.109.23:8765` 服务端；**所有 `/api/custom/*` 与 `/api/local/llm_config` 路由只在 `--local-mac` 下开放，远端默认模式下返回 HTTP 403**，不会在公网服务器暴露任意 URL 下载接口。
+
+### 2. 如何添加自定义链接学习（方案 A）
+1. 在「首页 → 添加自定义链接学习」点 **+ 添加链接**，或进入「学习」（语料册）页右上角点绿色 **添加链接** 按钮（也可直接启动时带 `--open-import-sheet` 参数预填）。
+2. 弹窗里粘贴链接（支持 `youtube.com/watch?v=...`、`youtu.be/...`、`bilibili.com/video/BV...`、`b23.tv` 短链，或直接粘贴 11 位 YouTube ID / BV 号），点 **开始导入**（也可先点「粘贴剪贴板」）。
+3. 导入由全局共享的 `CustomImportModel` 状态机执行：实时显示阶段、百分比进度与日志；**关闭弹窗不会中断导入**（首页/书架按钮会变成「导入中…」），完成后自动关闭弹窗、刷新书架、切到「我导入的」可见新课程并直接打开跟读。
+4. 自定义课程 ID 统一用 `imp_<原始视频ID>`（如 `imp_M7lc1UVf-VE`），**不会覆盖预置 764 门课程及其缓存音频**；重复导入同一链接会更新同名自定义课程。自定义列表持久化在 `~/Library/Application Support/ParrotShadowing/local_engine/custom_courses.json`，排在目录最前面。
+
+### 3. 字幕双路径与本地落盘
+- **YouTube 链接（有 CC 人工/自动字幕）**：本机引擎用内置 yt-dlp 拉取元数据与 `en` 系 `json3` 字幕，下载 MP4 家族 `.m4a` 音轨到 `local_engine/media/`，再走与预置课一致的「词级时间校准 + DP 整句切分」装配；实测 `M7lc1UVf-VE` 得到 **240 句 / 40 小节（40 节全部带逐句字幕）**。
+- **哔哩哔哩 / 无英文字幕链接（本机语音识别兜底）**：B站视频通常只有弹幕没有英文字幕。引擎下载音频后把任务置为 `need_asr`；Mac 客户端收到后把本地音频按 **24 秒步长 + 1.5 秒重叠**切成 ≤27.5s 窗口（`AVAssetReader` 解码 16kHz 单声道，不依赖 ffmpeg），调用 macOS **`SFSpeechRecognizer`（en-US，优先端侧离线）**（`SFSpeechURLRecognitionRequest` 累积各回调 segment 去重 + 结果静默去抖收尾），把词元时间轴回传本机引擎，由 Python 做停顿/从句边界分句、标点与大小写整理、超过 12s 长句线性精切、每 6 句分节，最后标为 `captionsKind = 本机语音识别` 入库。
+  - 实测 B站无字幕短视频 `BV1YS4y1o7aq`（1:17）：产出 **18 句 / 3 小节**（全节带字幕），覆盖 1.3s–75.9s 全文演讲。
+- 导入完成的音频已永久保存在本机磁盘，因此**断网也能离线学习整门课**、所有小节都有逐句字幕，并完整享受 v1.3.1 的采样级物理精剪 WAV（句尾零多余）。
+
+### 4. 设置页：网络代理与可选 LLM
+- 「设置 → 数据来源与本机独立引擎」可切换 **本机独立引擎 / 远程服务端**，显示引擎运行状态与 `YouTube 可达` 徽章，提供「打开数据目录 / 查看日志」入口。
+- **YouTube 网络代理**：留空表示自动读取 macOS 系统代理（如 Clash 默认 HTTP 端口 `http://127.0.0.1:7890`）；也可手动填写，或填 `none` 强制直连。点「应用并重启引擎」生效。代理只注入给本机引擎访问 YouTube 的请求，App 访问 `127.0.0.1` 本身永远直连。
+- **可选 OpenAI 兼容 LLM**：填入 `Base URL`、`API Key`、`Model` 可热更新本机引擎的 AI 讲句/讲词能力；不填或点「清空恢复本地模板」时，三卡精讲继续使用内置词库本地模板（零费用、离线可用）。
+
+### 5. 干净 Mac 可用性设计（实测依据）
+- 内嵌 Python 的 `libpython3.12.dylib` 原始 `LC_ID_DYLIB` 指向构建机绝对路径，构建时已用 `install_name_tool -id @rpath/libpython3.12.dylib` 修正，并对全部 Mach-O 做 `otool -L` 审计，确保只依赖 `/usr/lib` 与 `/System/Library` 系统库。
+- 内嵌所有 Mach-O 逐一 ad-hoc 签名后再签外层 App，`codesign --verify --deep --strict` 通过；启动时自动清理包内 `com.apple.quarantine` 扩展属性防止子进程被 Gatekeeper 拦截。
+- 干净环境（`env -i PATH=/usr/bin:/bin`，模拟无 Homebrew/Python/Node/Deno/ffmpeg 的机器）下实测：内嵌 Python OpenSSL 3.5.5 正常、yt-dlp `--version` 正常、deno `--version` 正常；YouTube 取流借助内嵌 `deno` + `yt-dlp-ejs` 本地求解 JS 挑战，**不需要在电脑安装 ffmpeg 即可拿到 AVPlayer 原生可播的 m4a**。
+- 第三方开源许可证已随包附带在 `local-engine/THIRD_PARTY_NOTICES.txt` 与 `local-engine/licenses/`（Python PSF、yt-dlp Unlicense、yt-dlp-ejs、Deno MIT）。
 
 ## v1.3.1：句尾零多余——声学波谷切句与采样级物理精剪
 
@@ -205,31 +238,39 @@ mac/
 │       ├── AudioEngine.swift            # SegmentPlayer(AVPlayer 区间连续循环) / MicRecorder / 指定片段播放器
 │       ├── ClipExtractor.swift          # v1.3：AVAssetReader 抽 16k 单声道 WAV + AVAssetExportSession 导出 m4a
 │       ├── SentenceClipBuilder.swift    # v1.3.1：把精修 [cutA, cutB) 物理写成独立 WAV（缓存+预取+并发合并）
-│       ├── SpeechTranscriber.swift      # v1.3：SFSpeechRecognizer 本机词识别（优先端侧、22s 超时保护）
+│       ├── SpeechTranscriber.swift      # v1.3/v1.4：SFSpeechRecognizer 本机词识别 + 导入短切片 URL 聚合识别（transcribeShortClip）
 │       ├── ShadowCompareEngine.swift    # v1.3：原声与录音去头静音波形 + 词匹配并行构建
 │       ├── PracticeSession.swift        # 双模式会话编排、AB 循环、短语、精讲生成与缓存
 │       ├── LessonNarrator.swift         # 中英分段 TTS 朗读、导出保存面板、原声片段试听
-│       ├── AppState.swift               # 全局状态、全部 JSON 持久化与导出数据组装
-│       ├── Views/                       # RootView、PracticeView、ABTimelineView、TranscriptPanel、
-│       │                                # LessonViews、PhrasesView、WordCardView、VocabAndSettingsViews 等原生视图
-│       ├── SelfCheck.swift              # --selfcheck 云端/播放器/循环/精讲/短语/导出全链路自检
-│       └── UISnapshot.swift             # --ui-snapshot 19 屏真实窗口渲染与功能冒烟断言
+│       ├── AppState.swift               # 全局状态、本机/远程数据来源切换、全部 JSON 持久化与导出组装
+│       ├── LocalEngine.swift            # v1.4：拉起内嵌 Python 本机引擎（仅 127.0.0.1、代理注入、父进程看门狗参数、测试目录隔离）
+│       ├── CustomImportModel.swift      # v1.4：自定义链接导入状态机（轮询 + 无字幕时 24s 分片本机 ASR + 回传 + 完成后刷新打开）
+│       ├── Views/ImportLinkView.swift   # v1.4：「添加自定义链接学习」弹窗（输入/剪贴板/进度/日志，纯视图绑定共享模型）
+│       ├── Views/                       # RootView、ShelfView、HomeView、PracticeView、ABTimelineView、TranscriptPanel、
+│       │                                # LessonViews、PhrasesView、WordCardView、VocabAndSettingsViews（含本机引擎设置）等原生视图
+│       ├── SelfCheck.swift              # --selfcheck 本机引擎/播放器/循环/精讲/导入接口校验全链路自检
+│       └── UISnapshot.swift             # --ui-snapshot 21 屏真实窗口渲染与功能冒烟断言
 ├── Tests/ShadowCoreTests/               # CoreTests(7) + Workbench(5) + IntervalAndPronunciation(12) + SentenceBoundary(7) = 31 项 XCTest
 ├── THIRD_PARTY_NOTICES.md               # TideSparrow/shadowing-english MIT 许可证声明
-└── tools/build_app.sh                   # 单测 → Release → .app → 签名 → v1.3.1 zip + dmg
+├── tools/
+│   ├── build_app.sh                     # 31 项单测 → Release → 内嵌引擎准备 → .app → 全部 Mach-O 签名 → zip + DMG
+│   ├── prepare_local_engine.sh          # uv 安装独立 Python 3.12 / yt-dlp / yt-dlp-ejs / deno（仅构建机需要 uv 与网络）
+│   ├── stage_local_engine.py            # 组装可重定位引擎目录、清理 tkinter/测试目录、@rpath 修正、otool 审计与许可证汇总
+│   └── package_artifacts.py             # Python zipfile（保留权限与软链接）与 DMG 打包
+└── ../server/local_import.py            # 本机导入后端：URL 规范化、yt-dlp 字幕/音频下载、need_asr 状态与词元装配整句
 ```
 
-持久化文件（均在 `~/Library/Application Support/ParrotShadowing/`）：`progress.json`、`review.json`、`vocab.json`、`phrases.json`、`lessons.json`、`attempts.json`、`prefs.json`、`growth.json`。录音文件存于同目录 `recordings/`。测试模式（`--selfcheck` / `--ui-snapshot`）会把数据目录和录音目录都重定向到 `/tmp/parrot_shadow_test_support` 并在退出时清理，不触碰真实用户数据。
+持久化文件（均在 `~/Library/Application Support/ParrotShadowing/`）：`progress.json`、`review.json`、`vocab.json`、`phrases.json`、`lessons.json`、`attempts.json`、`prefs.json`、`growth.json`；本机引擎目录 `local_engine/` 下存 `custom_courses.json`、`media/`（已下载的自定义课与预置课本地音频）、`subs/`、`cache/` 与 `engine.log`。录音文件存于 `recordings/`。测试模式（`--selfcheck` / `--ui-snapshot`）会把学习数据、录音与每个 `LocalEngine` 实例的数据目录都隔离到 `/tmp/parrot_shadow_test_support`（每个实例独立 UUID 子目录，避免并发实例互杀子进程），不触碰真实用户数据。
 
 ## 从源码构建
 
-需要 Xcode（含 Swift 5.9+ 工具链）。在本目录执行：
+需要 Xcode（含 Swift 5.9+ 工具链）；**仅构建机**额外需要 `uv`（`brew install uv` 或官网脚本）与联网下载一次 Python 运行时 / yt-dlp / deno（缓存在 `mac/.cache/local-engine/`，不入 git）。最终用户安装成品包**不需要**这些工具。在本目录执行：
 
 ```bash
 # 单测（外层沙箱环境中需加 --disable-sandbox；本机终端直接运行可省略）
 swift test --disable-sandbox
 
-# 完整构建 + 打包 dist/ParrotShadowingMac.app、v1.3.1 zip、dmg（不会删除本地旧版安装包）
+# 完整构建 + 打包 dist/ParrotShadowingMac.app、v1.4.0 zip、dmg（不会删除本地旧版安装包）
 ./tools/build_app.sh
 ```
 
@@ -240,14 +281,26 @@ swift test --disable-sandbox
 ```bash
 APP=dist/ParrotShadowingMac.app/Contents/MacOS/ParrotShadowingMac
 
-# 1) 云端健康/语料/音频缓存/AVPlayer seek 与解码/区间连续循环/词库/三卡缓存与协议解析/短语排期/导出 BOM 自检
+# 1) 本机独立引擎启动（仅 127.0.0.1）/导入参数校验/LLM 热更接口/语料/音频缓存/AVPlayer/精剪切句/词库/精讲/导出 BOM 自检
 "$APP" --selfcheck
 
-# 2) 19 屏真实 GUI 截图 + 功能冒烟（输出 /tmp/parrot_ui_shots，校验 19 个 SHA-256 唯一与全部断言）
+# 2) 21 屏真实 GUI 截图 + 功能冒烟（输出 /tmp/parrot_ui_shots，含添加链接弹窗与设置页本机引擎，校验 21 个 SHA-256 唯一与全部断言）
 "$APP" --ui-snapshot
 ```
 
-## 实测验证结论（v1.3.1）
+## 实测验证结论（v1.4.0）
+
+- **单元测试与编译**：`swift test` **31/31 通过**，Release 编译 **0 error / 0 warning**；完整 `./tools/build_app.sh` 退出码 0。
+- **包内 `--selfcheck`：PASS**（退出码 0，`docs/test-artifacts/selfcheck_v1.4.0.log`）：本机引擎在 `127.0.0.1` 启动并通过 `isLocalhostURL` 校验、非法平台链接返回 HTTP 400（证明本机导入接口已挂载）、`/api/local/llm_config` 热更新返回 200，原有语料、取流/缓存、AVPlayer、物理精剪 WAV 切点毫秒对齐等全部 PASS。
+- **包内 `--ui-snapshot`：PASS**（退出码 0，`docs/test-artifacts/ui_snapshot_v1.4.0.log`）：**21 张**真实窗口截图 SHA-256 **21 个全唯一**（`UNIQUE_HASHES=21`），`PAUSE_OK=true`，`UI_FUNC_CHECK` 全 PASS（新增「添加链接弹窗以真实 720×500 窗口在学习页呈现」与「关闭弹窗不触发后台导入」）。截图已归档到 [`docs/screenshots-v1.4/`](docs/screenshots-v1.4/) 并经 `ViewImage` 目检首页横幅、书架按钮、导入弹窗与设置页本机引擎分组排版正常。
+- **进程清理验证**：`--selfcheck` 与 `--ui-snapshot` 结束后均实测 `NO_ORPHAN_ENGINE`（`--parent-pid` kqueue 看门狗 + `stopSync` 生效）。期间发现并修复了一个多实例冲突隐患：同一进程内若存在两个 `LocalEngine` 共用测试 `dataDir` 会误杀对方子进程，现已按实例 UUID 隔离测试目录且 `cleanupStalePidFile` 只清理 `--parent-pid` 与 `--local-data-dir` 均匹配的子进程。
+- **真实 Swift 生产导入链路端到端实测**（非沙箱、经 LaunchServices 启动，避免 TCC 把权限归属到外层 Electron 宿主导致崩溃）：
+  - YouTube CC 链接 `https://www.youtube.com/watch?v=M7lc1UVf-VE` → `ok=true`，`imp_M7lc1UVf-VE` **240 句 / 40 小节全部带字幕**（`英文字幕对齐`），音频本地落盘；
+  - B站无字幕链接 `https://www.bilibili.com/video/BV1YS4y1o7aq` → 自动走 `need_asr` → 4 段本机英文识别 162 词 → `ok=true`，`imp_BV1YS4y1o7aq` **18 句 / 3 小节全部带字幕**（`本机语音识别`）。这两门示例课保留在 `/Applications` 版本的书架中可直接体验（重新导入同一链接会覆盖更新，不会堆积重复条目）。
+- **分发包独立核验**：zip 回解压与 DMG 挂载拷贝出的 App 均通过 `codesign --verify --deep --strict`；DMG 内含 `/Applications` 软链接；`env -i PATH=/usr/bin:/bin` 干净环境下内嵌 Python SSL、yt-dlp、deno 全部运行正常；包内 8 个 Mach-O 审计无任何非系统绝对动态库路径；`THIRD_PARTY_NOTICES.txt` 与 `licenses/` 齐全。最终 zip SHA-256 `b04c0fb7d67350a60e4308ee8a49504f8a6d0d230acb01b7c611b7154a782046`，dmg SHA-256 `7c6f4a1e39022c3085b3ac258ee2d8f283a21ac7e504ff2e9817720e35b65133`（另存 `docs/test-artifacts/sha256_v1.4.0.txt`）。
+- **本机安装**：`v1.4.0 (6)` 已替换安装到 `/Applications/ParrotShadowingMac.app`，`codesign` 验证通过后已启动运行，本机引擎 `127.0.0.1:18765` 健康检查返回正常（目录含预置 764 门 + 2 门示例自定义课）。
+
+## 历史实测记录（v1.3.1）
 
 - **单元测试**：**31/31 通过**（原 24 项 + 新增 `SentenceBoundaryTests` 7 项：下一句紧贴时端点落在波谷、末词后 40ms 窄缝紧跟响亮笑声不吞尾也不越界、宽静音谷不误延、起点排除前句尾音、静音/超短输入安全回退、4ms 微淡化只改首尾、`tightSentenceRange` 无固定 padding）。Release 编译 **0 error / 0 warning**。
 - **包内 `--selfcheck`：PASS**（退出码 0，`docs/test-artifacts/selfcheck_v1.3.1.log`）。新增两项针对切句与精剪片段播放器的实测断言全过：
@@ -269,10 +322,15 @@ APP=dist/ParrotShadowingMac.app/Contents/MacOS/ParrotShadowingMac
 
 - 未做 Apple 公证（Notarization）与 Developer ID 签名；不支持 Intel Mac（如需 Intel 可自行源码构建 universal binary）。
 - 跟读评分是**本地节奏/能量包络模型**，不是音素级发音准确度评测；v1.3.0 新增的词级 chips 来自系统 `SFSpeechRecognizer` 的词识别匹配（优先端侧，取决于 macOS 语言模型与口音清晰度），**同样不等于声素级发音评测**。自动化环境未代替真人做麦克风朗读（09 截图中的波形与词 chips 为明确标注「UI 冒烟演示数据」的合成演示数据），真人使用需授权麦克风与语音识别权限。
-- 服务端当前 `llm.configured=false`，三卡精讲默认走本地词库模板，因此「整句自然译文」只有接入真实 LLM 后才会由模型生成；本地模板展示逐词词义参考并明示非通顺译文。服务端逐句数据本身不含整句中文翻译与全量词义字段，客户端不伪造。
+- 本机独立引擎默认未配置 LLM（`llm.configured=false`），三卡精讲默认走本地词库模板，因此「整句自然译文」只有填入真实 OpenAI 兼容 LLM 后才会由模型生成；本地模板展示逐词词义参考并明示非通顺译文。
+- **预置 764 门课的音频可达性**：预置课字幕已全部内置本机，其中 64 门有 B站映射音源（国内直连可播），其余纯 YouTube 音源的预置课若本机网络访问不了 YouTube 且无代理，仍需要先在设置里配置「YouTube 网络代理」才能在线取流；而**自己导入的自定义课在导入完成后音频已存本机磁盘，永远离线可播**。
+- **自定义链接导入边界**：不支持泛链接（非 YouTube/B站 网址会明确报错「暂只支持 YouTube…或哔哩哔哩…」）；B站 ASR 字幕质量依赖 macOS 系统英文语音识别模型（安静清晰的英文演讲效果最好，重背景音乐、多人重叠说话或非英文语音可能词序不准或识别失败，失败时会如实提示并可在系统设置开启「语音识别」权限后重试）；ASR 词内多词片段的时间按字符长度比例分配，整句区间来自真实识别 segment 起止。
+- **签名与语音识别权限**：App 为 ad-hoc 签名，若用户从旧版本升级并修改过签名，macOS TCC 对「语音识别」的授权可能按 cdhash 绑定需重新允许一次；通过 Finder 正常双击打开（LaunchServices）时 App 是自身权限责任主体，不要从其它宿主 shell 里 `exec` 二进制调语音识别。
 - 短语默认中文释义为本地词库逐词短释义拼接（如 `在 · 事实`），属于词义参考而非地道短语翻译，用户可在短语库「编辑」中自行修改补充。
 - 桌面快捷键基于标准 Mac 键盘；当前安装包为 arm64。
 
 ## 开源致谢
+
+内嵌本机独立引擎包含 **Python 3.12**（Python Software Foundation License）、**yt-dlp**（Unlicense）、**yt-dlp-ejs** 与 **Deno**（MIT License）。完整文本已随包放在 `Contents/Resources/local-engine/THIRD_PARTY_NOTICES.txt` 与 `licenses/` 目录。
 
 本版本的自由精听工作台布局、右侧三页签、词下释义全文阅读器、AB 时间轴交互、三卡精讲字段结构与闪卡/成长体系灵感来自开源项目 [`TideSparrow/shadowing-english`](https://github.com/TideSparrow/shadowing-english)（MIT License）。原项目代码为 Flutter/Dart，本客户端全部界面与逻辑为 Swift/SwiftUI 独立原生重写，并按 Mac 桌面与现有后端能力做了适配。许可证原文见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。

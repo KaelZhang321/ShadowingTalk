@@ -1,0 +1,58 @@
+[UI_STATE] 01_home sel=home detail=- practice=false windows=["AppKitWindow vis=true w=1580"]
+[UI_SHOT] 01_home.png 1580x960 sha=9a436dff06a8
+[UI_STATE] 02_shelf sel=shelf detail=- practice=false windows=["AppKitWindow vis=true w=1580"]
+[UI_SHOT] 02_shelf.png 1580x960 sha=e7df3964b229
+[UI_STATE] 03_course_detail sel=shelf detail=Do schools kill creativity? practice=false windows=["AppKitWindow vis=true w=1580"]
+[UI_SHOT] 03_course_detail.png 1580x960 sha=a3bb96bb26eb
+[UI_PAUSE_CHECK] stayedPaused=true
+[UI_STATE] 04_practice sel=practice detail=Do schools kill creativity? practice=true windows=["AppKitWindow vis=true w=1580"]
+[UI_SHOT] 04_practice.png 1580x960 sha=dcb21c5747f7
+[UI_AB_CHECK] abLoopOn=true iterations=2 isPlaying=true
+[UI_FUNC_CHECK] PASS 自由精听 AB 循环真实播放并重复（loopIteration>=1）
+[UI_STATE] 05_free_listen_gloss sel=practice detail=Do schools kill creativity? practice=true windows=["AppKitWindow vis=true w=1580"]
+[UI_SHOT] 05_free_listen_gloss.png 1580x960 sha=a83a83008891
+[UI_STATE] 06_full_transcript sel=practice detail=Do schools kill creativity? practice=true windows=["AppKitWindow vis=true w=1580"]
+[UI_SHOT] 06_full_transcript.png 1580x960 sha=18e37b22742e
+[UI_FUNC_CHECK] PASS 三卡精讲 3 张卡生成与重复打开缓存幂等
+[UI_STATE] 07_inline_lesson sel=practice detail=Do schools kill creativity? practice=true windows=["AppKitWindow vis=true w=1580"]
+[UI_SHOT] 07_inline_lesson.png 1580x960 sha=52da96fe8027
+[UI_SHOT] 08_word_card.png 560x620 sha=0ab780c3ced5
+[UI_FUNC_CHECK] PASS 词对齐引擎检出漏读词与多读词并保留锚点
+[UI_STATE] 09_score_card sel=practice detail=Do schools kill creativity? practice=true windows=["AppKitWindow vis=true w=1580"]
+[UI_SHOT] 09_score_card.png 1580x960 sha=fcb0d737bb50
+[UI_FUNC_CHECK] PASS 学习成长 XP 汇总与等级计算有效
+[UI_FUNC_CHECK] PASS 短语库间隔复习与到期数量正确
+[UI_FUNC_CHECK] PASS 短语 CSV 导出带 UTF-8 BOM 与 8 列
+[UI_STATE] 10_review sel=review detail=Do schools kill creativity? practice=true windows=["AppKitWindow vis=true w=1580"]
+[UI_SHOT] 10_review.png 1580x960 sha=2a57a899a32e
+[UI_STATE] 11_phrases sel=phrases detail=Do schools kill creativity? practice=true windows=["AppKitWindow vis=true w=1580"]
+[UI_SHOT] 11_phrases.png 1580x960 sha=76eeab0052f7
+[UI_STATE] 12_vocab sel=words detail=Do schools kill creativity? practice=true windows=["AppKitWindow vis=true w=1580"]
+[UI_SHOT] 12_vocab.png 1580x960 sha=9ac16f20e30e
+[UI_STATE] 13_lessons_library sel=lessons detail=Do schools kill creativity? practice=true windows=["AppKitWindow vis=true w=1580"]
+[UI_SHOT] 13_lessons_library.png 1580x960 sha=9b29e0da403e
+[UI_FUNC_CHECK] PASS 精讲库已缓存多句精讲
+[UI_STATE] 14_growth sel=stats detail=Do schools kill creativity? practice=true windows=["AppKitWindow vis=true w=1580"]
+[UI_SHOT] 14_growth.png 1580x960 sha=461e707ebdff
+[UI_STATE] 15_guide sel=guide detail=Do schools kill creativity? practice=true windows=["AppKitWindow vis=true w=1580"]
+[UI_SHOT] 15_guide.png 1580x960 sha=1d763553eaa1
+[UI_STATE] 16_settings sel=settings detail=Do schools kill creativity? practice=true windows=["AppKitWindow vis=true w=1580"]
+[UI_SHOT] 16_settings.png 1580x960 sha=cfcea484c641
+[UI_STATE] 17_phrase_review sel=phrases detail=Do schools kill creativity? practice=true windows=["AppKitWindow vis=true w=1580"]
+[UI_SHOT] 17_phrase_review.png 1580x960 sha=0b5da5af3f99
+[UI_SHOT] 18_lesson_dialog.png 880x654 sha=ee60ec0547e9
+[UI_FUNC_CHECK] PASS 三遍法第1遍预设词下释义+连续通读
+[UI_FUNC_CHECK] PASS 三遍法第3遍预设隐藏字幕+逐句停
+[UI_FUNC_CHECK] PASS 选句循环两步乱序/顺序归一为 [lo, hi]
+[UI_STATE] 19_loop_selection sel=practice detail=Do schools kill creativity? practice=true windows=["AppKitWindow vis=true w=1580"]
+[UI_SHOT] 19_loop_selection.png 1580x960 sha=4ea1da5594f2
+[UI_FUNC_CHECK] PASS 句选确认开启多句 AB 循环且含句间停顿
+[UI_FUNC_CHECK] PASS 区间内进度条定位不篡改 A 边界
+[UI_FUNC_CHECK] PASS exitLoopAtStart 清空循环并保留 A 定位语义
+[UI_SHOT] 20_import_link.png 720x500 sha=fe66e3a1f579
+[UI_FUNC_CHECK] PASS 添加链接弹窗在学习页以真实窗口呈现并绑定共享导入模型: windows=[1580x960,720x500,500x500]
+[UI_FUNC_CHECK] PASS 添加链接弹窗关闭不触发后台导入
+[UI_STATE] 21_settings_engine sel=settings detail=- practice=true windows=["AppKitWindow vis=true w=1580", "TUINSWindow vis=false w=500", "SPRoundedWindow vis=false w=312"]
+[UI_SHOT] 21_settings_engine.png 1580x960 sha=5a831db04acb
+UI_SNAPSHOT_CAPTURED=21 UNIQUE_HASHES=21 PAUSE_OK=true FUNC_FAILED=
+UI_SNAPSHOT_RESULT=PASS

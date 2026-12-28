@@ -3,3 +3,6 @@ dist/
 .DS_Store
 *.xcodeproj
 .swiftpm/
+
+# 本机独立引擎打包缓存
+.cache/
