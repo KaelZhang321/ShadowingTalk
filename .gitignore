@@ -26,6 +26,7 @@ data/*.json
 # 随包入库的运行时数据（服务器自包含，不依赖本地 Mac 生成上传）
 !data/youtube_corpus.json
 !data/bili_audio_map.json
+!data/bili_catalog_seed.json
 data/dict_src/
 /tmp/
 *.log

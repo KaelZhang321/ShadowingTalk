@@ -30,6 +30,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TV_ROOT = os.path.dirname(HERE)
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+import bili_seed
 FETCH_PY = os.path.join(TV_ROOT, 'tools', 'fetch_youtube_corpus.py')
 
 _spec = importlib.util.spec_from_file_location('fetch_youtube_corpus', FETCH_PY)
@@ -188,6 +191,7 @@ def load_prebuilt_corpus():
 # 服务端运行时仅需调用 playurl 取签名音频直链并按 Range 透传，无需 yt-dlp、无全量内存缓冲。
 
 BILI_MAP_JSON = os.environ.get('BILI_MAP_JSON', os.path.join(TV_ROOT, 'data', 'bili_audio_map.json'))
+BILI_SEED_JSON = os.environ.get('BILI_SEED_JSON', os.path.join(TV_ROOT, 'data', 'bili_catalog_seed.json'))
 BILI_DISABLED = os.environ.get('BILI_DISABLED', '').strip().lower() in ('1', 'true', 'yes')
 BILI_API = 'https://api.bilibili.com/x/player/playurl'
 BILI_UA = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
@@ -196,6 +200,7 @@ BILI_REFERER = 'https://www.bilibili.com/'
 BILI_MAP = {}
 BILI_URLS = {}
 BILI_LOCK = threading.Lock()
+BILI_STATS = {'playurlOk': 0, 'playurlFail': 0, 'lastMapRefreshAt': '', 'lastProbeAt': '', 'lastAudioError': ''}
 YOUTUBE_REACHABLE = True
 YOUTUBE_CHECK_AT = 0.0
 
@@ -247,10 +252,16 @@ def bili_audio_url(bvid, cid, refresh=False):
     url = (BILI_API + '?bvid=' + urllib.parse.quote(str(bvid))
            + '&cid=' + urllib.parse.quote(str(cid)) + '&qn=16&fnval=16&fourk=0')
     req = urllib.request.Request(url, headers={'User-Agent': BILI_UA, 'Referer': BILI_REFERER})
-    with urllib.request.urlopen(req, timeout=12) as r:
-        d = json.loads(r.read().decode('utf-8', 'replace'))
-    if d.get('code') != 0:
-        raise RuntimeError('bili playurl code=%s' % d.get('code'))
+    try:
+        with urllib.request.urlopen(req, timeout=12) as r:
+            d = json.loads(r.read().decode('utf-8', 'replace'))
+        if d.get('code') != 0:
+            raise RuntimeError('bili playurl code=%s' % d.get('code'))
+        BILI_STATS['playurlOk'] += 1
+    except Exception as e:
+        BILI_STATS['playurlFail'] += 1
+        BILI_STATS['lastAudioError'] = str(e)[:120]
+        raise
     data = d.get('data') or {}
     dash = (data.get('dash') or {}).get('audio') or []
     chosen = None
@@ -285,7 +296,53 @@ def bili_audio_url(bvid, cid, refresh=False):
     return cached
 
 
+def refresh_bili_from_seed(quiet=False):
+    """基于随包静态种子自动补录高置信映射；仅读本地文件与 playurl，不触碰 B 站 WAF。"""
+    if BILI_DISABLED:
+        return 0
+    try:
+        added = bili_seed.auto_fill(
+            os.path.join(TV_ROOT, 'data', 'youtube_corpus.json'),
+            BILI_SEED_JSON, BILI_MAP_JSON, BILI_MAP)
+        if added:
+            BILI_MAP.update(added)
+            with BILI_LOCK:
+                for v in added.values():
+                    BILI_URLS.pop('%s|%s' % (v['bvid'], v['cid']), None)
+            BILI_STATS['lastMapRefreshAt'] = datetime.now(TZ_CN).isoformat(timespec='seconds')
+            log('静态种子自动补录：+%d 门（总计 %d 门）' % (len(added), len(BILI_MAP)))
+        elif not quiet:
+            log('静态种子巡检：暂无新增高置信映射（当前 %d 门）' % len(BILI_MAP))
+        return len(added)
+    except Exception as e:  # noqa
+        log('静态种子补录失败：', e)
+        return 0
+
+
+def bili_maintain_loop():
+    """每 6 小时：种子补录 + 抽样 playurl 探活，保障长期运行无需外部开发机。"""
+    while True:
+        time.sleep(6 * 3600)
+        try:
+            refresh_bili_from_seed()
+            items = list(BILI_MAP.items())[:24]
+            ok = 0
+            for vid, m in items:
+                try:
+                    bili_audio_url(m['bvid'], m['cid'], refresh=True)
+                    ok += 1
+                except Exception:
+                    pass
+                time.sleep(0.2)
+            BILI_STATS['lastProbeAt'] = datetime.now(TZ_CN).isoformat(timespec='seconds')
+            log('B 站音频巡检：playurl 抽样 %d/%d 可用，映射 %d 门' % (ok, len(items), len(BILI_MAP)))
+        except Exception as e:  # noqa
+            log('B 站音频巡检异常：', e)
+
+
 load_bili_map()
+refresh_bili_from_seed(quiet=True)
+threading.Thread(target=bili_maintain_loop, name='bili-maintain', daemon=True).start()
 
 
 def _reload_bili_map(signum=None, frame=None):
@@ -294,6 +351,7 @@ def _reload_bili_map(signum=None, frame=None):
         with BILI_LOCK:
             BILI_URLS.clear()
         load_bili_map()
+        refresh_bili_from_seed()
         log('收到 SIGHUP：已热重载哔哩哔哩音频映射（%d 门）' % len(BILI_MAP))
     except Exception as e:  # noqa
         log('SIGHUP 热重载映射失败：', e)
@@ -752,6 +810,9 @@ class Handler(BaseHTTPRequestHandler):
                     'discoveryPort': DISCOVERY_PORT,
                     'corpusMode': STATE.get('corpusMode', 'online'),
                     'biliMapped': len(BILI_MAP),
+                    'audioPlayableCount': len(BILI_MAP),
+                    'biliPlayurlOk': BILI_STATS['playurlOk'],
+                    'lastMapRefreshAt': BILI_STATS['lastMapRefreshAt'],
                     'youtubeReachable': check_youtube(),
                     'audioMode': 'bilibili-first' if BILI_MAP else 'youtube',
                     'lanIps': lan_ips(),

@@ -117,11 +117,13 @@
 
 ### P1 · 音频覆盖与观看体验（脱离 Mac 后的关键体验补齐）
 
-#### P1-1 服务器侧可执行的映射扩充方案
+#### P1-1 服务器侧可执行的映射扩充方案（已完成：33 → 64 门）
 服务器无法调用 B 站 `view/search`（412），因此把"匹配"拆成两步：
-- **离线一次性种子（开发期产出、随包入库）**：收录 B 站 TED / TEDx / TED-Ed / BBC 合集的分 P 清单 `(bvid, cid, duration, part)` 到 `data/bili_catalog_seed.json`；服务器只需用已验证可达的 `playurl` 解析音频，完全不碰 WAF。
-- **服务器侧定时巡检任务**：每 6 小时对映射表做轻量校验（`playurl` 探活），失效直链自动刷新；对 `_misses` 中的课程按静态种子做时长精确匹配（±2 s 唯一命中优先），自动补录高置信映射并写回本机 `bili_audio_map.json`，无需 Mac 介入。
-- 目标：音频可播放课程从 33 门提升到 **150–250 门**（优先覆盖 TED / TEDx / TED-Ed / BBC 高频与短时长课程），并保持误匹配为零（低分/通用标题一律过滤）。
+- **离线一次性种子（开发期产出、随包入库）**：`data/bili_catalog_seed.json` 收录 **491 个合集 / 9,101 个分 P**（TED / TEDx / TED-Ed / BBC Learning English 等），包含 `(bvid, cid, duration, part, owner)`；服务器只需用已验证可达的 `playurl` 解析音频，完全不碰 WAF。产出工具：`tools/build_bili_seed.py`（已知合集）、`tools/expand_bili_seed.py`（按课程搜索增量扩展）、`tools/apply_bili_seed.py`（严格匹配写回）。
+- **服务器侧自动补录与巡检**：新增 `server/bili_seed.py`，启动与每 6 小时基于静态种子按严格规则补录高置信映射并写回 `bili_audio_map.json`，同时抽样 `playurl` 探活；SIGHUP 可立即触发热重载。`/api/health` 增加 `audioPlayableCount` / `biliPlayurlOk` / `lastMapRefreshAt`。
+- **严格判定（零误配）**：仅英语教学/演讲频道；语料标题实词 >= 3；分 P 时长 >= 60 s；时长差 <= 2 s 且英文标题词覆盖 >= 0.75、领先次优组 >= 0.15；标题覆盖 >= 0.85 且时长差 <= 3 s 的强匹配可放宽；同一 `(bvid, cid)` 只分配给一门课。开发期人工审核并剔除 3 条低分误配。
+- **结果**：音频可播放课程 **33 → 64 门（+94%）**，分布为 TED-Ed 33、BBC Learning English 15、TED 7、TEDx Talks 1 等；云端实测 3 个频道抽样均 206 / `audio/mp4` / 0.5–0.8 s。
+- **未达 150–250 门目标的原因**：B 站大量英文课程搬运改为纯中文标题，而服务器侧被 WAF 412 拦截无法调用 `view/search`，无登录态亦拿不到字幕列表（`player/v2` 返回空），无法做文本指纹或语义对齐。为坚持"误匹配为零、字幕时间轴不偏移"，放弃仅凭时长碰撞的放宽匹配。后续若在服务器配置可访问 B 站 `view/search` 的出口或带登录态字幕，可在不改协议的前提下把种子与映射继续扩充。
 
 #### P1-2 音频可用性前置到 UI，消除"点了没声音"
 - 服务端 `/api/catalog` 与 `/api/video` 已提供 `audioSource`，电视端在课程卡片增加角标：「可跟读音频」/「仅字幕练习」。
