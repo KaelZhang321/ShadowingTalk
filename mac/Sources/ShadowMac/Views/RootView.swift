@@ -313,8 +313,10 @@ struct RootView: View {
                         s.loopCurrentSentence.toggle()
                         if s.loopCurrentSentence { s.playFreeCurrent() } else { s.player.stopRepeat() }
                         s.app.showToast(s.loopCurrentSentence ? "单句循环已开启" : "单句循环已关闭")
-                    } else {
+                    } else if s.mode == .sevenStep {
                         s.showLoopSheet = true
+                    } else {
+                        s.app.showToast("100LS 遍数目标可在底部「目标遍数」下拉菜单调整")
                     }
                     return nil
                 }

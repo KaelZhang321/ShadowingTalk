@@ -2,7 +2,7 @@
 
 与「鹦鹉跟读 TV」同源的 **macOS 原生桌面客户端**：界面、播放、录音与评分用 **Swift + SwiftUI / AppKit + AVFoundation** 原生编写，不使用 Electron 或 WebView 网页套壳；自 v1.4.0 起在 App 资源目录内**内置本机独立引擎运行时**（完整服务端逻辑随包分发，仅监听本机回环地址）。
 
-- 当前版本：**`1.4.0`**（`CFBundleVersion = 6`，`CFBundleIdentifier = com.fubao.shadow.mac`）
+- 当前版本：**`1.5.0`**（`CFBundleVersion = 7`，`CFBundleIdentifier = com.fubao.shadow.mac`）
 - 系统要求：**macOS 13.0+**，**Apple Silicon（arm64）**
 - 默认数据来源：**本机独立引擎**（内置在 App 内的 Python 3.12 + yt-dlp + deno + 语料/字幕/切句/导入服务端代码，只在 `127.0.0.1` 回环地址运行，**不依赖任何外部服务器**，也不要求用户另装 Python/Homebrew/ffmpeg/Node/Deno）
 - 远程服务端：仅作可选模式（例如 Android 电视仍在使用的 `http://152.136.109.23:8765`，或自建服务器）；可在「设置 → 数据来源与本机独立引擎」一键切换。
@@ -10,14 +10,14 @@
 
 ## 下载与安装
 
-最新版 v1.4.0 发布在独立 GitHub Release **`mac-v1.4.0`**（与历史 TV 包、Mac 1.0.0 / 1.1.0 / 1.2.0 / 1.3.0 / 1.3.1 分开，互不覆盖）：
+最新版 v1.5.0 发布在独立 GitHub Release **`mac-v1.5.0`**（与历史 TV 包、Mac 1.0.0 / 1.1.0 / 1.2.0 / 1.3.0 / 1.3.1 / 1.4.0 分开，互不覆盖）：
 
-- `ParrotShadowingMac-v1.4.0-macOS-arm64.dmg`（推荐，约 63 MB）：打开后把 `ParrotShadowingMac.app` 拖入 `Applications`（镜像内已带 `/Applications` 快捷方式）。
-  - SHA-256：`7c6f4a1e39022c3085b3ac258ee2d8f283a21ac7e504ff2e9817720e35b65133`
-- `ParrotShadowingMac-v1.4.0-macOS-arm64.zip`（约 58 MB）：解压后把 App 拖入「应用程序」。
-  - SHA-256：`b04c0fb7d67350a60e4308ee8a49504f8a6d0d230acb01b7c611b7154a782046`
+- `ParrotShadowingMac-v1.5.0-macOS-arm64.dmg`（推荐，约 63 MB）：打开后把 `ParrotShadowingMac.app` 拖入 `Applications`（镜像内已带 `/Applications` 快捷方式）。
+  - SHA-256：`236f6f3db78eb5b3e15e242081500bc8cc135a36769ab8658f61e932f3b4985e`
+- `ParrotShadowingMac-v1.5.0-macOS-arm64.zip`（约 59 MB）：解压后把 App 拖入「应用程序」。
+  - SHA-256：`1ab6afb04bf8de82bfc609d164c9074ddd6749b1d7fb4b38e98cde20023dc264`
 
-> 历史版本保留位置：Mac 1.3.1 在 `mac-v1.3.1`，Mac 1.3.0 在 `mac-v1.3.0`，Mac 1.2.0 在 `mac-v1.2.0`，Mac 1.1.0 在 `mac-v1.1.0`，Mac 1.0.0 在原 Release `v1.4.0` 资产中（`v1.4.0` tag 是历史 TV/Mac 1.0 包，请勿混淆）。
+> 历史版本保留位置：Mac 1.4.0 在 `mac-v1.4.0`，Mac 1.3.1 在 `mac-v1.3.1`，Mac 1.3.0 在 `mac-v1.3.0`，Mac 1.2.0 在 `mac-v1.2.0`，Mac 1.1.0 在 `mac-v1.1.0`，Mac 1.0.0 在原 Release `v1.4.0` 资产中（`v1.4.0` tag 是历史 TV/Mac 1.0 包，请勿混淆）。
 
 > **给其他 Mac 安装**：拷过去 `.dmg`（或 `.zip`）即可，**对方不需要安装任何其它应用**（不用装 Homebrew、Python、yt-dlp、ffmpeg、Node、Deno）。硬性前提：对方电脑必须是 **Apple Silicon（arm64）+ macOS 13.0 及以上**（Intel Mac 不支持）。首次打开因未做 Apple 公证可能提示「无法验证开发者」：在 Finder 中**右键 App → 打开**，或执行：
 >
@@ -26,6 +26,36 @@
 > ```
 
 > **权限说明**：本包为 ad-hoc 签名（`codesign -s -`），非沙盒运行（保留本机数据目录读写与内嵌本地服务子进程能力）。首次使用麦克风跟读或导入「无英文字幕」的链接需要本机语音识别时，系统会弹窗请求「麦克风」与「语音识别」权限，点击允许即可（在「系统设置 → 隐私与安全性」中也可手动开启）。所有数据保存在 `~/Library/Application Support/ParrotShadowing/`，本机引擎数据与自定义课程保存在其下 `local_engine/`。
+
+## v1.5.0：自定义链接封面修复 + 原视频与可调马赛克 + 100LS 学习模式
+
+### 1. 修复「自定义链接缺少封面」（含 B站防盗链与历史课程自动回填）
+- **根因**：v1.4.0 导入自定义链接时把内部 ID `imp_xxx` 直接传给语料构造函数，封面被拼成 `https://i.ytimg.com/vi/imp_xxx/mqdefault.jpg`（必 404）；B站封面域名 `hdslb.com` 还有 Referer 防盗链，直接外链在客户端也常加载失败。
+- **本机封面落盘与统一接口**：封面在导入收尾阶段（`_finalize`）由引擎下载到 `local_engine/covers/<vid>.jpg|.png|.webp`（按 JPEG/PNG/WebP 魔数识别，hdslb 自动携带 `Referer: https://www.bilibili.com`），对外 `thumbnail` 统一改为本机相对路径 `/api/cover/<vid>`（仅 `--local-mac` 开放，远程模式返回 403），支持正确图片 MIME；原始远程封面另存 `coverRemoteUrl` 仅作来源备份。
+- **历史课程零操作自动补齐**：v1.5.0 引擎启动读取 `custom_courses.json` 时自动把旧 `thumbnail` 纠正为 `/api/cover/<vid>`，并后台线程 `_backfill_local_covers` 下载封面文件；B站封面优先走公开接口 `api.bilibili.com/x/web-interface/view?bvid=` 取高清原图，YouTube 用去 `imp_` 的真实 ID 取缩略图。若首次请求时回填尚未完成，`GET /api/cover/<vid>` 会同步触发一次封面补齐再返回，不会把空图缓存住。
+- **客户端加载**：`AsyncThumb` 支持 `/api/cover/...` 相对路径（结合 `baseURL` 拼全），内置 `NSCache` 图片缓存，本机回环请求使用独立 `URLSession`（`connectionProxyDictionary = [:]`）绕过系统代理，任务 ID 用完整解析 URL（端口切换也能正确刷新）。
+
+### 2. 练习页改为「原视频 + 字幕小方块 + 底部全量操作」三层布局，视频带可调高度马赛克
+- **三层左栏**（右侧原「逐句精听 / 完整 / 精讲」面板完整保留）：
+  1. **上方原视频舞台 `VideoStageView`**（弹性高度，圆角舞台）：左上角当前模式/句序/时间胶囊，右上角马赛克控制浮层；暂停时中央半透明播放键（点击即空格主控）、录音红点计时胶囊。
+  2. **中间字幕展示小方块 `compactSubtitleCard`**（固定高 106pt）：现有字幕展示（随模式显示英文/词下释义或盲听隐藏提示）、眼睛切换字幕、麦克风跟读按钮、`lapLabel` 进度与评分徽章。
+  3. **最下方全量操作区 `bottomControlArea` + `episodeStrip`**：七步条或 100LS 控制面板、主控按钮与进度条（播放/重听/切句、字幕、字号、倍速、循环、录音、切换模式）、课程目录小节卡片带。
+- **本机原视频来源与 H.264 硬约束**：本机模式下由内置 yt-dlp 从课程源（`customUrl` → B站 BV 映射 → YouTube `watch?v=`）下载**单文件 H.264（`vcodec^=avc`）MP4** 到 `local_engine/video/<vid>.mp4`，接口 `POST /api/local/prepare_video`（LOCAL_MAC 限定，带每课锁防并发重下）+ `GET /api/video_file/<vid>`（支持 `Range` 206 `video/mp4`）。
+  - 实测踩坑并修复：B站/YouTube 部分 `best[ext=mp4]` 实际是 **AV1（`av01`）编码**——`AVPlayer` 能读出时长与视频轨元数据，但解不出任何图像帧导致画面全黑。现在 yt-dlp 选择器强制 `vcodec^=avc`，服务端 `_is_avc_mp4` 对已有缓存校验文件内是否含 `avc1`（非 AVC 缓存自动删除重下），`--selfcheck` 也新增了「真实 `AVPlayerItemVideoOutput` 解码出像素帧」断言拦截此类回归。
+- **静音视频跟随音频主时钟**：`VideoSyncController` 保持视频 `isMuted = true`，以 `SegmentPlayer.currentAbsMs`（精剪 WAV / 区间音频）为主时钟，0.05s 周期同步：音频播放时视频以当前倍速播放，漂移 `>0.30s`（刚开播 `>0.06s`）自动 seek 对齐；暂停或切句间隙 `>0.15s` 定格到对应句位置。因此物理精剪单句、AB/单句循环与倍速下画面与声音保持一致；遇到网络原视频下载失败只影响上方画面区，下方字幕与音频跟读照常可用。
+- **可调高度马赛克遮罩（盖原视频硬字幕）**：
+  - 从 `AVPlayerItemVideoOutput` 取当前解码 `CVPixelBuffer`（缓存最后一帧），裁出画面**底部 `fraction`（5%–45%）**区域（按 `MosaicMath.mosaicStripRect` 排除上下黑边精确对齐画面底边），用 `CIPixellate`（横向约 46 个大像素块，`interpolation(.none)` 放大）生成马赛克条覆盖底部字幕区；首帧未到时显示兜底像素格避免字幕短暂漏出。
+  - **操作入口**：视频右上角直接开关「马赛克」，拖动「遮罩高度」滑杆（5%–45%，步进 1%），或点 `百分比 ▾` 选 10/14/18/22/28/34% 预设。设置通过 `@AppStorage`（`shadow.mosaicOn` / `shadow.mosaicHeightPct`）持久化，切课、切模式、重启 App 都保持。
+  - 注：马赛克是本地客户端实时视觉遮挡，不会修改或损坏下载到本机的原视频文件。
+
+### 3. 新增 100LS 学习模式（复用现有功能，只调整学习推进逻辑）
+- **右上角快捷切换**：练习页右上角常驻 `学习模式` 分段入口 `自由精听 | 七步跟读 | 100LS`（带麦克风波形图标），一键切换不丢当前小节与句子位置；课程详情页顶部与各小节行也提供「100LS / 100LS 听说」直达按钮。
+- **100LS 四阶段闭环**（`ShadowCore/LS100.swift`，纯 Swift 逻辑可单测）：
+  1. **① 盲听通览**（默认无字幕）：整节无字幕连续听一遍建立整体语感，按空格/主控键开始；
+  2. **② 字幕精解**：亮出字幕逐句精听，自由查词、看词下释义、用右侧精讲或 AI 讲句吃透内容；
+  3. **③ 单句 100LS 循环**（核心）：每句自动「盲听一遍原声 → 留白开口跟读」循环。留白时长按句长与倍速自动计算（`句长×1.35/倍速`，夹在 1.5–30s，可用「自动留白」开关关闭自动推进）；每次播放计 `listenCount`、留白结束计 `speakCount`，`completedPasses = min(listenCount, speakCount)` —— **听和说都完成才算有效 1 遍 LS**，杜绝只看不练。达到目标遍数（默认 100，底部菜单快捷选 20/50/100/200）自动停在该句完成态并亮起字幕，可点「下一步阶段 ›」或重练；录音评分完成后也会计入开口次数（先展示评分卡，按空格继续下一遍）。
+  4. **④ 整节盲跟验收**：隐藏字幕整节影子跟读验收，完成并标记本节 100LS 进度，可一键进入下一小节。
+- **进度持久化**：每句 `listenCount/speakCount`、阶段与目标遍数存于 `~/Library/Application Support/ParrotShadowing/local_engine/ls100.json`（测试模式隔离到 `/tmp`），键为 `<vid>#<sec>`；支持「跟读亮字幕」开关与「重练本句」。100LS 内完整复用现有播放引擎、精剪切句、点词查词、词卡、语速、字幕偏移、录音五维评分与原声对照。
 
 ## v1.4.0：自定义链接导入 + 本机独立引擎（Mac 不再依赖外部服务端）
 
@@ -230,6 +260,8 @@ mac/
 │   │   ├── Deck.swift                   # Anki 词库、词形还原、本地 AI 模板与 LLM 分段
 │   │   ├── Workbench.swift              # v1.1/v1.3：偏好(含字幕偏移/连续通读)、短语本、录音历史、三卡精讲与导出编码
 │   │   ├── IntervalModel.swift          # v1.3/v1.3.1：半开毫秒区间、重叠推导、选句状态机、tightSentenceRange 零尾垫回退
+│   │   ├── LS100.swift                   # v1.5：100LS 四阶段状态、听说分计遍数（min 取值）、留白窗计算与持久化模型
+│   │   ├── MosaicMath.swift              # v1.5：马赛克条几何计算（aspect-fit 容器内贴合视频画面底边）
 │   │   ├── SentenceBoundaryRefiner.swift # v1.3.1：局部波谷极小点声学切句 + 4ms 微淡化（纯逻辑可单测）
 │   │   ├── PronunciationSupport.swift   # v1.3：去头静音、192 桶波形、WAV 编解码、词对齐 DP 与发音要领库
 │   │   ├── Growth.swift                 # v1.1：每日封顶 XP、十级称号与成就徽章
@@ -240,7 +272,8 @@ mac/
 │       ├── SentenceClipBuilder.swift    # v1.3.1：把精修 [cutA, cutB) 物理写成独立 WAV（缓存+预取+并发合并）
 │       ├── SpeechTranscriber.swift      # v1.3/v1.4：SFSpeechRecognizer 本机词识别 + 导入短切片 URL 聚合识别（transcribeShortClip）
 │       ├── ShadowCompareEngine.swift    # v1.3：原声与录音去头静音波形 + 词匹配并行构建
-│       ├── PracticeSession.swift        # 双模式会话编排、AB 循环、短语、精讲生成与缓存
+│       ├── PracticeSession.swift        # 三模式（自由精听/七步/100LS）会话编排、AB 循环、短语、精讲生成与缓存
+│       ├── VideoStageView.swift         # v1.5：原视频 AVPlayerLayer 舞台、VideoSyncController 静音跟随时钟与 CIPixellate 马赛克
 │       ├── LessonNarrator.swift         # 中英分段 TTS 朗读、导出保存面板、原声片段试听
 │       ├── AppState.swift               # 全局状态、本机/远程数据来源切换、全部 JSON 持久化与导出组装
 │       ├── LocalEngine.swift            # v1.4：拉起内嵌 Python 本机引擎（仅 127.0.0.1、代理注入、父进程看门狗参数、测试目录隔离）
@@ -249,18 +282,18 @@ mac/
 │       ├── Views/                       # RootView、ShelfView、HomeView、PracticeView、ABTimelineView、TranscriptPanel、
 │       │                                # LessonViews、PhrasesView、WordCardView、VocabAndSettingsViews（含本机引擎设置）等原生视图
 │       ├── SelfCheck.swift              # --selfcheck 本机引擎/播放器/循环/精讲/导入接口校验全链路自检
-│       └── UISnapshot.swift             # --ui-snapshot 21 屏真实窗口渲染与功能冒烟断言
-├── Tests/ShadowCoreTests/               # CoreTests(7) + Workbench(5) + IntervalAndPronunciation(12) + SentenceBoundary(7) = 31 项 XCTest
+│       └── UISnapshot.swift             # --ui-snapshot 22 屏真实窗口渲染与功能冒烟断言
+├── Tests/ShadowCoreTests/               # CoreTests(7) + Workbench(5) + IntervalAndPronunciation(12) + SentenceBoundary(7) + LS100(5) + MosaicMath(2) = 38 项 XCTest
 ├── THIRD_PARTY_NOTICES.md               # TideSparrow/shadowing-english MIT 许可证声明
 ├── tools/
-│   ├── build_app.sh                     # 31 项单测 → Release → 内嵌引擎准备 → .app → 全部 Mach-O 签名 → zip + DMG
+│   ├── build_app.sh                     # 38 项单测 → Release → 内嵌引擎准备 → .app → 全部 Mach-O 签名 → zip + DMG
 │   ├── prepare_local_engine.sh          # uv 安装独立 Python 3.12 / yt-dlp / yt-dlp-ejs / deno（仅构建机需要 uv 与网络）
 │   ├── stage_local_engine.py            # 组装可重定位引擎目录、清理 tkinter/测试目录、@rpath 修正、otool 审计与许可证汇总
 │   └── package_artifacts.py             # Python zipfile（保留权限与软链接）与 DMG 打包
 └── ../server/local_import.py            # 本机导入后端：URL 规范化、yt-dlp 字幕/音频下载、need_asr 状态与词元装配整句
 ```
 
-持久化文件（均在 `~/Library/Application Support/ParrotShadowing/`）：`progress.json`、`review.json`、`vocab.json`、`phrases.json`、`lessons.json`、`attempts.json`、`prefs.json`、`growth.json`；本机引擎目录 `local_engine/` 下存 `custom_courses.json`、`media/`（已下载的自定义课与预置课本地音频）、`subs/`、`cache/` 与 `engine.log`。录音文件存于 `recordings/`。测试模式（`--selfcheck` / `--ui-snapshot`）会把学习数据、录音与每个 `LocalEngine` 实例的数据目录都隔离到 `/tmp/parrot_shadow_test_support`（每个实例独立 UUID 子目录，避免并发实例互杀子进程），不触碰真实用户数据。
+持久化文件（均在 `~/Library/Application Support/ParrotShadowing/`）：`progress.json`、`review.json`、`vocab.json`、`phrases.json`、`lessons.json`、`attempts.json`、`prefs.json`、`growth.json`；本机引擎目录 `local_engine/` 下存 `custom_courses.json`、`media/`（已下载的自定义课与预置课本地音频）、`covers/`（本机封面文件）、`video/`（本机 H.264 原视频缓存）、`ls100.json`（100LS 进度）、`subs/`、`cache/` 与 `engine.log`。录音文件存于 `recordings/`。测试模式（`--selfcheck` / `--ui-snapshot`）会把学习数据、录音与每个 `LocalEngine` 实例的数据目录都隔离到 `/tmp/parrot_shadow_test_support`（每个实例独立 UUID 子目录，避免并发实例互杀子进程），不触碰真实用户数据。
 
 ## 从源码构建
 
@@ -270,7 +303,7 @@ mac/
 # 单测（外层沙箱环境中需加 --disable-sandbox；本机终端直接运行可省略）
 swift test --disable-sandbox
 
-# 完整构建 + 打包 dist/ParrotShadowingMac.app、v1.4.0 zip、dmg（不会删除本地旧版安装包）
+# 完整构建 + 打包 dist/ParrotShadowingMac.app、v1.5.0 zip、dmg（不会删除本地旧版安装包）
 ./tools/build_app.sh
 ```
 
@@ -281,14 +314,27 @@ swift test --disable-sandbox
 ```bash
 APP=dist/ParrotShadowingMac.app/Contents/MacOS/ParrotShadowingMac
 
-# 1) 本机独立引擎启动（仅 127.0.0.1）/导入参数校验/LLM 热更接口/语料/音频缓存/AVPlayer/精剪切句/词库/精讲/导出 BOM 自检
+# 1) 本机独立引擎启动/导入参数校验/LLM 热更接口/语料/音频缓存/AVPlayer/原视频 Range 206 与真实像素帧解码/精剪切句自检
 "$APP" --selfcheck
 
-# 2) 21 屏真实 GUI 截图 + 功能冒烟（输出 /tmp/parrot_ui_shots，含添加链接弹窗与设置页本机引擎，校验 21 个 SHA-256 唯一与全部断言）
+# 2) 22 屏真实 GUI 截图 + 功能冒烟（输出 /tmp/parrot_ui_shots，新增 22_ls100_video_mosaic，校验 22 个 SHA-256 唯一与全部断言）
 "$APP" --ui-snapshot
 ```
 
-## 实测验证结论（v1.4.0）
+## 实测验证结论（v1.5.0）
+
+- **单元测试与编译**：`swift test --disable-sandbox` **38/38 通过**（新增 `LS100Tests` 5 项：听说分计遍数、目标遍数夹紧、留白窗计算、阶段推进/默认字幕态与 JSON 持久化；`MosaicMathTests` 2 项：遮罩高度比例夹紧与 16:9/竖屏容器底边对齐），`./tools/build_app.sh` 全流程退出码 0，Release 编译 **0 error / 0 warning**（仅打包工具 hdiutil 自身 CLI 弃用提示）。
+- **包内 `--selfcheck`：PASS**（退出码 0，`docs/test-artifacts/selfcheck_v1.5.0.log`）：新增「本机原视频落地并支持 Range 206（`video/mp4`）」「原视频含可解码视频轨」「**`AVPlayerItemVideoOutput` 真实解码出图像像素帧**（0.20s 拿到帧，非黑屏空轨）」全部 PASS；原有音频缓存、AVPlayer 推进、区间循环、物理精剪 WAV 切点等全部 PASS。
+- **包内 `--ui-snapshot`：PASS**（退出码 0，`docs/test-artifacts/ui_snapshot_v1.5.0.log`）：**22 张**真实窗口截图 SHA-256 **22 个全唯一**（`UNIQUE_HASHES=22`），`PAUSE_OK=true`，`UI_FUNC_CHECK` 全 PASS（新增 100LS 切换字幕盲听隐藏、听说进度累计 `0->1`、目标遍数 `100->50->100` 调整断言）。截图归档在 [`docs/screenshots-v1.5/`](docs/screenshots-v1.5/)，已用 `ViewImage` 目检 `04_practice.png` 与 `22_ls100_video_mosaic.png`：真实人物视频画面正常渲染（非黑屏）、底部马赛克像素块精确贴合画面底部字幕区、三层版式与右上角模式切换排版正常。
+- **本机安装与历史封面回填实测**：`v1.5.0 (7)` 已替换安装到 `/Applications/ParrotShadowingMac.app`，`codesign --verify --deep --strict` 通过后启动，引擎 `1.5.0` 在 `127.0.0.1:18765` 运行正常（预置 764 + 2 门历史自定义共 766 门）。重启后**未做任何手动导入**，引擎自动回填了两门历史自定义课封面：`/api/cover/imp_BV1YS4y1o7aq` 返回 200 `image/jpeg`（210,888 B，B站高清封面），`/api/cover/imp_M7lc1UVf-VE` 返回 200 `image/jpeg`（11,314 B，YouTube 缩略图），`/api/catalog` 中两门课 `thumbnail` 均为本机 `/api/cover/...` 路径，图片内容经 `ViewImage` 核验为对应视频真实封面。自测与快照退出后无残留孤儿引擎进程（`pgrep -fl local_engine_` 为空）。
+- **已知边界**：
+  - 原视频画面仅在「本机独立引擎」模式下提供；切到远程服务端时上方视频区显示提示占位，字幕与音频跟读不受影响。
+  - 首次加载某课原视频需用内置 yt-dlp 下载一次 H.264 MP4（耗时取决于源站与网络，本机模式同样支持在引擎代理设置中配置代理），完成后落盘 `local_engine/video/` 永久离线可看；若原视频只有非 H.264 编码流则显示失败占位与重试按钮，音频学习照常。
+  - 100LS 留白默认是自动开口跟读窗（倒计时结束自动推进），想逐句打分可随时点字幕卡或控制条的麦克风按钮走现有录音五维评分链路，评分完成同样计开口次数。
+
+## 历史实测记录（v1.4.0）
+
+（以下为 v1.4.0 版本原始记录，仅作历史留档）
 
 - **单元测试与编译**：`swift test` **31/31 通过**，Release 编译 **0 error / 0 warning**；完整 `./tools/build_app.sh` 退出码 0。
 - **包内 `--selfcheck`：PASS**（退出码 0，`docs/test-artifacts/selfcheck_v1.4.0.log`）：本机引擎在 `127.0.0.1` 启动并通过 `isLocalhostURL` 校验、非法平台链接返回 HTTP 400（证明本机导入接口已挂载）、`/api/local/llm_config` 热更新返回 200，原有语料、取流/缓存、AVPlayer、物理精剪 WAV 切点毫秒对齐等全部 PASS。

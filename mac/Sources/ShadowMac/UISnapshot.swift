@@ -51,6 +51,10 @@ enum UISnapshot {
 
         if let lite = app.catalog.first(where: { $0.audioPlayable }) {
             await app.openCourse(lite, origin: .shelf)
+            // 先同步确保本机原视频已下载到缓存目录（H.264 mp4），保证后续练习截图在首帧解码后拍摄
+            if let full0 = app.detailCourse {
+                _ = try? await APIClient.shared.prepareLocalVideo(app.baseURL, full0.id)
+            }
             try? await Task.sleep(nanoseconds: 1_200_000_000)
             capture("03_course_detail", app: app)
 
@@ -350,11 +354,51 @@ enum UISnapshot {
         try? await Task.sleep(nanoseconds: 500_000_000)
         capture("21_settings_engine", app: app)
 
+        // 第 22 屏：100LS 单句听说模式 + 原视频马赛克遮罩（新版「视频→小字幕卡→底部操作」三层练习布局）
+        UserDefaults.standard.set(true, forKey: "shadow.mosaicOn")
+        UserDefaults.standard.set(0.22, forKey: "shadow.mosaicHeightPct")
+        if let session = app.activePractice, !session.sentences.isEmpty {
+            app.selection = .practice
+            session.lastScore = nil
+            session.shadowCompare = nil
+            session.rightTab = 0
+            session.switchMode(.ls100)
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            check("快捷切换至 100LS 模式后字幕进入盲听隐藏态", session.mode == .ls100 && session.subMode == .hidden)
+            session.enterLS100Stage(LS100Stage.sentenceLoop.rawValue, autoplay: false)
+            session.setLS100TargetPasses(100)
+            session.player.setMuted(true)
+            // 预热练习中该课视频缓存（若此前已下载则立即返回）
+            _ = try? await APIClient.shared.prepareLocalVideo(app.baseURL, session.course.id)
+            let before = session.ls100Progress.progress(forSentence: session.P.s)
+            session.ls100Progress.recordListen(si: session.P.s)
+            session.ls100Progress.recordSpeak(si: session.P.s)
+            let after = session.ls100Progress.progress(forSentence: session.P.s)
+            check("100LS 听说进度按完整一遍（听+说）累计", after.completedPasses - before.completedPasses == 1,
+                  "\(before.completedPasses) -> \(after.completedPasses)")
+            session.setLS100TargetPasses(50)
+            check("100LS 目标遍数可调（100→50）", session.ls100Progress.targetPasses == 50)
+            session.setLS100TargetPasses(100)
+            session.lsPhase = .speak
+            session.lsSpeakRemaining = 3.6
+            session.lsSpeakTotal = 5.4
+            session.setSubMode(.english)
+            session.ls100Progress.showSubtitleOnSpeak = true
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            session.player.setMuted(true)
+            session.pausePlayback()
+            session.lsPhase = .speak
+            capture("22_ls100_video_mosaic", app: app)
+            session.stopAll()
+        } else {
+            check("100LS 测试会话存在", false)
+        }
+
         // 校验截图非空白、哈希互不相同，并且所有功能断言通过
         let values = Array(hashes.values)
         let unique = Set(values).count
         let failedNames = functionalChecks.filter { !$0.1 }.map { $0.0 }
-        let ok = hashes.count >= 21 && unique == hashes.count && pauseCheckPassed && failedNames.isEmpty
+        let ok = hashes.count >= 22 && unique == hashes.count && pauseCheckPassed && failedNames.isEmpty
         print("UI_SNAPSHOT_CAPTURED=\(hashes.count) UNIQUE_HASHES=\(unique) PAUSE_OK=\(pauseCheckPassed) FUNC_FAILED=\(failedNames.joined(separator: "|"))")
         print("UI_SNAPSHOT_RESULT=\(ok ? "PASS" : "FAIL")")
         fflush(stdout)

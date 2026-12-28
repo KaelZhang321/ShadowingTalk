@@ -302,26 +302,73 @@ private struct TriangleBeak: Shape {
     }
 }
 
+private enum ThumbImageCache {
+    static let cache: NSCache<NSString, NSImage> = {
+        let c = NSCache<NSString, NSImage>()
+        c.countLimit = 300
+        return c
+    }()
+    static let loopbackSession: URLSession = {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.connectionProxyDictionary = [:]
+        cfg.timeoutIntervalForRequest = 20
+        return URLSession(configuration: cfg)
+    }()
+}
+
 struct AsyncThumb: View {
     let urlString: String
     var corner: CGFloat = 16
+    var baseURL: String? = nil
+
+    @State private var loaded: NSImage?
+
+    private var resolvedURL: URL? {
+        let s = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.isEmpty { return nil }
+        if s.hasPrefix("http://") || s.hasPrefix("https://") { return URL(string: s) }
+        guard let baseURL, !baseURL.isEmpty else { return nil }
+        let b = baseURL.hasSuffix("/") ? String(baseURL.dropLast()) : baseURL
+        let path = s.hasPrefix("/") ? s : "/" + s
+        return URL(string: b + path)
+    }
 
     var body: some View {
-        AsyncImage(url: URL(string: urlString)) { phase in
-            switch phase {
-            case .success(let img):
-                img.resizable().scaledToFill()
-            case .failure:
-                placeholder(icon: "photo")
-            case .empty:
-                placeholder(icon: nil)
-            @unknown default:
-                placeholder(icon: "photo")
+        Group {
+            if let nsImage = loaded {
+                Image(nsImage: nsImage).resizable().scaledToFill()
+            } else {
+                placeholder(icon: urlString.isEmpty ? "photo" : nil)
             }
         }
         .aspectRatio(16/9, contentMode: .fit)
         .background(Theme.brandBg.opacity(0.92))
         .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+        .task(id: resolvedURL?.absoluteString ?? urlString) { await load() }
+    }
+
+    private func load() async {
+        guard let u = resolvedURL else { loaded = nil; return }
+        let key = u.absoluteString as NSString
+        if let hit = ThumbImageCache.cache.object(forKey: key) {
+            loaded = hit
+            return
+        }
+        let host = u.host?.lowercased() ?? ""
+        let sess = (host == "127.0.0.1" || host == "localhost") ? ThumbImageCache.loopbackSession : URLSession.shared
+        do {
+            var req = URLRequest(url: u, timeoutInterval: 20)
+            req.cachePolicy = .returnCacheDataElseLoad
+            let (data, _) = try await sess.data(for: req)
+            if let img = NSImage(data: data), !data.isEmpty {
+                ThumbImageCache.cache.setObject(img, forKey: key)
+                loaded = img
+            } else {
+                loaded = nil
+            }
+        } catch {
+            if !Task.isCancelled { loaded = nil }
+        }
     }
 
     private func placeholder(icon: String?) -> some View {

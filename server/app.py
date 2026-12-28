@@ -48,7 +48,7 @@ _spec = importlib.util.spec_from_file_location('fetch_youtube_corpus', FETCH_PY)
 F = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(F)
 
-SERVER_VERSION = '1.4.0'
+SERVER_VERSION = '1.5.0'
 TZ_CN = timezone(timedelta(hours=8))
 
 # LLM 代理配置（只从服务端环境变量 / 启动参数读取；API Key 绝不下发客户端、不写日志）
@@ -712,10 +712,113 @@ def load_local_custom_courses():
                 CUSTOM_IDS.append(vid)
             if ap and os.path.isfile(ap):
                 LOCAL_MEDIA[vid] = ap
+            # 修复 v1.4.0 写入的 thumbnail（曾误拼 i.ytimg.com/vi/imp_xxx 导致封面 404）
+            v['thumbnail'] = '/api/cover/' + vid
+            v.setdefault('coverRemoteUrl', '')
             added += 1
+        persist_local_custom_courses()
+        threading.Thread(target=_backfill_local_covers, daemon=True, name='local-cover-backfill').start()
         log('[local] 已恢复本机导入课程：%d 门' % added)
     except Exception as e:  # noqa
         log('[local] 读取自定义课程失败：', e)
+
+
+def _backfill_local_covers():
+    """启动后在后台为历史导入课程补齐本机封面文件。"""
+    try:
+        import local_import
+        for vid in list(CUSTOM_IDS):
+            v = STATE['videos'].get(vid) or {}
+            local_import.ensure_cover_file(vid, v.get('coverRemoteUrl') or '', v.get('customUrl') or '')
+    except Exception as e:  # noqa
+        log('[local] 封面回填失败：', e)
+
+
+def _is_avc_mp4(path):
+    """确认 MP4 编码为 H.264（avc1）：避免 AVPlayer 遇到 B站/YouTube AV1(mp4) 流能读时长但黑屏的问题。"""
+    try:
+        sz = os.path.getsize(path)
+        with open(path, 'rb') as f:
+            head = f.read(min(sz, 4 * 1024 * 1024))
+            if b'avc1' in head:
+                return True
+            if sz > 4 * 1024 * 1024:
+                f.seek(max(0, sz - 4 * 1024 * 1024))
+                if b'avc1' in f.read():
+                    return True
+    except OSError:
+        return False
+    return False
+
+
+def local_video_file(vid):
+    if not LOCAL_MAC or not re.match(r'^[A-Za-z0-9_-]+$', vid or ''):
+        return None
+    p = os.path.join(LOCAL_DATA_DIR, 'video', vid + '.mp4')
+    if os.path.isfile(p) and os.path.getsize(p) > 32_768:
+        if _is_avc_mp4(p):
+            return p
+        try:
+            os.remove(p)
+        except OSError:
+            pass
+    return None
+
+
+VIDEO_PREP_LOCKS = {}
+VIDEO_PREP_GUARD = threading.Lock()
+
+
+def prepare_local_video(vid):
+    """本机模式原视频落地：yt-dlp 拉取单文件 MP4（优先 ≤480p 带音轨，纯视频流兜底；无需 ffmpeg 合并）。
+    返回本地文件绝对路径；视频播放器静音跟随音频主时钟，故纯视频流同样可完整跟读。"""
+    cached = local_video_file(vid)
+    if cached:
+        return cached
+    if vid not in STATE['videos'] or vid not in VIDEO_IDS:
+        raise RuntimeError('未知课程 ID')
+    with VIDEO_PREP_GUARD:
+        lk = VIDEO_PREP_LOCKS.setdefault(vid, threading.Lock())
+    with lk:
+        cached = local_video_file(vid)
+        if cached:
+            return cached
+        v = STATE['videos'][vid]
+        vdir = os.path.join(LOCAL_DATA_DIR, 'video')
+        os.makedirs(vdir, exist_ok=True)
+        custom_url = str(v.get('customUrl') or '').strip()
+        if custom_url.startswith('http'):
+            page_url = custom_url
+        elif vid in BILI_MAP and BILI_MAP[vid].get('bvid'):
+            page_url = 'https://www.bilibili.com/video/' + BILI_MAP[vid]['bvid']
+        else:
+            raw_id = vid[4:] if vid.startswith('imp_') and vid[4:].isalnum() and not vid[4:].startswith('BV') else vid
+            page_url = 'https://www.youtube.com/watch?v=' + raw_id
+
+        out_tpl = os.path.join(vdir, vid + '.%(ext)s')
+        # 强制 H.264 (avc1) 编码：B站/YouTube 常提供 AV1 编码的 mp4，部分环境 AVPlayer 解码黑屏；H.264 全机型通吃
+        selector = ('best[ext=mp4][vcodec^=avc][height<=480][vcodec!=none]/'
+                    'best[ext=mp4][vcodec^=avc]/'
+                    'bv*[ext=mp4][vcodec^=avc][height<=480]/'
+                    'bv*[ext=mp4][vcodec^=avc]')
+        cmd = [sys.executable, '-m', 'yt_dlp', '--no-warnings', '--no-playlist', '--no-update',
+               '--retries', '2', '--extractor-retries', '2', '--socket-timeout', '25',
+               '-f', selector, '-o', out_tpl, page_url]
+        env = dict(os.environ)
+        env['PYTHONDONTWRITEBYTECODE'] = '1'
+        env.setdefault('DENO_NO_UPDATE_CHECK', '1')
+        last_err = ''
+        for attempt in range(2):
+            r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=420, env=env)
+            if r.returncode == 0:
+                got = local_video_file(vid)
+                if got:
+                    log('[local] %s 原视频已落盘 %s（%.1f MB）' % (vid, got, os.path.getsize(got) / 1048576.0))
+                    return got
+            lines = [ln.strip() for ln in r.stderr.decode('utf-8', 'replace').splitlines() if ln.strip()]
+            last_err = ' | '.join(lines[-2:])[:260] or ('rc=%d' % r.returncode)
+            log('[local] %s 原视频下载第 %d 次失败：%s' % (vid, attempt + 1, last_err))
+        raise RuntimeError('本机原视频下载失败：' + last_err)
 
 
 def register_local_custom_course(v, audio_path, is_bili):
@@ -782,6 +885,8 @@ def lite_video(v, yt_ok=None):
     local_file = find_local_media(v['id'])
     lite['audioSource'] = 'bilibili' if is_bili else 'youtube'
     lite['audioPlayable'] = bool(is_bili or yt_ok or local_file)
+    if LOCAL_MAC and (v.get('customLocal') or str(v.get('id', '')).startswith('imp_')):
+        lite['thumbnail'] = '/api/cover/' + v['id']
     return lite
 
 
@@ -873,8 +978,8 @@ class Handler(BaseHTTPRequestHandler):
         self.close_connection = True
         return 502
 
-    def _serve_local_file(self, path):
-        """本机磁盘音频 Range 直出（支持 200 / 206 / 416）。"""
+    def _serve_local_file(self, path, ctype='audio/mp4'):
+        """本机磁盘文件 Range 直出（音频/视频/封面图，支持 200 / 206 / 416）。"""
         try:
             total = os.path.getsize(path)
         except OSError:
@@ -910,7 +1015,7 @@ class Handler(BaseHTTPRequestHandler):
             status = 206
         n = max(0, end - start + 1)
         self.send_response(status)
-        self.send_header('Content-Type', 'audio/mp4')
+        self.send_header('Content-Type', ctype)
         self.send_header('Content-Length', str(n))
         self.send_header('Accept-Ranges', 'bytes')
         if status == 206:
@@ -1111,7 +1216,13 @@ class Handler(BaseHTTPRequestHandler):
                     v = dict(STATE['videos'][vid])
                     v['servedAt'] = datetime.now(TZ_CN).isoformat(timespec='seconds')
                     v['audioSource'] = 'bilibili' if vid in BILI_MAP else 'youtube'
-                    v['audioPlayable'] = bool(vid in BILI_MAP or check_youtube())
+                    if LOCAL_MAC and (v.get('customLocal') or vid.startswith('imp_')):
+                        v['thumbnail'] = '/api/cover/' + vid
+                        if find_local_media(vid):
+                            v['audioPlayable'] = True
+                            v['audioSource'] = STATE['videos'][vid].get('audioSource', v['audioSource'])
+                    else:
+                        v['audioPlayable'] = bool(vid in BILI_MAP or check_youtube())
                     self._send(200, v)
             elif path.startswith('/api/stream/'):
                 vid = path[len('/api/stream/'):]
@@ -1128,6 +1239,25 @@ class Handler(BaseHTTPRequestHandler):
             elif path.startswith('/api/audio/'):
                 vid = path[len('/api/audio/'):]
                 code = self._serve_audio(vid)
+            elif path.startswith('/api/cover/'):
+                vid = path[len('/api/cover/'):]
+                if not LOCAL_MAC:
+                    code = 403; self._send(403, {'ok': False, 'detail': '封面服务仅在 Mac 本机引擎开放'})
+                else:
+                    import local_import
+                    v = STATE['videos'].get(vid) or {}
+                    cp = local_import.ensure_cover_file(vid, v.get('coverRemoteUrl') or '', v.get('customUrl') or '')
+                    if cp:
+                        code = self._serve_local_file(cp, ctype=local_import.image_mime_for(cp))
+                    else:
+                        code = 404; self._send(404, {'ok': False, 'error': 'cover_unavailable'})
+            elif path.startswith('/api/video_file/'):
+                vid = path[len('/api/video_file/'):]
+                vp = local_video_file(vid)
+                if not vp:
+                    code = 404; self._send(404, {'ok': False, 'error': 'local_video_not_ready'})
+                else:
+                    code = self._serve_local_file(vp, ctype='video/mp4')
             else:
                 code = 404; self._send(404, {'error': 'not found'})
         except Exception as e:  # noqa
@@ -1155,7 +1285,7 @@ class Handler(BaseHTTPRequestHandler):
         path = u.path.rstrip('/') or '/'
         code = 200
         try:
-            if path.startswith('/api/custom/') or path == '/api/local/llm_config':
+            if path.startswith('/api/custom/') or path in ('/api/local/llm_config', '/api/local/prepare_video'):
                 if not LOCAL_MAC:
                     code = 403; self._send(403, {'ok': False, 'detail': '仅 Mac 本机独立引擎开放此接口'})
                 elif path == '/api/custom/import':
@@ -1180,6 +1310,17 @@ class Handler(BaseHTTPRequestHandler):
                     LLM['key'] = str(body.get('key') or '').strip()
                     LLM['model'] = str(body.get('model') or '').strip() or 'gpt-4o-mini'
                     self._send(200, {'ok': True, 'llm': llm_status()})
+                elif path == '/api/local/prepare_video':
+                    body = self._read_json(limit=16384) or {}
+                    vid = str(body.get('id') or '').strip()
+                    if not vid or not re.match(r'^[A-Za-z0-9_-]+$', vid):
+                        code = 400; self._send(400, {'ok': False, 'detail': '非法课程 ID'})
+                    else:
+                        try:
+                            prepare_local_video(vid)
+                            self._send(200, {'ok': True, 'url': '/api/video_file/' + vid})
+                        except Exception as e:  # noqa
+                            code = 502; self._send(502, {'ok': False, 'error': 'video_unavailable', 'detail': str(e)[:280]})
             elif path == '/api/ai':
                 body = self._read_json()
                 if not isinstance(body, dict):

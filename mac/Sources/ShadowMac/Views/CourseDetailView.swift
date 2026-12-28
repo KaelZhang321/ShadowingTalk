@@ -46,7 +46,7 @@ struct CourseDetailView: View {
             VStack(alignment: .leading, spacing: 18) {
                 // 课程信息头
                 HStack(alignment: .top, spacing: 20) {
-                    AsyncThumb(urlString: course.thumbnail)
+                    AsyncThumb(urlString: course.thumbnail, baseURL: app.baseURL)
                         .frame(width: 260)
                     VStack(alignment: .leading, spacing: 8) {
                         Text(course.title).font(.title.weight(.bold))
@@ -72,6 +72,11 @@ struct CourseDetailView: View {
                                 } label: {
                                     Label("自由精听（AB/全文/精讲）", systemImage: "slider.horizontal.3")
                                 }.toyOutline(Theme.primaryBlueDark, fontSize: 14)
+                                Button {
+                                    app.startPractice(full: course, section: first, mode: .ls100)
+                                } label: {
+                                    Label("100LS 听说", systemImage: "waveform.and.mic")
+                                }.toyOutline(Theme.brandGreenDark, fontSize: 14)
                             }
                             if !course.audioPlayable {
                                 Button("换一门可播放课程") {
@@ -135,6 +140,9 @@ struct CourseDetailView: View {
                 Spacer()
                 Button("自由精听") {
                     app.startPractice(full: course, section: sec, mode: .freeListen)
+                }.buttonStyle(.bordered)
+                Button("100LS") {
+                    app.startPractice(full: course, section: sec, mode: .ls100)
                 }.buttonStyle(.bordered)
                 Button(done ? "再练一遍" : "七步跟读") {
                     app.startPractice(full: course, section: sec, mode: .sevenStep)

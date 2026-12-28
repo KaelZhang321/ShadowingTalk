@@ -76,6 +76,127 @@ def get_audio_path(job_id):
         return j.get('audioPath')
 
 
+# ---------------------------------------------------------------- 封面本地化
+
+
+COVER_LOCK = threading.Lock()
+IMG_MIMES = {
+    '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png',
+    '.webp': 'image/webp', '.gif': 'image/gif',
+}
+
+
+def covers_dir():
+    p = CFG.get('covers_dir') or os.path.join(os.path.dirname(CFG['media_dir']), 'covers')
+    os.makedirs(p, exist_ok=True)
+    return p
+
+
+def image_mime_for(path):
+    ext = os.path.splitext(path)[1].lower()
+    return IMG_MIMES.get(ext, 'image/jpeg')
+
+
+def find_local_cover(vid):
+    if not re.match(r'^[A-Za-z0-9_-]+$', vid or ''):
+        return None
+    for ext in ('.jpg', '.png', '.webp'):
+        p = os.path.join(covers_dir(), vid + ext)
+        if os.path.isfile(p) and os.path.getsize(p) > 1024:
+            return p
+    return None
+
+
+def _download_image(url, dest_base, referer=''):
+    import urllib.request
+    headers = {
+        'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 '
+                      '(KHTML, like Gecko) Chrome/131.0 Safari/537.36',
+        'Accept': 'image/avif,image/webp,image/*,*/*;q=0.8',
+    }
+    if referer:
+        headers['Referer'] = referer
+    elif 'hdslb.com' in url or 'bilibili' in url:
+        headers['Referer'] = 'https://www.bilibili.com/'
+    req = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(req, timeout=18) as r:
+        data = r.read(8 * 1024 * 1024)
+    if len(data) < 1024:
+        return None
+    if data[:2] == b'\xff\xd8':
+        ext = '.jpg'
+    elif data[:8] == b'\x89PNG\r\n\x1a\n':
+        ext = '.png'
+    elif data[:4] == b'RIFF' and data[8:12] == b'WEBP':
+        ext = '.webp'
+    else:
+        return None
+    dest = dest_base + ext
+    with open(dest, 'wb') as f:
+        f.write(data)
+    return dest
+
+
+def ensure_cover_file(vid, remote_hint='', custom_url=''):
+    """确保课程封面落盘到 covers/<vid>.<ext>；本地已有直接返回，缺失时从远程/yt-dlp 补齐。"""
+    cached = find_local_cover(vid)
+    if cached:
+        return cached
+    with COVER_LOCK:
+        cached = find_local_cover(vid)
+        if cached:
+            return cached
+        raw_id = vid[4:] if vid.startswith('imp_') else vid
+        is_bili = vid.startswith('imp_BV') or raw_id.startswith('BV') or 'bilibili' in (custom_url or '')
+        dest_base = os.path.join(covers_dir(), vid)
+        cands = []
+        if remote_hint and remote_hint.startswith('http') and '/vi/imp_' not in remote_hint:
+            cands.append(remote_hint)
+        if not is_bili:
+            cands.append('https://i.ytimg.com/vi/%s/mqdefault.jpg' % raw_id)
+            cands.append('https://i.ytimg.com/vi/%s/hqdefault.jpg' % raw_id)
+        for u in cands:
+            try:
+                got = _download_image(u, dest_base)
+                if got:
+                    return got
+            except Exception as e:  # noqa
+                log_line = '封面候选下载失败 %s: %s' % (vid, str(e)[:120])
+                sys.stderr.write(log_line + '\n')
+        # B站封面 URL 失效或缺失时：优先走 B站公开 view API 取 pic（快），再用内置 yt-dlp 兜底
+        if is_bili and (custom_url or raw_id.startswith('BV')):
+            import urllib.request
+            m_bv = re.search(r'(BV[0-9A-Za-z]{10})', custom_url or '') or re.search(r'(BV[0-9A-Za-z]{10})', vid)
+            if m_bv:
+                try:
+                    api = 'https://api.bilibili.com/x/web-interface/view?bvid=' + m_bv.group(1)
+                    req = urllib.request.Request(api, headers={
+                        'User-Agent': 'Mozilla/5.0', 'Referer': 'https://www.bilibili.com/'})
+                    with urllib.request.urlopen(req, timeout=12) as r:
+                        obj = json.loads(r.read().decode('utf-8', 'replace'))
+                    pic = ((obj.get('data') or {}).get('pic') or '').strip()
+                    if pic.startswith('http'):
+                        got = _download_image(pic, dest_base, referer='https://www.bilibili.com/')
+                        if got:
+                            return got
+                except Exception:  # noqa
+                    pass
+            page = custom_url or ('https://www.bilibili.com/video/' + raw_id)
+            try:
+                rc, out_l, _ = _run_cmd(
+                    _ytdlp_cmd() + ['--skip-download', '--print', 'thumbnail', page],
+                    covers_dir(), timeout=45)
+                for line in reversed(out_l):
+                    u = line.strip()
+                    if u.startswith('http'):
+                        got = _download_image(u, dest_base, referer='https://www.bilibili.com/')
+                        if got:
+                            return got
+            except Exception:  # noqa
+                pass
+    return None
+
+
 def start_import(raw_url):
     kind, url = normalize_target(raw_url)
     job_id = uuid.uuid4().hex[:12]
@@ -272,6 +393,7 @@ def _run_fetch(job_id):
         slim = _slim_meta(info)
         slim['id'] = vid
         title = slim['title']
+        slim['coverRemoteUrl'] = slim.get('thumbnail') or ''
         _set(job_id, title=title, videoId=vid, progress=0.25, message='已获取《%s》信息' % title[:48])
 
         dest = _download_local_audio(job_id, work, raw_vid, vid, url)
@@ -301,6 +423,7 @@ def _run_fetch(job_id):
             # 若只有自动字幕 en.json3 而词时间也主要来自它，asr_words 为空时 global_align 会按字符位置回退
             v = F.build_video(vid, slim, human, asr, max_preview_sections=10000)
             if v and v.get('totalSentences', 0) >= 1:
+                v['coverRemoteUrl'] = slim.get('coverRemoteUrl') or ''
                 v['captionsKind'] = '英文字幕对齐' if kind == 'youtube' else '平台字幕'
                 _finalize(job_id, v, dest, is_bili, url)
                 shutil.rmtree(work, ignore_errors=True)
@@ -327,6 +450,18 @@ def _finalize(job_id, v, audio_path, is_bili, url):
     v['audioPlayable'] = True
     v['audioSource'] = 'bilibili' if is_bili else 'youtube'
     v['customUrl'] = url
+    # 原始封面直链单独存档，对外 thumbnail 统一走本机封面服务，避免 imp_ 前缀污染 YouTube ID / 防盗链 403
+    cover_hint = v.get('coverRemoteUrl') or ''
+    if '/vi/imp_' in cover_hint:
+        cover_hint = ''
+    if cover_hint:
+        v['coverRemoteUrl'] = cover_hint
+    v['thumbnail'] = '/api/cover/' + v['id']
+    _set(job_id, message='正在下载课程封面到本机…')
+    try:
+        ensure_cover_file(v['id'], cover_hint, url)
+    except Exception:  # noqa
+        pass
     CFG['on_course_ready'](v, audio_path, is_bili)
     _set(job_id, status='done', stage='完成', progress=1.0,
          videoId=v['id'], title=v['title'],
@@ -436,6 +571,7 @@ def _run_asr_build(job_id, tokens):
                         txt += '.'
                     s['text'] = txt
         v = _polish_asr_sentences(F, v)
+        v['coverRemoteUrl'] = pend['slim'].get('coverRemoteUrl') or ''
         v['captionsKind'] = '本机语音识别'
         v['captionSource'] = 'macos-speech-ondevice'
         _finalize(job_id, v, audio_path, pend['is_bili'], pend['url'])

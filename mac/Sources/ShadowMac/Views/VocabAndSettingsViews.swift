@@ -750,7 +750,7 @@ struct SettingsView: View {
                     .padding(16)
                 }
 
-                Text("鹦鹉跟读 Mac v1.4.0 · 内置本机独立引擎（语料/取流/切句/导入）· SwiftUI / AVFoundation 原生实现")
+                Text("鹦鹉跟读 Mac v1.5.0 · 内置本机独立引擎（原视频马赛克 / 100LS / 链接导入）· SwiftUI / AVFoundation 原生实现")
                     .font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
                     .frame(maxWidth: .infinity, alignment: .center).padding(.top, 4)
             }

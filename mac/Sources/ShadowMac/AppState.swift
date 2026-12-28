@@ -75,6 +75,7 @@ final class AppState: ObservableObject {
     let attemptLog = AttemptLog()
     @Published var prefs = StudyPrefs()
     @Published var growthLedger = GrowthLedger()
+    private var ls100Archive = LS100Archive()
     private var studyStamp = 0
 
     @Published var selection: SidebarItem = .home {
@@ -148,6 +149,7 @@ final class AppState: ObservableObject {
            let g = try? JSONDecoder().decode(GrowthLedger.self, from: d) {
             growthLedger = g
         }
+        ls100Archive = LS100Archive.decodeOrEmpty(try? Data(contentsOf: dir.appendingPathComponent("ls100.json")))
     }
 
     var vocabRevision: Int { studyStamp }
@@ -205,6 +207,17 @@ final class AppState: ObservableObject {
         }
         if let d = try? JSONEncoder().encode(growthLedger) {
             try? d.write(to: fileDir.appendingPathComponent("growth.json"), options: .atomic)
+        }
+    }
+
+    func loadLS100Progress(vid: String, sec: Int) -> LS100SectionProgress {
+        ls100Archive.sections[LS100Archive.key(vid: vid, sec: sec)] ?? LS100SectionProgress()
+    }
+
+    func saveLS100Progress(_ p: LS100SectionProgress, vid: String, sec: Int) {
+        ls100Archive.sections[LS100Archive.key(vid: vid, sec: sec)] = p
+        if let data = ls100Archive.encodedData() {
+            try? data.write(to: fileDir.appendingPathComponent("ls100.json"), options: .atomic)
         }
     }
 

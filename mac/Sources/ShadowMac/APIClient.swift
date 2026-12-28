@@ -193,6 +193,13 @@ actor APIClient {
             throw APIError.http(code, "保存本机 LLM 配置失败")
         }
     }
+
+    func prepareLocalVideo(_ base: String, _ id: String) async throws -> String {
+        let (code, _, obj) = try await postJSONObject(base, path: "/api/local/prepare_video",
+                                                     body: ["id": id], timeout: 450)
+        if code == 200, (obj["ok"] as? Bool) == true, let u = obj["url"] as? String, !u.isEmpty { return u }
+        throw APIError.http(code, (obj["detail"] as? String) ?? "本机原视频准备失败")
+    }
 }
 
 struct ImportJob: Decodable {

@@ -144,7 +144,7 @@ struct CourseCardView: View {
         Button(action: onTap) {
             VStack(alignment: .leading, spacing: 10) {
                 ZStack(alignment: .topLeading) {
-                    AsyncThumb(urlString: video.thumbnail)
+                    AsyncThumb(urlString: video.thumbnail, baseURL: app.baseURL)
                     HStack {
                         BrandBadge(text: video.level.isEmpty ? "B1" : video.level, color: Theme.levelColor(video.level), filled: true)
                         Spacer()

@@ -150,6 +150,58 @@ enum SelfCheck {
             check(loops >= 2 && stillLooping, "SegmentPlayer 区间连续循环（repeatRange）",
                   "区间 \(loopA)-\(loopB)ms，用时 \(String(format: "%.2f", Date().timeIntervalSince(tLoop0)))s 完成 \(loops) 轮循环")
 
+            // 3d) v1.5.0：本机封面服务 + 本机原视频准备（Range 206 与真实视频轨解码信息）
+            do {
+                let cfg = URLSessionConfiguration.ephemeral
+                cfg.connectionProxyDictionary = [:]
+                let sess = URLSession(configuration: cfg)
+                let tVid0 = Date()
+                let videoRel = try await APIClient.shared.prepareLocalVideo(base, playLite.id)
+                guard let vURL = URL(string: base + videoRel) else { throw APIError.badURL }
+                var rReq = URLRequest(url: vURL, timeoutInterval: 30)
+                rReq.setValue("bytes=0-1023", forHTTPHeaderField: "Range")
+                let (rData, rResp) = try await sess.data(for: rReq)
+                let http = rResp as? HTTPURLResponse
+                check(http?.statusCode == 206 && (http?.value(forHTTPHeaderField: "Content-Type") ?? "").hasPrefix("video/mp4") && rData.count == 1024,
+                      "本机原视频落地并支持 Range 206 播放流",
+                      "status=\(http?.statusCode ?? 0) type=\(http?.value(forHTTPHeaderField: "Content-Type") ?? "-") 用时 \(String(format: "%.1f", Date().timeIntervalSince(tVid0)))s")
+
+                let vAsset = AVURLAsset(url: vURL)
+                let vTracks = try await vAsset.loadTracks(withMediaType: .video)
+                var hasSize = false
+                if let vt = vTracks.first, let sz = try? await vt.load(.naturalSize) {
+                    hasSize = sz.width > 100 && sz.height > 100
+                }
+                check(!vTracks.isEmpty && hasSize, "原视频文件含可解码视频轨（非纯音频冒充）",
+                      "视频轨数 \(vTracks.count)")
+
+                // 必须真正解码出像素帧（拦截 AV1 等元数据可读但本机无法解码的画面编码）
+                let vItem = AVPlayerItem(asset: vAsset)
+                let vo = AVPlayerItemVideoOutput(pixelBufferAttributes: [
+                    kCVPixelBufferPixelFormatTypeKey as String: Int(kCVPixelFormatType_32BGRA)
+                ])
+                vItem.add(vo)
+                let vPlayer = AVPlayer(playerItem: vItem)
+                vPlayer.isMuted = true
+                vPlayer.play()
+                var gotFrame = false
+                let tDec0 = Date()
+                while Date().timeIntervalSince(tDec0) < 12 {
+                    try? await Task.sleep(nanoseconds: 200_000_000)
+                    let nowT = vPlayer.currentTime()
+                    if let pb = vo.copyPixelBuffer(forItemTime: nowT, itemTimeForDisplay: nil), CVPixelBufferGetWidth(pb) > 100 {
+                        gotFrame = true
+                        break
+                    }
+                }
+                vPlayer.pause()
+                check(gotFrame, "原视频真实解码出图像像素帧（非黑屏空轨）",
+                      "用时 \(String(format: "%.2f", Date().timeIntervalSince(tDec0)))s")
+                if !gotFrame { allOk = false }
+            } catch {
+                check(false, "本机原视频准备与解码验证", error.localizedDescription)
+            }
+
             // 3b) 本地物理区间截取（16k 单声道 PCM WAV）与 m4a 片段导出
             do {
                 let clipB = min(sent.endMs, sent.startMs + 2600)

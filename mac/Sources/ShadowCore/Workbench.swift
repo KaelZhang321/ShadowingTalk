@@ -13,9 +13,15 @@ extension Fmt {
 // MARK: - 练习模式、字幕显示模式与偏好（参考 TideSparrow/shadowing-english 的自由精听工作台整合）
 
 public enum PracticeMode: String, Codable, CaseIterable, Identifiable {
-    case freeListen, sevenStep
+    case freeListen, sevenStep, ls100
     public var id: String { rawValue }
-    public var title: String { self == .freeListen ? "自由精听" : "七步跟读" }
+    public var title: String {
+        switch self {
+        case .freeListen: return "自由精听"
+        case .sevenStep: return "七步跟读"
+        case .ls100: return "100LS 听说"
+        }
+    }
 }
 
 public enum SubtitleDisplayMode: String, Codable, CaseIterable, Identifiable {
