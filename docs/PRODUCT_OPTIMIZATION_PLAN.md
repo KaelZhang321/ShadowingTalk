@@ -29,7 +29,7 @@
 | # | 环节 | 当前实现（依赖 Mac） | 去掉 Mac 后的后果 | 优先级 |
 |---|---|---|---|---|
 | 1 | 电视连接云端 | 设置页只读，跨公网必须 Mac 执行 `adb shell am start --es base_url http://152.136.109.23:8765`；失败页提示"在电脑运行 server/app.py" | **电视无法指向云端，产品直接不可用** | P0 |
-| 2 | 云安全组 | **已放行**：2026-12-28 14:55 公网实测 TCP 8765 全通（`/api/health` 200、`/api/catalog` 200、`/api/audio` 206） | 原阻塞已解除；另发现 22/80 出现「TCP 可连、无响应」异常，需云控制台核查（见第 7 节） | 已完成 |
+| 2 | 云安全组 | **已放行**：2026-12-28 14:55 公网实测 TCP 8765 全通（`/api/health` 200、`/api/catalog` 200、`/api/audio` 206）；15:13 复测 22/80 亦恢复（SSH 公钥登录成功、`/` 与 `/admin/` 200） | 原阻塞已解除，22/80 异常已自行恢复 | 已完成 |
 | 3 | 音频映射数据 | `tools/match_bili_audio.py` 在 Mac 生成 `data/bili_audio_map.json`，被 `.gitignore` 排除，靠人工上传；当前 33 条 | 服务器重装/换机/扩容即丢失映射；无法在服务器侧再生成 | P0 |
 | 4 | 语料基础数据 | `data/youtube_corpus.json`（13.9 MB，764 门 / 19,993 句）由 Mac 跑 Node + yt-dlp + parroto 同步生成，同样被 `.gitignore` 排除 | 服务器不自包含，重建环境需 Mac + YouTube 出网 | P0 |
 | 5 | 音频覆盖率 | 仅 33/764 门（4.3%）有 B 站音频；匹配器依赖 Mac 访问 B 站 `view` / `search` 接口（服务器侧被 WAF 412 拦截） | 绝大多数课程只能练字幕，与"影子跟读"定位不符 | P1 |
@@ -38,7 +38,7 @@
 | 8 | 文案与引导 | 设置页/失败页含"电脑 IP""在电脑运行 server/app.py""adb 启动"等字样 | 与实际部署形态矛盾，误导用户 | P0 |
 
 > 说明：2026-12-28 14:55 云安全组放行 TCP 8765 后从公网直连实测：`/api/health` 200（0.05 s）、`/api/catalog` 200（764 门 / 19,993 句）、`/api/video/iG9CE55wbtY` 200（3 小节 18 句）、`/api/stream` 200（`source=bilibili`）、`/api/audio` Range 206（`audio/mp4`，1.0 s）、未映射课程 502 `audio_unavailable`（0.15 s）。`biliMapped=33`、`youtubeReachable=false`、`audioMode=bilibili-first`。
-> 同轮还观察到 22 与 80 端口「TCP 握手成功但无应用响应」：SSH 在密钥交换前被关闭，80 端口 5 s 后 `Empty reply from server`。本服务只监听 8765 / UDP 8766，不占 22/80，建议通过云控制台 VNC 核查现有 `exhand-offline.service` 与 `sshd` 状态及安全组规则。
+> 14:55–15:07 期间曾出现 22 与 80 端口「TCP 握手成功但无应用响应」，15:13 复测已恢复：SSH 公钥登录成功、`/` 与 `/admin/` 均 200、现有 `exhand-offline.service` 与 `shadowing-tv.service` 同时 active。该服务只监听 8765 / UDP 8766，不占 22/80。
 
 ---
 
@@ -106,11 +106,11 @@
 4. 失败页与引导文案去 Mac 化：不再出现"电脑运行 server/app.py""adb 启动 --es base_url"；改为"检查服务器 `systemctl status shadowing-tv` 与云安全组 TCP 8765"。
 5. 保留 `--es base_url` Intent 覆盖作为高级兜底，但不再是必需路径。
 
-#### P0-3 数据与映射随包入库，消除 Mac 生成依赖（代码已完成，待云端部署）
+#### P0-3 数据与映射随包入库，消除 Mac 生成依赖（已完成）
 1. `.gitignore` 已豁免 `data/youtube_corpus.json`、`data/bili_audio_map.json`（其余抓取中间产物继续忽略）。
 2. 现有 33 条映射与 764 门语料随包入库；部署时不再从 Mac 上传数据。
 3. `server/app.py` 已支持 `SIGHUP` 热重载映射：收到信号后清空直链缓存并重新 `load_bili_map()`，本地实测 `biliMapped` 33 → 34 即时生效，无需重启服务。
-4. 服务器 SSH 恢复后需同步 `server/app.py`、数据与 `DEPLOY.md` 并 `systemctl restart shadowing-tv`。
+4. 15:13 已将新版 `server/app.py` 同步到 `/opt/shadowing_tv` 并重启；云端 `systemctl kill -s HUP shadowing-tv` 实测热重载 33 门生效，语料与映射哈希与仓库一致。
 
 #### P0-4 客户端文案一致性
 `Pages.java` 中"电脑 IP""服务端实时解析 YouTube""不落地本地文件"等表述统一为云端 + B 站/YouTube 双音频源口径；设置页数据流说明同步更新（`/api/stream → MediaPlayer` 仍成立）。
@@ -189,8 +189,8 @@
 | 风险 | 影响 | 缓解 |
 |---|---|---|
 | 云安全组 8765（已解决） | 原 P0 阻塞 | 2026-12-28 14:55 已放行并公网全链路实测通过 |
-| 22 / 80 端口异常（新发现） | 无法 SSH 运维，现有站点 `/` 返回 Empty reply | 本服务不占 22/80；需在云控制台 VNC 核查 `exhand-offline.service`、`sshd`、iptables 与安全组规则，确认是否误改原有规则或主机防护拦截 |
-| 服务器 SSH 波动 / 被限流 | 运维中断 | 已配置免密公钥；等待恢复后按验收清单复核；必要时通过云控制台 VNC 登录 |
+| 22 / 80 端口异常（已恢复） | 15:13 复测 SSH 公钥登录成功、`/` 与 `/admin/` 200，未对现有站点做任何改动 | 若再次出现「TCP 可连、无响应」，按第 6 节在本机查 `systemctl status exhand-offline sshd`、`curl 127.0.0.1/`、`iptables -S` |
+| 服务器 SSH 波动 / 被限流 | 运维中断 | 已配置免密公钥；必要时通过云控制台 VNC 登录 |
 | B 站搬运视频下架或直链 403 | 单门课程无法播放 | `playurl` 直链缓存短时有效 + 403 自动刷新；每日巡检映射并标记失效，电视端及时显示「仅字幕」 |
 | 公网 HTTP 明文 | 隐私与内容安全 | 绑定域名 + HTTPS；电视端 `CLOUD_BASE` 随之切换 |
 | 随包语料体积（13.9 MB） | 入库与同步成本 | 可接受；Git 单次提交体积可控，部署包 tar 压缩后约 5–6 MB |
@@ -200,7 +200,7 @@
 
 ## 8. 推荐执行顺序
 
-1. **已完成**：放行云安全组 TCP 8765，公网全链路实测通过。接下来先核查 22/80 异常，再进入 P0-2。
-2. **P0-2 + P0-3 + P0-4**：客户端内置云端地址与设置页可编辑 + 数据入库 + 文案修正 → 构建 APK → 电视安装 → 双端彻底脱离 Mac。
+1. **已完成**：放行云安全组 TCP 8765；22/80 恢复；P0-2 / P0-3 / P0-4 代码与云端部署均完成，49/49 单测通过，Release APK 已同步。
+2. **待实机**：电视安装新版 APK，验证开机自动连云端与按 `8` 切换/校验服务地址。
 3. **P1-1 + P1-2 + P1-3**：扩充映射种子与服务器侧增量匹配、UI 音频角标、服务端加固。
 4. **P2**：服务器一键发布脚本、OTA、域名/HTTPS。
