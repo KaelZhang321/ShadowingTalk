@@ -66,6 +66,8 @@ struct BrandBadge: View {
     var body: some View {
         Text(text)
             .font(.system(size: 11, weight: .semibold))
+            .lineLimit(1)
+            .fixedSize()
             .foregroundStyle(foreground)
             .padding(.horizontal, 8)
             .padding(.vertical, 3)

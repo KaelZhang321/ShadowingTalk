@@ -1,0 +1,41 @@
+[UI_STATE] 01_home sel=home detail=- practice=false windows=["AppKitWindow vis=true w=1500"]
+[UI_SHOT] 01_home.png 1500x1010 sha=8b7634c04646
+[UI_STATE] 02_shelf sel=shelf detail=- practice=false windows=["AppKitWindow vis=true w=1500"]
+[UI_SHOT] 02_shelf.png 1500x1010 sha=117f101b0f4c
+[UI_STATE] 03_course_detail sel=shelf detail=Do schools kill creativity? practice=false windows=["AppKitWindow vis=true w=1500"]
+[UI_SHOT] 03_course_detail.png 1500x1010 sha=bc8af38ae640
+[UI_PAUSE_CHECK] stayedPaused=true
+[UI_STATE] 04_practice sel=practice detail=Do schools kill creativity? practice=true windows=["AppKitWindow vis=true w=1500"]
+[UI_SHOT] 04_practice.png 1500x1010 sha=65ca34cbd207
+[UI_AB_CHECK] abLoopOn=true iterations=2 isPlaying=true
+[UI_FUNC_CHECK] PASS 自由精听 AB 循环真实播放并重复（loopIteration>=1）
+[UI_STATE] 05_free_listen_gloss sel=practice detail=Do schools kill creativity? practice=true windows=["AppKitWindow vis=true w=1500"]
+[UI_SHOT] 05_free_listen_gloss.png 1500x1010 sha=a74494c775b2
+[UI_STATE] 06_full_transcript sel=practice detail=Do schools kill creativity? practice=true windows=["AppKitWindow vis=true w=1500"]
+[UI_SHOT] 06_full_transcript.png 1500x1010 sha=5c74088fc18d
+[UI_FUNC_CHECK] PASS 三卡精讲 3 张卡生成与重复打开缓存幂等
+[UI_STATE] 07_inline_lesson sel=practice detail=Do schools kill creativity? practice=true windows=["AppKitWindow vis=true w=1500"]
+[UI_SHOT] 07_inline_lesson.png 1500x1010 sha=83f21143da9a
+[UI_SHOT] 08_word_card.png 700x737 sha=dd98d1d28c3b
+[UI_STATE] 09_score_card sel=practice detail=Do schools kill creativity? practice=true windows=["AppKitWindow vis=true w=1500"]
+[UI_SHOT] 09_score_card.png 1500x1010 sha=3682ee1d3ae7
+[UI_FUNC_CHECK] PASS 学习成长 XP 汇总与等级计算有效
+[UI_FUNC_CHECK] PASS 短语库间隔复习与到期数量正确
+[UI_FUNC_CHECK] PASS 短语 CSV 导出带 UTF-8 BOM 与 8 列
+[UI_STATE] 10_review sel=review detail=Do schools kill creativity? practice=true windows=["AppKitWindow vis=true w=1500"]
+[UI_SHOT] 10_review.png 1500x1010 sha=8587bbfebc94
+[UI_STATE] 11_phrases sel=phrases detail=Do schools kill creativity? practice=true windows=["AppKitWindow vis=true w=1500"]
+[UI_SHOT] 11_phrases.png 1500x1010 sha=656b97978b5c
+[UI_STATE] 12_vocab sel=words detail=Do schools kill creativity? practice=true windows=["AppKitWindow vis=true w=1500"]
+[UI_SHOT] 12_vocab.png 1500x1010 sha=bc5179f1861b
+[UI_STATE] 13_lessons_library sel=lessons detail=Do schools kill creativity? practice=true windows=["AppKitWindow vis=true w=1500"]
+[UI_SHOT] 13_lessons_library.png 1500x1010 sha=34ea8d5847a5
+[UI_FUNC_CHECK] PASS 精讲库已缓存多句精讲
+[UI_STATE] 14_growth sel=stats detail=Do schools kill creativity? practice=true windows=["AppKitWindow vis=true w=1500"]
+[UI_SHOT] 14_growth.png 1500x1010 sha=bbb33b3dd19e
+[UI_STATE] 15_guide sel=guide detail=Do schools kill creativity? practice=true windows=["AppKitWindow vis=true w=1500"]
+[UI_SHOT] 15_guide.png 1500x1010 sha=f51878155cd3
+[UI_STATE] 16_settings sel=settings detail=Do schools kill creativity? practice=true windows=["AppKitWindow vis=true w=1500"]
+[UI_SHOT] 16_settings.png 1500x1010 sha=6513a54bbc65
+UI_SNAPSHOT_CAPTURED=16 UNIQUE_HASHES=16 PAUSE_OK=true FUNC_FAILED=
+UI_SNAPSHOT_RESULT=PASS

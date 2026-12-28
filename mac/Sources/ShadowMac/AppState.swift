@@ -3,18 +3,33 @@ import SwiftUI
 import AppKit
 import ShadowCore
 
+enum ExportDataKind: String, CaseIterable, Identifiable {
+    case vocab, phrases, lessons
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .vocab: return "生词本"
+        case .phrases: return "短语库"
+        case .lessons: return "精讲库"
+        }
+    }
+}
+
 enum SidebarItem: String, CaseIterable, Identifiable {
-    case home, shelf, practice, review, words, stats, settings
+    case home, shelf, practice, review, phrases, words, lessons, stats, guide, settings
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .home: return "首页"
         case .shelf: return "在线语料册"
-        case .practice: return "跟读练习"
+        case .practice: return "跟读工作台"
         case .review: return "明日复习"
+        case .phrases: return "短语库"
         case .words: return "生词与词库"
-        case .stats: return "学习记录"
+        case .lessons: return "精讲库"
+        case .stats: return "学习成长"
+        case .guide: return "练习指南"
         case .settings: return "设置与诊断"
         }
     }
@@ -24,8 +39,11 @@ enum SidebarItem: String, CaseIterable, Identifiable {
         case .shelf: return "square.grid.2x2.fill"
         case .practice: return "waveform.circle.fill"
         case .review: return "calendar.badge.clock"
+        case .phrases: return "text.quote"
         case .words: return "text.book.closed.fill"
-        case .stats: return "chart.bar.fill"
+        case .lessons: return "sparkles.rectangle.stack.fill"
+        case .stats: return "chart.line.uptrend.xyaxis"
+        case .guide: return "map.fill"
         case .settings: return "gearshape.fill"
         }
     }
@@ -49,6 +67,11 @@ final class AppState: ObservableObject {
     @Published var progress = ProgressStore()
     let review = ReviewQueue()
     let vocab = VocabBook()
+    let phraseBook = PhraseBook()
+    let lessonStore = LessonStore()
+    let attemptLog = AttemptLog()
+    @Published var prefs = StudyPrefs()
+    @Published var growthLedger = GrowthLedger()
     private var studyStamp = 0
 
     @Published var selection: SidebarItem = .home {
@@ -85,6 +108,7 @@ final class AppState: ObservableObject {
         }
         fileDir = dir
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        MicRecorder.outputDirectory = dir.appendingPathComponent("recordings", isDirectory: true)
 
         baseURL = UserDefaults.standard.string(forKey: "shadow.serverBase") ?? AppDefaults.defaultBase
         if let d = try? Data(contentsOf: dir.appendingPathComponent("progress.json")),
@@ -93,9 +117,24 @@ final class AppState: ObservableObject {
         }
         if let d = try? Data(contentsOf: dir.appendingPathComponent("review.json")) { review.restore(from: d) }
         if let d = try? Data(contentsOf: dir.appendingPathComponent("vocab.json")) { vocab.restore(from: d) }
+        if let d = try? Data(contentsOf: dir.appendingPathComponent("phrases.json")) { phraseBook.restore(from: d) }
+        if let d = try? Data(contentsOf: dir.appendingPathComponent("lessons.json")) { lessonStore.restore(from: d) }
+        if let d = try? Data(contentsOf: dir.appendingPathComponent("attempts.json")) { attemptLog.restore(from: d) }
+        if let d = try? Data(contentsOf: dir.appendingPathComponent("prefs.json")),
+           let p = try? JSONDecoder().decode(StudyPrefs.self, from: d) {
+            prefs = p
+        }
+        if let d = try? Data(contentsOf: dir.appendingPathComponent("growth.json")),
+           let g = try? JSONDecoder().decode(GrowthLedger.self, from: d) {
+            growthLedger = g
+        }
     }
 
     var vocabRevision: Int { studyStamp }
+    var dataDirectory: URL { fileDir }
+    var growth: GrowthSummary {
+        GrowthSummary.compute(progress: progress, ledger: growthLedger, phrases: phraseBook, lessons: lessonStore)
+    }
 
     func showToast(_ msg: String) {
         toast = msg
@@ -131,6 +170,103 @@ final class AppState: ObservableObject {
         }
         if let d = vocab.encoded() {
             try? d.write(to: fileDir.appendingPathComponent("vocab.json"), options: .atomic)
+        }
+        if let d = phraseBook.encoded() {
+            try? d.write(to: fileDir.appendingPathComponent("phrases.json"), options: .atomic)
+        }
+        if let d = lessonStore.encoded() {
+            try? d.write(to: fileDir.appendingPathComponent("lessons.json"), options: .atomic)
+        }
+        if let d = attemptLog.encoded() {
+            try? d.write(to: fileDir.appendingPathComponent("attempts.json"), options: .atomic)
+        }
+        if let d = try? JSONEncoder().encode(prefs) {
+            try? d.write(to: fileDir.appendingPathComponent("prefs.json"), options: .atomic)
+        }
+        if let d = try? JSONEncoder().encode(growthLedger) {
+            try? d.write(to: fileDir.appendingPathComponent("growth.json"), options: .atomic)
+        }
+    }
+
+    func savePrefs() {
+        if let d = try? JSONEncoder().encode(prefs) {
+            try? d.write(to: fileDir.appendingPathComponent("prefs.json"), options: .atomic)
+        }
+        objectWillChange.send()
+    }
+
+    // MARK: - 短语本、精讲缓存与录音历史操作
+
+    @discardableResult
+    func togglePhrase(english: String, vid: String, courseTitle: String, sec: Int, si: Int, startMs: Int, endMs: Int, chinese: String? = nil) -> Bool {
+        let id = PhraseBook.makeID(english: english, vid: vid, startMs: startMs)
+        if phraseBook.contains(id: id) {
+            phraseBook.remove(id: id)
+            notifyStudyChange()
+            showToast("已移出短语库")
+            return false
+        }
+        let zh = chinese ?? LessonBuilder.phraseGloss(deck: deck, text: english)
+        let (_, isNew) = phraseBook.add(english: english, chinese: zh, vid: vid, courseTitle: courseTitle,
+                                        sec: sec, si: si, startMs: startMs, endMs: endMs)
+        notifyStudyChange()
+        showToast(isNew ? "已收藏到短语库" : "短语已更新")
+        return true
+    }
+
+    func isPhraseSaved(english: String, vid: String, startMs: Int) -> Bool {
+        phraseBook.contains(id: PhraseBook.makeID(english: english, vid: vid, startMs: startMs))
+    }
+
+    func removePhrase(id: String) { phraseBook.remove(id: id); notifyStudyChange() }
+    func markPhraseReview(id: String, remembered: Bool) {
+        phraseBook.markReview(id: id, remembered: remembered)
+        notifyStudyChange()
+    }
+    func updatePhrase(id: String, chinese: String, note: String) {
+        phraseBook.updateText(id: id, chinese: chinese, note: note)
+        notifyStudyChange()
+    }
+
+    func saveLesson(_ l: IntensiveLesson) {
+        lessonStore.upsert(l)
+        notifyStudyChange()
+    }
+    func deleteLesson(id: String) { lessonStore.remove(id: id); notifyStudyChange() }
+
+    func recordAttempt(vid: String, sec: Int, si: Int, s: Sentence, path: String, durMs: Int, sc: ShadowScore.Result) {
+        let fmt = DateFormatter(); fmt.dateFormat = "HH:mm:ss"
+        let ts = Date().timeIntervalSince1970
+        let rec = AttemptRecord(vid: vid, sec: sec, si: si, sentence: s.text, startMs: s.startMs, endMs: s.endMs,
+                                ts: ts, timeLabel: fmt.string(from: Date()), path: path, durMs: durMs,
+                                total: sc.total, valid: sc.valid, grade: sc.grade)
+        attemptLog.add(rec)
+        progress.recordScore(ScoreRecord(date: Dates.ymd(Dates.today()), vid: vid, sentence: s.text,
+                                         total: sc.total, grade: sc.grade,
+                                         rhythm: sc.rhythm, complete: sc.complete,
+                                         fluency: sc.fluency, volume: sc.volume, onset: sc.onset))
+        growthLedger.recordPracticedSentence("\(vid):\(s.startMs)")
+        notifyStudyChange()
+    }
+
+    func exportRows(for kind: ExportDataKind) -> [[String]] {
+        switch kind {
+        case .vocab:
+            return vocab.items.values.sorted { $0.word < $1.word }.map { v in
+                let e = deck.words[v.word]
+                return [v.word, e?.p ?? "", e?.zh ?? "", "", v.at, "生词本", "", VocabBook.dueLabel(v.st)]
+            }
+        case .phrases:
+            return phraseBook.all.map { p in
+                [p.english, "", p.chinese, p.english, p.note, "\(p.courseTitle) · 第\(p.sec)节",
+                 "\(Fmt.fmtMs(p.startMs))–\(Fmt.fmtMs(p.endMs))", "短语"]
+            }
+        case .lessons:
+            return lessonStore.lessons.map { l in
+                [l.english, "", l.overallMeaning, l.context.prefix(2).joined(separator: " / "),
+                 l.cards.map { "\($0.title)：\($0.focus)" }.joined(separator: "；"),
+                 l.courseTitle, "\(Fmt.fmtMs(l.startMs))–\(Fmt.fmtMs(l.endMs))", "精讲"]
+            }
         }
     }
 
@@ -285,8 +421,9 @@ final class AppState: ObservableObject {
         }
     }
 
-    func startPractice(full: Video, section: CourseSection, resumeS: Int = 0, quick: Bool = false) {
-        let s = PracticeSession(app: self, full: full, section: section, resumeS: resumeS, quick: quick)
+    func startPractice(full: Video, section: CourseSection, resumeS: Int = 0, quick: Bool = false, mode: PracticeMode = .sevenStep) {
+        let effectiveMode: PracticeMode = section.sentences.isEmpty ? .freeListen : mode
+        let s = PracticeSession(app: self, full: full, section: section, resumeS: resumeS, quick: quick, mode: effectiveMode)
         activePractice?.stopAll()
         activePractice = s
         detailCourse = full

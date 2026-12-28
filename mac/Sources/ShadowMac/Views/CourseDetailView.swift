@@ -64,9 +64,14 @@ struct CourseDetailView: View {
                         HStack(spacing: 10) {
                             if let first = course.sections.first {
                                 Button(course.audioPlayable ? "开始七步跟读" : "字幕跟读（音频受限）") {
-                                    app.startPractice(full: course, section: first)
+                                    app.startPractice(full: course, section: first, mode: .sevenStep)
                                 }
                                 .buttonStyle(.borderedProminent).tint(Theme.orange).controlSize(.large)
+                                Button {
+                                    app.startPractice(full: course, section: first, mode: .freeListen)
+                                } label: {
+                                    Label("自由精听（AB/全文/精讲）", systemImage: "slider.horizontal.3")
+                                }.buttonStyle(.bordered).controlSize(.large)
                             }
                             if !course.audioPlayable {
                                 Button("换一门可播放课程") {
@@ -128,8 +133,11 @@ struct CourseDetailView: View {
                     Text(sents.first?.text ?? "点击开始跟读").font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer()
-                Button(done ? "再练一遍" : "开始跟读") {
-                    app.startPractice(full: course, section: sec)
+                Button("自由精听") {
+                    app.startPractice(full: course, section: sec, mode: .freeListen)
+                }.buttonStyle(.bordered)
+                Button(done ? "再练一遍" : "七步跟读") {
+                    app.startPractice(full: course, section: sec, mode: .sevenStep)
                 }.buttonStyle(.borderedProminent).tint(done ? Theme.teal : Theme.orange)
             }
         }

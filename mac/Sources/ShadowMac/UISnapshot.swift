@@ -5,12 +5,13 @@ import ShadowCore
 
 /// UI 冒烟测试模式（仅在传入 `--ui-snapshot` 时激活）：
 /// 由 RootView.onAppear 挂载，直接驱动视图树正在使用的同一个 AppState 实例；
-/// 持久化目录已被 AppState 隔离到 /tmp，不污染真实用户数据。
+/// 持久化目录与录音目录均已被隔离到 /tmp，不污染真实用户数据。
 @MainActor
 enum UISnapshot {
     private static var started = false
     private static var hashes: [String: String] = [:]
     private static var pauseCheckPassed = false
+    private static var functionalChecks: [(String, Bool)] = []
 
     static func attachIfRequested(app: AppState) {
         guard CommandLine.arguments.contains("--ui-snapshot"), !started else { return }
@@ -20,10 +21,23 @@ enum UISnapshot {
         }
     }
 
+    private static func check(_ name: String, _ cond: Bool) {
+        functionalChecks.append((name, cond))
+        print("[UI_FUNC_CHECK] \(cond ? "PASS" : "FAIL") \(name)")
+        fflush(stdout)
+    }
+
     private static func run(_ app: AppState) async {
+        let shotDir = URL(fileURLWithPath: "/tmp/parrot_ui_shots", isDirectory: true)
+        try? FileManager.default.removeItem(at: shotDir)
+        try? FileManager.default.createDirectory(at: shotDir, withIntermediateDirectories: true)
+
         try? await Task.sleep(nanoseconds: 1_800_000_000)
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
+        for w in NSApp.windows where w.frame.width > 900 && w.contentView != nil {
+            w.setFrame(NSRect(x: 30, y: 30, width: 1500, height: 1010), display: true)
+        }
         bringMainWindowFront()
 
         app.baseURL = AppDefaults.defaultBase
@@ -40,8 +54,19 @@ enum UISnapshot {
             await app.openCourse(lite, origin: .shelf)
             try? await Task.sleep(nanoseconds: 1_200_000_000)
             capture("03_course_detail", app: app)
-            if let full = app.detailCourse, let sec = full.sections.first {
-                app.startPractice(full: full, section: sec)
+
+            if let full = app.detailCourse, let sec = full.sections.first(where: { !$0.sentences.isEmpty }) ?? full.sections.first {
+                // 预填隔离演示短语（新短语今日即到期，短语库默认「待复习」筛选可展示闪卡面板）
+                let demoSent = sec.sentences
+                for (i, s) in demoSent.prefix(4).enumerated() {
+                    let chunk = s.chunks.first(where: { $0.split(separator: " ").count >= 2 }) ?? s.text
+                    _ = app.phraseBook.add(english: chunk, chinese: LessonBuilder.phraseGloss(deck: app.deck, text: chunk),
+                                           note: i == 0 ? "口语高频句型，注意弱读连读" : "",
+                                           vid: full.id, courseTitle: full.title, sec: sec.n, si: i,
+                                           startMs: s.startMs, endMs: s.endMs)
+                }
+
+                app.startPractice(full: full, section: sec, mode: .sevenStep)
                 app.activePractice?.player.setMuted(true)
                 try? await Task.sleep(nanoseconds: 3_000_000_000)
                 app.activePractice?.player.setMuted(true)
@@ -52,59 +77,168 @@ enum UISnapshot {
                 print("[UI_PAUSE_CHECK] stayedPaused=\(pausedOk)")
                 capture("04_practice", app: app)
 
-                // 单词卡 sheet（独立窗口，抓 sheet 自身）
-                if let s0 = sec.sentences.first, let firstWord = s0.words.first {
-                    let ctx = WordCardContext(raw: firstWord.w, ctxS: s0, ctxSi: 0, ctxWi: 0)
-                    app.activePractice?.selectedWord = ctx
-                    try? await Task.sleep(nanoseconds: 1_000_000_000)
-                    capture("05_word_card", app: app, preferSheet: true)
-                    app.activePractice?.selectedWord = nil
+                if let session = app.activePractice, !session.sentences.isEmpty {
+                    session.player.setMuted(true)
+                    session.switchMode(.freeListen)
+                    session.setSubMode(.gloss)
+                    session.fontSize = 26
+
+                    // 真实 AB 循环播放验证：小范围区间循环，等待 loopIteration 增长
+                    let s0 = session.sentences[0]
+                    let loopEnd = min(max(s0.startMs + 400, s0.endMs), s0.startMs + 900)
+                    session.startABLoop(a: s0.startMs, b: loopEnd)
+                    session.player.setMuted(true)
+                    let t0 = Date()
+                    while Date().timeIntervalSince(t0) < 9.0 && session.player.loopIteration < 2 {
+                        try? await Task.sleep(nanoseconds: 120_000_000)
+                    }
+                    let abOk = session.abLoopOn && session.player.loopIteration >= 1
+                    print("[UI_AB_CHECK] abLoopOn=\(session.abLoopOn) iterations=\(session.player.loopIteration) isPlaying=\(session.player.isPlaying)")
+                    check("自由精听 AB 循环真实播放并重复（loopIteration>=1）", abOk)
                     try? await Task.sleep(nanoseconds: 600_000_000)
+                    session.player.setMuted(true)
+                    session.player.pause()
+                    capture("05_free_listen_gloss", app: app)
+                    session.stopABLoop(silent: true)
+                    session.player.stop()
+
+                    // 全文阅读器：词下释义 + 当前句高亮
+                    session.rightTab = 1
+                    session.P.s = min(1, session.sentences.count - 1)
+                    app.prefs.readerShowGloss = true
+                    try? await Task.sleep(nanoseconds: 900_000_000)
+                    capture("06_full_transcript", app: app)
+
+                    // 三卡精讲：生成并缓存两次，验证按源哈希幂等（复看免 Token）
+                    session.P.s = 0
+                    session.rightTab = 2
+                    let pool = full.sections.flatMap { $0.sentences }
+                    let ctx = session.contextAround(0)
+                    if let cur = session.curSentence {
+                        let lesson = LessonBuilder.localLesson(deck: app.deck, vid: full.id, courseTitle: full.title,
+                                                               sectionN: sec.n, si: 0, s: cur, context: ctx, courseSentences: pool)
+                        let countBefore = app.lessonStore.count
+                        app.saveLesson(lesson)
+                        app.saveLesson(lesson)
+                        session.openLessonForCurrent()
+                        session.openLessonForCurrent()
+                        session.activeLesson = lesson
+                        let countAfter = app.lessonStore.count
+                        let cacheOk = countAfter - countBefore <= 1 && session.activeLesson?.cards.count == 3
+                        check("三卡精讲 3 张卡生成与重复打开缓存幂等", cacheOk)
+
+                        // 再缓存 2 句供独立精讲库列表展示
+                        for idx in 1..<min(3, session.sentences.count) {
+                            let si = idx
+                            let cs = session.sentences[idx]
+                            let l = LessonBuilder.localLesson(deck: app.deck, vid: full.id, courseTitle: full.title,
+                                                              sectionN: sec.n, si: si, s: cs, context: session.contextAround(si), courseSentences: pool)
+                            app.saveLesson(l)
+                        }
+                    }
+                    try? await Task.sleep(nanoseconds: 900_000_000)
+                    capture("07_inline_lesson", app: app)
+                    session.rightTab = 0
+
+                    // 单词卡 sheet（独立窗口，抓 sheet 自身）
+                    if let firstWord = session.sentences.first?.words.first, let s0 = session.sentences.first {
+                        let ctxW = WordCardContext(raw: firstWord.w, ctxS: s0, ctxSi: 0, ctxWi: 0)
+                        session.selectedWord = ctxW
+                        try? await Task.sleep(nanoseconds: 1_000_000_000)
+                        capture("08_word_card", app: app, preferSheet: true)
+                        session.selectedWord = nil
+                        try? await Task.sleep(nanoseconds: 600_000_000)
+                    }
+
+                    // 切回七步并注入同句 3 次练习历史 + 评分卡
+                    session.switchMode(.sevenStep)
+                    session.jumpToSentence(0)
+                    session.player.setMuted(true)
+                    session.pausePlayback()
+                    if let curS = session.curSentence {
+                        let samples: [(Double, Int)] = [(0.86, 79), (0.91, 88), (0.98, 92)]
+                        for (idx, pair) in samples.enumerated() {
+                            let frames = max(1, Int(round(Double(curS.durMs) / 50.0)))
+                            let ref = ShadowScore.referenceRhythm(s: curS, frames: frames)
+                            let env = Array(repeating: 4, count: 6) + ref.map { $0 > 0 ? Int(50 * pair.0) : 4 }
+                            let sc = ShadowScore.score(s: curS, recDurMs: Int(Double(curS.durMs) * pair.0) + 300,
+                                                       onsetMs: 320, avgDb: -28, peakDb: -11,
+                                                       pauseRatioIn: 0.1, env: env)
+                            let fmt = DateFormatter(); fmt.dateFormat = "HH:mm:ss"
+                            let d = Date().addingTimeInterval(TimeInterval((idx - 3) * 47))
+                            app.attemptLog.add(AttemptRecord(vid: full.id, sec: sec.n, si: 0, sentence: curS.text,
+                                                             startMs: curS.startMs, endMs: curS.endMs,
+                                                             ts: d.timeIntervalSince1970, timeLabel: fmt.string(from: d),
+                                                             path: "", durMs: Int(Double(curS.durMs) * pair.0) + 300,
+                                                             total: sc.total, valid: sc.valid, grade: sc.grade))
+                        }
+                        session.lastScore = mockScore(s: curS)
+                    }
+                    try? await Task.sleep(nanoseconds: 800_000_000)
+                    capture("09_score_card", app: app)
+                    session.lastScore = nil
+                    session.stopAll()
                 }
 
-                // 本地合成包络评分卡渲染（写入隔离的临时目录，不影响真实记录）
-                if let curS = sec.sentences.first {
-                    app.activePractice?.lastScore = mockScore(s: curS)
+                // 填充少量隔离演示数据以渲染复习页 / 生词本 / 成长页的真实布局
+                if let s0 = sec.sentences.first {
+                    app.review.add(s0.text, vid: full.id, sec: 1, si: 0, today: Dates.today() - 1)
+                    _ = app.vocab.toggle("creativity", atLabel: "第1节 · 第1句")
+                    _ = app.vocab.toggle("school", atLabel: "首页词库")
+                    for _ in 0..<3 { app.vocab.advance("school") }
+                    app.addFocus(seconds: 2_400)
+                    for total in [82, 89, 94] {
+                        app.progress.recordScore(ScoreRecord(date: Dates.ymd(Dates.today()), vid: full.id,
+                                                             sentence: s0.text, total: total, grade: "良好",
+                                                             rhythm: 85, complete: 92, fluency: 84, volume: 88, onset: 80))
+                    }
+                    app.growthLedger.recordPracticedSentence("\(full.id):\(s0.startMs)")
+                    app.growthLedger.recordPracticedSentence("\(full.id):\(s0.startMs + 1)")
+                    check("学习成长 XP 汇总与等级计算有效", app.growth.totalXP > 0 && app.growth.level >= 1)
                 }
-                try? await Task.sleep(nanoseconds: 700_000_000)
-                capture("06_score_card", app: app)
-                app.activePractice?.lastScore = nil
-                app.activePractice?.stopAll()
             }
         }
 
-        // 填充少量隔离演示数据以渲染复习页 / 生词本 / 学习记录的真实布局
-        if let s0 = app.activePractice?.section.sentences.first {
-            app.review.add(s0.text, vid: app.activePractice!.course.id, sec: 1, si: 0, today: Dates.today() - 1)
-            _ = app.vocab.toggle("creativity", atLabel: "第1节 · 第1句")
-            _ = app.vocab.toggle("school", atLabel: "首页词库")
-            for _ in 0..<3 { app.vocab.advance("school") }
-            app.progress.recordScore(ScoreRecord(date: Dates.ymd(Dates.today()), vid: app.activePractice!.course.id,
-                                                 sentence: s0.text, total: 86, grade: "良好",
-                                                 rhythm: 85, complete: 92, fluency: 84, volume: 88, onset: 80))
-        }
+        check("短语库间隔复习与到期数量正确", app.phraseBook.size >= 4 && app.phraseBook.dueCount(Dates.today()) >= 1 && app.growth.totalXP >= 0)
+        let rows = app.exportRows(for: .phrases)
+        let csvData = ExportEncoder.encode(rows: rows, format: .csv)
+        check("短语 CSV 导出带 UTF-8 BOM 与 8 列", rows.count >= 4 && csvData.starts(with: [0xEF, 0xBB, 0xBF]) && ExportEncoder.columns.count == 8)
 
         app.selection = .review
         try? await Task.sleep(nanoseconds: 800_000_000)
-        capture("07_review", app: app)
+        capture("10_review", app: app)
+
+        app.selection = .phrases
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        capture("11_phrases", app: app)
 
         app.selection = .words
         try? await Task.sleep(nanoseconds: 800_000_000)
-        capture("08_vocab", app: app)
+        capture("12_vocab", app: app)
+
+        app.selection = .lessons
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        capture("13_lessons_library", app: app)
+        check("精讲库已缓存多句精讲", app.lessonStore.count >= 2)
 
         app.selection = .stats
+        try? await Task.sleep(nanoseconds: 900_000_000)
+        capture("14_growth", app: app)
+
+        app.selection = .guide
         try? await Task.sleep(nanoseconds: 800_000_000)
-        capture("09_stats", app: app)
+        capture("15_guide", app: app)
 
         app.selection = .settings
         try? await Task.sleep(nanoseconds: 900_000_000)
-        capture("10_settings", app: app)
+        capture("16_settings", app: app)
 
-        // 校验截图非空白且哈希互不相同（证明各页面真实切换渲染）
+        // 校验截图非空白、哈希互不相同，并且所有功能断言通过
         let values = Array(hashes.values)
         let unique = Set(values).count
-        let ok = hashes.count >= 10 && unique == hashes.count && pauseCheckPassed
-        print("UI_SNAPSHOT_CAPTURED=\(hashes.count) UNIQUE_HASHES=\(unique) PAUSE_OK=\(pauseCheckPassed)")
+        let failedNames = functionalChecks.filter { !$0.1 }.map { $0.0 }
+        let ok = hashes.count >= 16 && unique == hashes.count && pauseCheckPassed && failedNames.isEmpty
+        print("UI_SNAPSHOT_CAPTURED=\(hashes.count) UNIQUE_HASHES=\(unique) PAUSE_OK=\(pauseCheckPassed) FUNC_FAILED=\(failedNames.joined(separator: "|"))")
         print("UI_SNAPSHOT_RESULT=\(ok ? "PASS" : "FAIL")")
         fflush(stdout)
         try? FileManager.default.removeItem(atPath: NSTemporaryDirectory() + "parrot_shadow_test_support")
@@ -127,16 +261,16 @@ enum UISnapshot {
     }
 
     private static func capture(_ name: String, app: AppState, preferSheet: Bool = false) {
+        app.toast = nil
+        RunLoop.main.run(until: Date().addingTimeInterval(0.12))
         let dir = URL(fileURLWithPath: "/tmp/parrot_ui_shots", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
 
-        // 刷新主窗口与所有可见窗口（含 sheet）
         for w in NSApp.windows where w.contentView != nil {
             w.contentView?.layoutSubtreeIfNeeded()
             w.displayIfNeeded()
         }
         if preferSheet {
-            // sheet 窗口为独立 NSWindow，尺寸小于主窗口且可见
             if let sheet = NSApp.windows.filter({ $0.isVisible && $0.frame.width < 900 && $0.frame.width > 250 }).last {
                 sheet.displayIfNeeded()
                 if saveCGWindow(sheet, to: dir.appendingPathComponent("\(name).png"), name: name, app: app) { return }

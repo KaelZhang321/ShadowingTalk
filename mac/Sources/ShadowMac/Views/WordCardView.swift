@@ -4,7 +4,7 @@ import ShadowCore
 
 @MainActor
 final class SpeechSpeaker: ObservableObject {
-    private let synth = NSSpeechSynthesizer()
+    let synth = NSSpeechSynthesizer()
     init() {
         if let en = NSSpeechSynthesizer.availableVoices.first(where: { $0.rawValue.contains("en_US") || $0.rawValue.contains("en-US") }) {
             synth.setVoice(en)

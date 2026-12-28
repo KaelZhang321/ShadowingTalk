@@ -18,13 +18,18 @@ enum SelfCheck {
         return true
     }
 
+    @MainActor private static var failedChecks = 0
+
+    @MainActor
     private static func check(_ cond: Bool, _ name: String, _ detail: String = "") {
+        if !cond { failedChecks += 1 }
         print("[\(cond ? "PASS" : "FAIL")] \(name)\(detail.isEmpty ? "" : ": \(detail)")")
         fflush(stdout)
     }
 
     @MainActor
     static func runAll() async -> Bool {
+        failedChecks = 0
         let base = UserDefaults.standard.string(forKey: "shadow.serverBase") ?? AppDefaults.defaultBase
         var allOk = true
 
@@ -106,6 +111,22 @@ enum SelfCheck {
                   "播放后 \(String(format: "%.2f", playCost))s 内播放头推进 \(String(format: "%.3f", advanced - actualSec))s，item.status=\(status)")
             if !(status == 1 && advanced > actualSec + 1.0) { allOk = false }
             player.pause()
+
+            // 3) SegmentPlayer 连续区间循环（AB / 单句循环核心）：真实静音播放至重复轮次 >= 2
+            let loopPlayer = SegmentPlayer()
+            loopPlayer.setMuted(true)
+            let loopA = sent.startMs
+            let loopB = min(max(sent.startMs + 450, sent.endMs), sent.startMs + 900)
+            loopPlayer.prepareAndPlay(url: localURL, startMs: loopA, endMs: loopB, speed: 1.0, repeatRange: true) {}
+            let tLoop0 = Date()
+            while Date().timeIntervalSince(tLoop0) < 8.0 && loopPlayer.loopIteration < 2 {
+                try? await Task.sleep(nanoseconds: 120_000_000)
+            }
+            let loops = loopPlayer.loopIteration
+            let stillLooping = loopPlayer.isPlaying
+            loopPlayer.stop()
+            check(loops >= 2 && stillLooping, "SegmentPlayer 区间连续循环（repeatRange）",
+                  "区间 \(loopA)-\(loopB)ms，用时 \(String(format: "%.2f", Date().timeIntervalSince(tLoop0)))s 完成 \(loops) 轮循环")
         } catch {
             check(false, "AVPlayer 在线流自检", error.localizedDescription)
             return false
@@ -116,6 +137,49 @@ enum SelfCheck {
         let info = WordResolver.resolve(deck, "schools")
         check(deck.entries == 721 && info.key == "school", "内置 Anki 词库加载与词形还原", "entries=\(deck.entries), schools→\(info.key ?? "nil")")
 
-        return allOk
+        // 三卡精讲：本地模板生成 + 内容哈希缓存往返 + LLM ①②③ 文本解析
+        let s0 = Sentence(text: "We study English at school every day.", startMs: 1000, endMs: 3600, durMs: 2600,
+                          words: [], changes: [], chunks: ["We study English", "at school", "every day"])
+        let ctx = [s0.text, "Learning a language takes practice."]
+        let local = LessonBuilder.localLesson(deck: deck, vid: "selfcheck", courseTitle: "自检课程", sectionN: 1, si: 0,
+                                              s: s0, context: ctx, courseSentences: [s0])
+        let store = LessonStore()
+        store.upsert(local)
+        store.upsert(local)
+        let restored = LessonStore()
+        if let data = store.encoded() { restored.restore(from: data) }
+        check(local.cards.count == 3 && local.cards.map({ $0.kind }) == ["scene", "expression", "usage"] && restored.count == 1,
+              "三卡精讲生成与缓存幂等持久化", "cards=\(local.cards.count), store=\(restored.count), tag=\(local.sourceTag)")
+
+        let llmSample = """
+        ① 场景理解
+        整句译文：我们每天在学校学习英语。
+        具体讲解：句首交代主体与频率。
+        ② 表达拆解
+        重点表达：study English
+        短语含义：学习英语
+        具体讲解：study 作及物动词直接接宾语。
+        ③ 用法对照
+        可复用句型：We ... at school.
+        例句1：校园｜We study English at school.｜我们在学校学英语。
+        """
+        let parsedOk = LessonBuilder.parseLLM(text: llmSample, model: "selfcheck", vid: "selfcheck", courseTitle: "自检",
+                                              sectionN: 1, si: 0, startMs: s0.startMs, endMs: s0.endMs, english: s0.text, context: ctx)
+        check(parsedOk != nil && parsedOk?.cards.count == 3 && parsedOk?.isLLM == true,
+              "LLM ①②③ 三卡协议解析", "parsedCards=\(parsedOk?.cards.count ?? 0)")
+
+        // 短语间隔复习与导出 BOM
+        let today = Dates.today()
+        let pb = PhraseBook()
+        let added = pb.add(english: "at school", chinese: "在学校", vid: "v", courseTitle: "c", sec: 1, si: 0,
+                           startMs: 0, endMs: 1000, today: today)
+        let dueNew = pb.all.first(where: { $0.id == added.id })?.isDue(today) ?? false
+        pb.markReview(id: added.id, remembered: true, today: today)
+        let nextDay = pb.all.first(where: { $0.id == added.id })?.nextReviewDay ?? 0
+        let exported = ExportEncoder.encode(rows: [["at school", "/æt skuːl/", "在学校", "We study at school.", "", "自检", "0:01", "短语"]], format: .csv)
+        check(dueNew && nextDay == today + 1 && exported.starts(with: [0xEF, 0xBB, 0xBF]),
+              "短语间隔复习排期与导出 UTF-8 BOM", "nextReviewDay-今天=\(nextDay - today), BOM=\(Array(exported.prefix(3)))")
+
+        return allOk && failedChecks == 0
     }
 }

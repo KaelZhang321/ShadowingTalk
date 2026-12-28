@@ -11,6 +11,8 @@ final class SegmentPlayer: ObservableObject {
     @Published private(set) var positionMs: Double = 0 // 相对当前句段起点毫秒
     @Published private(set) var currentAbsMs: Double = 0 // 音频绝对时间轴毫秒（用于精确词级高亮）
     @Published private(set) var loadError: String = ""
+    @Published private(set) var durationSec: Double = 0
+    @Published private(set) var loopIteration = 0 // 连续循环已完成遍数
 
     private var player: AVPlayer?
     private var timeObserver: Any?
@@ -19,15 +21,20 @@ final class SegmentPlayer: ObservableObject {
     private var rate: Float = 1.0
     private var muted = false
     private var lapToken = 0
+    private var repeatRange = false
+    private var loopGap = false
     private var onEnd: (() -> Void)?
     private var preparedUrlString: String?
 
 
-    func prepareAndPlay(url: URL, startMs: Int, endMs: Int, speed: Float, completion: @escaping () -> Void) {
+    func prepareAndPlay(url: URL, startMs: Int, endMs: Int, speed: Float, repeatRange: Bool = false, completion: @escaping () -> Void) {
         loadError = ""
         let key = url.absoluteString
         lapToken += 1
         let token = lapToken
+        self.repeatRange = repeatRange
+        loopGap = false
+        loopIteration = 0
 
         if player == nil || preparedUrlString != key {
             isPreparing = true
@@ -49,6 +56,7 @@ final class SegmentPlayer: ObservableObject {
                         self.loadError = "音频流无法解析（服务端可能正在拉流或上游不可用），请稍后重试"
                         return
                     }
+                    self.durationSec = sec
                     self.isPreparing = false
                     self.seekAndPlay(p, startMs: startMs, endMs: endMs, speed: speed, onEnd: completion)
                 } catch {
@@ -75,7 +83,9 @@ final class SegmentPlayer: ObservableObject {
         rate = speed
         self.onEnd = onEnd
         positionMs = 0
+        currentAbsMs = Double(startMs)
         isSeeking = true
+        loopGap = false
         p.pause()
         let t = CMTime(seconds: segStartSec, preferredTimescale: 600)
         p.seek(to: t, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] ok in
@@ -93,6 +103,35 @@ final class SegmentPlayer: ObservableObject {
         }
     }
 
+    /// 在已加载音频内精确跳转（保持循环区间或仅定位单点）。若目标超出当前播放区间，同时把区间终点延伸到文件尾。
+    func seek(toAbsMs ms: Int, endMs: Int? = nil) {
+        guard let p = player else { return }
+        lapToken += 1
+        let token = lapToken
+        if let endMs { segEndSec = Double(endMs) / 1000.0 }
+        let targetSec = max(0, Double(ms) / 1000.0)
+        let wasPlaying = isPlaying
+        currentAbsMs = targetSec * 1000.0
+        positionMs = max(0, (targetSec - segStartSec) * 1000.0)
+        loopGap = false
+        isSeeking = true
+        p.pause()
+        let t = CMTime(seconds: targetSec, preferredTimescale: 600)
+        p.seek(to: t, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] ok in
+            Task { @MainActor [weak self] in
+                guard let self, token == self.lapToken else { return }
+                self.isSeeking = false
+                if ok && wasPlaying {
+                    self.isPlaying = true
+                    self.player?.defaultRate = self.rate
+                    self.player?.play()
+                } else if !ok {
+                    self.loadError = "时间轴跳转失败"
+                }
+            }
+        }
+    }
+
     func resume() {
         guard let p = player, !isSeeking else { return }
         isPlaying = true
@@ -101,6 +140,9 @@ final class SegmentPlayer: ObservableObject {
     }
 
     func pause() {
+        lapToken += 1
+        loopGap = false
+        isSeeking = false
         player?.pause()
         isPlaying = false
     }
@@ -110,9 +152,15 @@ final class SegmentPlayer: ObservableObject {
         if isPlaying, !isSeeking { player?.defaultRate = r; player?.play() }
     }
 
+    func stopRepeat() {
+        repeatRange = false
+    }
+
     func stop() {
         lapToken += 1
         player?.pause()
+        repeatRange = false
+        loopGap = false
         isPlaying = false
         isPreparing = false
         isSeeking = false
@@ -140,17 +188,35 @@ final class SegmentPlayer: ObservableObject {
             let now = CMTimeGetSeconds(time)
             guard now.isFinite else { return }
             Task { @MainActor [weak self] in
-                guard let self, !self.isSeeking else { return }
+                guard let self, !self.isSeeking, !self.loopGap else { return }
                 let rel = (now - self.segStartSec) * 1000.0
                 self.positionMs = max(0, rel)
                 self.currentAbsMs = now * 1000.0
                 if self.isPlaying && self.segEndSec > self.segStartSec && now >= self.segEndSec - 0.04 {
-                    self.player?.pause()
-                    self.isPlaying = false
-                    self.positionMs = (self.segEndSec - self.segStartSec) * 1000
-                    let cb = self.onEnd
-                    self.onEnd = nil
-                    cb?()
+                    if self.repeatRange {
+                        // AB / 单句连续循环：短暂停顿后精确回到区间起点，保持 isPlaying 状态不打断
+                        self.loopIteration += 1
+                        self.loopGap = true
+                        self.isSeeking = true
+                        self.player?.pause()
+                        self.positionMs = (self.segEndSec - self.segStartSec) * 1000
+                        let tok = self.lapToken
+                        let startMs = Int((self.segStartSec * 1000).rounded())
+                        let endMs = Int((self.segEndSec * 1000).rounded())
+                        let spd = self.rate
+                        Task { @MainActor [weak self] in
+                            try? await Task.sleep(nanoseconds: 360_000_000)
+                            guard let self, !Task.isCancelled, tok == self.lapToken, self.repeatRange, let p = self.player else { return }
+                            self.seekAndPlay(p, startMs: startMs, endMs: endMs, speed: spd, onEnd: {})
+                        }
+                    } else {
+                        self.player?.pause()
+                        self.isPlaying = false
+                        self.positionMs = (self.segEndSec - self.segStartSec) * 1000
+                        let cb = self.onEnd
+                        self.onEnd = nil
+                        cb?()
+                    }
                 }
             }
         }
@@ -219,6 +285,8 @@ final class MicRecorder: ObservableObject {
     private var startDate = Date()
     private var timer: Timer?
     private var lastResult: RecordingResult?
+    /// 默认写入 Application Support，可由 AppState 在测试模式下重定向到隔离临时目录
+    static var outputDirectory: URL?
 
     static var micPermissionStatus: AVAuthorizationStatus {
         AVCaptureDevice.authorizationStatus(for: .audio)
@@ -294,12 +362,14 @@ final class MicRecorder: ObservableObject {
         engine?.stop()
         engine = nil
 
-        let out = Self.computeResult(samples: acc?.snapshotAll() ?? [], sampleRate: acc?.sampleRate ?? 48000)
+        let dir = Self.outputDirectory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("ParrotShadowing/recordings", isDirectory: true)
+        let out = Self.computeResult(samples: acc?.snapshotAll() ?? [], sampleRate: acc?.sampleRate ?? 48000, dir: dir)
         lastResult = out
         return out
     }
 
-    private nonisolated static func computeResult(samples: [Float], sampleRate: Double) -> RecordingResult {
+    private nonisolated static func computeResult(samples: [Float], sampleRate: Double, dir: URL) -> RecordingResult {
         let sampleCount = samples.count
         if sampleCount < Int(sampleRate * 0.125) {
             return RecordingResult(ok: false, error: "录音太短（不足 0.15 秒）", path: "", durMs: 0,
@@ -349,8 +419,6 @@ final class MicRecorder: ObservableObject {
             pauseRatio = Float(quiet) / Float(lastLoud - onset + 1)
         }
 
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("ParrotShadowing/recordings", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let url = dir.appendingPathComponent("rec_\(Int(Date().timeIntervalSince1970 * 1000)).wav")
         let path = writeWav(url: url, pcm: pcm16, sampleRate: Int(sampleRate)) ? url.path : ""

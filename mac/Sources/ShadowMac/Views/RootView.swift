@@ -15,27 +15,50 @@ struct RootView: View {
                     sideRow(.practice)
                     sideRow(.review, badge: app.review.dueCount(Dates.today()))
                 }
-                Section("词库与数据") {
+                Section("词句积累") {
+                    sideRow(.phrases, badge: app.phraseBook.dueCount(Dates.today()))
                     sideRow(.words, badge: app.vocab.size)
+                    sideRow(.lessons, badge: app.lessonStore.count)
+                }
+                Section("成长与工具") {
                     sideRow(.stats)
+                    sideRow(.guide)
                     sideRow(.settings)
                 }
             }
             .listStyle(.sidebar)
-            .navigationSplitViewColumnWidth(min: 190, ideal: 210, max: 250)
+            .navigationSplitViewColumnWidth(min: 196, ideal: 214, max: 250)
             .safeAreaInset(edge: .bottom) {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 8) {
                     Divider()
+                    Button {
+                        app.selection = .stats
+                    } label: {
+                        let g = app.growth
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack(spacing: 6) {
+                                Text("Lv.\(g.level)").font(.caption.weight(.bold)).foregroundStyle(Theme.orangeDeep)
+                                Text(g.profile.title).font(.caption.weight(.semibold)).foregroundStyle(.primary)
+                                Spacer()
+                                Text("\(g.totalXP) XP").font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                            }
+                            ProgressView(value: g.levelProgress).tint(Theme.orange).controlSize(.small)
+                            Text(g.level == 10 ? "已满级 · 继续稳步积累" : "距下一级还差 \(g.remainingXP) XP · 今日 +\(g.todayXP)")
+                                .font(.system(size: 10)).foregroundStyle(.tertiary)
+                        }
+                    }.buttonStyle(.plain).help("点击查看成长之旅与成就徽章")
+
                     HStack(spacing: 6) {
                         Circle()
                             .fill(app.health != nil ? Theme.teal : (app.healthLoading ? Theme.amber : Theme.red))
                             .frame(width: 8, height: 8)
                         Text(app.health != nil ? "云端已连接" : (app.healthLoading ? "正在连接…" : "未连接服务"))
-                            .font(.caption).foregroundStyle(.secondary)
+                            .font(.system(size: 10)).foregroundStyle(.secondary)
+                        Spacer()
+                        Text(APIClient.shared.normalizeBase(app.baseURL).replacingOccurrences(of: "http://", with: ""))
+                            .font(.system(size: 9, design: .monospaced)).foregroundStyle(.tertiary)
+                            .lineLimit(1).truncationMode(.middle)
                     }
-                    Text(APIClient.shared.normalizeBase(app.baseURL).replacingOccurrences(of: "http://", with: ""))
-                        .font(.system(size: 10, design: .monospaced)).foregroundStyle(.tertiary)
-                        .lineLimit(1).truncationMode(.middle)
                 }
                 .padding(.horizontal, 14).padding(.bottom, 10).padding(.top, 4)
             }
@@ -82,7 +105,7 @@ struct RootView: View {
                 }
             }
         } icon: {
-            Image(systemName: item.icon).foregroundStyle(item == .practice ? Theme.orange : Theme.teal)
+            Image(systemName: item.icon).foregroundStyle(item == .practice ? Theme.orange : (item == .lessons ? Theme.violet : Theme.teal))
         }
         .tag(item)
     }
@@ -110,10 +133,16 @@ struct RootView: View {
             }
         case .review:
             ReviewView()
+        case .phrases:
+            PhrasesView()
         case .words:
             VocabView()
+        case .lessons:
+            LessonLibraryView()
         case .stats:
             StatsView()
+        case .guide:
+            GuideView()
         case .settings:
             SettingsView()
         }
@@ -127,20 +156,44 @@ struct RootView: View {
             if event.modifierFlags.contains(.command) || event.modifierFlags.contains(.control) { return event }
 
             guard app.selection == .practice, let s = app.activePractice else { return event }
+            if s.summaryOpen || s.selectedWord != nil || s.showLoopSheet || s.aiSheetOpen { return event }
             let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
             switch event.keyCode {
             case 49: // Space
-                if s.summaryOpen { return event }
                 s.handlePrimary(); return nil
             case 123: // Left
                 s.prevSentence(); return nil
             case 124: // Right
                 s.nextSentence(); return nil
+            case 33: // [
+                if s.mode == .freeListen { s.markPlayheadAsA(); return nil }
+                return event
+            case 30: // ]
+                if s.mode == .freeListen { s.markPlayheadAsB(); return nil }
+                return event
+            case 43: // ,
+                if s.mode == .freeListen { s.fineSeek(byDeltaMs: -3000); return nil }
+                return event
+            case 47: // .
+                if s.mode == .freeListen { s.fineSeek(byDeltaMs: 3000); return nil }
+                return event
             default:
                 if chars == "r" { s.replay(); return nil }
                 if chars == "s" { s.startShadowRecording(); return nil }
-                if chars == "c" { s.ccOn.toggle(); s.P.cc = s.ccOn; return nil }
-                if chars == "l" { s.showLoopSheet.toggle(); return nil }
+                if chars == "c" { s.toggleCc(); return nil }
+                if chars == "g" { s.cycleSubtitleMode(); return nil }
+                if chars == "a" { s.toggleABLoop(); return nil }
+                if chars == "p" { s.openLessonForCurrent(); return nil }
+                if chars == "l" {
+                    if s.mode == .freeListen {
+                        s.loopCurrentSentence.toggle()
+                        if s.loopCurrentSentence { s.playFreeCurrent() } else { s.player.stopRepeat() }
+                        s.app.showToast(s.loopCurrentSentence ? "单句循环已开启" : "单句循环已关闭")
+                    } else {
+                        s.showLoopSheet = true
+                    }
+                    return nil
+                }
                 return event
             }
         }

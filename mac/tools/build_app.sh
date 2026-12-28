@@ -12,7 +12,7 @@ BIN_DIR="$(swift build -c release --disable-sandbox --show-bin-path)"
 
 echo "[3/5] 组装 .app Bundle"
 APP_DIR="dist/ParrotShadowingMac.app"
-rm -rf dist/ParrotShadowingMac.app dist/ParrotShadowingMac.app.zip dist/*.dmg
+rm -rf dist/ParrotShadowingMac.app dist/ParrotShadowingMac.app.zip
 mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
 cp "$BIN_DIR/ShadowMac" "$APP_DIR/Contents/MacOS/ParrotShadowingMac"
 cp tools/Info.plist "$APP_DIR/Contents/Info.plist"
@@ -28,12 +28,12 @@ done
 codesign --verify --verbose=2 "$APP_DIR"
 
 echo "[4/5] 生成 zip 与 DMG"
-ditto -c -k --sequesterRsrc --keepParent "$APP_DIR" "dist/ParrotShadowingMac-v1.0.0-macOS-arm64.zip"
+ditto -c -k --sequesterRsrc --keepParent "$APP_DIR" "dist/ParrotShadowingMac-v1.1.0-macOS-arm64.zip"
 STAGE="$(mktemp -d)/dmg"
 mkdir -p "$STAGE"
 cp -R "$APP_DIR" "$STAGE/"
 ln -s /Applications "$STAGE/Applications"
-hdiutil create -volname "鹦鹉跟读Mac" -srcfolder "$STAGE" -ov -format UDZO "dist/ParrotShadowingMac-v1.0.0-macOS-arm64.dmg" >/dev/null
+hdiutil create -volname "鹦鹉跟读Mac" -srcfolder "$STAGE" -ov -format UDZO "dist/ParrotShadowingMac-v1.1.0-macOS-arm64.dmg" >/dev/null
 rm -rf "$(dirname "$STAGE")"
 
 echo "[5/5] 产物信息"

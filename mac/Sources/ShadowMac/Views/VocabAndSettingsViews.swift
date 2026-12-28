@@ -24,14 +24,21 @@ struct VocabView: View {
                         Text("我的生词本（\(app.vocab.size)）").tag(0)
                         Text("内置词根词库（\(app.deck.entries)）").tag(1)
                     }.pickerStyle(.segmented).frame(width: 340)
-                    HStack(spacing: 6) {
+                        HStack(spacing: 6) {
                         Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                         TextField("搜索单词、音标或中文释义…", text: $query).textFieldStyle(.plain)
                     }
                     .padding(.horizontal, 10).padding(.vertical, 6)
                     .background(RoundedRectangle(cornerRadius: 8).fill(Theme.surface))
                     .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.stroke))
-                    Spacer()
+                    Menu {
+                        Button("导出 CSV") {
+                            ExportHelper.saveWithPanel(rows: app.exportRows(for: .vocab), format: .csv, defaultName: "鹦鹉跟读_生词本", app: app)
+                        }
+                        Button("导出 TSV") {
+                            ExportHelper.saveWithPanel(rows: app.exportRows(for: .vocab), format: .tsv, defaultName: "鹦鹉跟读_生词本", app: app)
+                        }
+                    } label: { Label("导出", systemImage: "square.and.arrow.up") }.menuStyle(.borderedButton).fixedSize()
                 }
             }.padding(.horizontal, 26).padding(.top, 22)
 
@@ -131,7 +138,11 @@ struct StatsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                Text("学习记录").font(.system(size: 26, weight: .bold))
+                Text("学习成长").font(.system(size: 26, weight: .bold))
+
+                growthHeroCard
+                levelLadderCard
+                achievementCard
 
                 let mins = app.progress.weekMinutes()
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: 4), spacing: 14) {
@@ -197,6 +208,126 @@ struct StatsView: View {
                 }
             }
             .padding(26)
+        }
+    }
+
+    @ViewBuilder private var growthHeroCard: some View {
+        let g = app.growth
+        ZStack(alignment: .topLeading) {
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(LinearGradient(colors: [Color(hex: g.profile.hexA), Color(hex: g.profile.hexB)],
+                                     startPoint: .topLeading, endPoint: .bottomTrailing))
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .center, spacing: 16) {
+                    ZStack {
+                        Circle().fill(Color.white.opacity(0.18)).frame(width: 72, height: 72)
+                        Circle().strokeBorder(Color.white.opacity(0.5), lineWidth: 2).frame(width: 72, height: 72)
+                        Text("Lv.\(g.level)").font(.title2.weight(.heavy)).foregroundStyle(.white)
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(g.profile.title).font(.title.weight(.bold)).foregroundStyle(.white)
+                        Text("\(g.profile.englishTitle) · \(g.profile.ability)").font(.callout).foregroundStyle(Color.white.opacity(0.85))
+                        HStack(spacing: 10) {
+                            BrandBadge(text: "累计 \(g.totalXP) XP", color: Theme.amber, onDark: true)
+                            BrandBadge(text: "今日 +\(g.todayXP) XP", color: Theme.orange, onDark: true)
+                            BrandBadge(text: g.todayCheckedIn ? "今日已打卡（学习即打卡）" : "今日学习即可打卡 +5 XP", color: Theme.teal, onDark: true)
+                        }
+                    }
+                    Spacer()
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text(g.level == 10 ? "已达到最高等级" : "Lv.\(g.level) 升级进度：\(g.currentLevelXP) / \(g.nextLevelXP) XP")
+                            .font(.caption.weight(.medium)).foregroundStyle(.white.opacity(0.92))
+                        Spacer()
+                        Text(g.level == 10 ? "MAX" : "还差 \(g.remainingXP) XP 升级")
+                            .font(.caption).foregroundStyle(.white.opacity(0.85))
+                    }
+                    ProgressView(value: g.levelProgress).tint(Theme.orange)
+                }
+
+                HStack(spacing: 18) {
+                    miniStat("累计专注", "\(g.totalMinutes) 分钟")
+                    miniStat("练过句子", "\(g.practicedSentences) 句")
+                    miniStat("收藏短语", "\(g.phraseCount) 条")
+                    miniStat("完成小节", "\(g.doneSections) 节")
+                    miniStat("缓存精讲", "\(g.lessonCount) 组")
+                }
+            }
+            .padding(22)
+        }
+    }
+
+    private func miniStat(_ t: String, _ v: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(t).font(.caption2).foregroundStyle(.white.opacity(0.78))
+            Text(v).font(.callout.weight(.semibold)).foregroundStyle(.white)
+        }
+    }
+
+    @ViewBuilder private var levelLadderCard: some View {
+        let g = app.growth
+        SurfaceCard {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Label("十级成长路线", systemImage: "map.fill").font(.headline)
+                    Spacer()
+                    Text("升级所需经验：120 XP 起，每级递增 60 XP").font(.caption).foregroundStyle(.secondary)
+                }
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 5), spacing: 8) {
+                    ForEach(GrowthSummary.profiles, id: \.level) { p in
+                        let reached = p.level <= g.level
+                        let current = p.level == g.level
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Text("Lv.\(p.level)").font(.caption.weight(.bold))
+                                Spacer()
+                                if reached {
+                                    Image(systemName: current ? "person.crop.circle.fill.badge.checkmark" : "checkmark.seal.fill")
+                                        .font(.caption).foregroundStyle(current ? Theme.orangeDeep : Color(hex: 0x0E8576))
+                                }
+                            }
+                            Text(p.title).font(.callout.weight(.semibold))
+                            Text(p.englishTitle).font(.system(size: 9)).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .foregroundStyle(reached ? Color.primary : Color.secondary)
+                        .background(RoundedRectangle(cornerRadius: 9).fill(current ? Theme.orange.opacity(0.14) : (reached ? Theme.teal.opacity(0.08) : Color.primary.opacity(0.04))))
+                        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(current ? Theme.orange : Color.clear, lineWidth: 1.2))
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var achievementCard: some View {
+        SurfaceCard {
+            VStack(alignment: .leading, spacing: 12) {
+                Label("成就徽章（\(app.growth.achievements.filter { $0.unlocked }.count) / \(app.growth.achievements.count) 已解锁）", systemImage: "rosette")
+                    .font(.headline)
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 3), spacing: 12) {
+                    ForEach(app.growth.achievements) { a in
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Image(systemName: a.icon).font(.title3)
+                                    .foregroundStyle(a.unlocked ? Theme.orange : Color.secondary)
+                                Text(a.title).font(.callout.weight(.semibold))
+                                Spacer()
+                                if a.unlocked { BrandBadge(text: "已达成", color: Theme.teal) }
+                            }
+                            Text(a.detail).font(.caption).foregroundStyle(.secondary)
+                            HStack {
+                                ProgressView(value: Double(a.progress), total: Double(max(1, a.target))).tint(a.unlocked ? Theme.teal : Theme.orange)
+                                Text("\(a.progress)/\(a.target)").font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding(12)
+                        .background(RoundedRectangle(cornerRadius: 10).fill(a.unlocked ? Theme.orange.opacity(0.06) : Color.primary.opacity(0.03)))
+                    }
+                }
+            }
         }
     }
 
@@ -297,6 +428,69 @@ struct SettingsView: View {
                     }
                 }
 
+                // 学习偏好（参考 settings 的播放器/字幕/查词配置）
+                SurfaceCard {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Label("学习偏好（自动保存，新练习默认生效）", systemImage: "slider.horizontal.3").font(.headline)
+                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 12) {
+                            HStack {
+                                Text("默认字幕模式").font(.callout)
+                                Spacer()
+                                Picker("", selection: prefSubMode) {
+                                    ForEach(SubtitleDisplayMode.allCases) { Text($0.title).tag($0) }
+                                }.labelsHidden().frame(width: 120)
+                            }
+                            HStack {
+                                Text("默认语速").font(.callout)
+                                Spacer()
+                                Picker("", selection: prefSpeed) {
+                                    ForEach([0.6, 0.7, 0.8, 0.9, 1.0, 1.15, 1.3, 1.5], id: \.self) {
+                                        Text(String(format: "%.2gx", $0)).tag(Double($0))
+                                    }
+                                }.labelsHidden().frame(width: 100)
+                            }
+                            HStack {
+                                Text("正文字号 \(Int(app.prefs.fontSize))").font(.callout)
+                                Spacer()
+                                Stepper("", value: prefFontSize, in: 20...40, step: 2).labelsHidden()
+                            }
+                            HStack {
+                                Text("查词自动暂停原声").font(.callout)
+                                Spacer()
+                                Toggle("", isOn: prefPauseWord).labelsHidden()
+                            }
+                        }
+                    }
+                }
+
+                // 数据导出中心（参考 anki_export CSV / TSV）
+                SurfaceCard {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Label("数据导出（CSV / TSV · UTF-8 BOM · Excel 与 Anki 可直接导入）", systemImage: "square.and.arrow.up.on.square").font(.headline)
+                        Text("中文表头：英文、音标、释义、原句语境、补充说明、来源、时间点、类型。").font(.caption).foregroundStyle(.secondary)
+                        ForEach(ExportDataKind.allCases) { kind in
+                            let count: Int = {
+                                switch kind {
+                                case .vocab: return app.vocab.size
+                                case .phrases: return app.phraseBook.size
+                                case .lessons: return app.lessonStore.count
+                                }
+                            }()
+                            HStack {
+                                Text(kind.title).font(.callout.weight(.medium)).frame(width: 90, alignment: .leading)
+                                Text("\(count) 条").font(.caption).foregroundStyle(.secondary)
+                                Spacer()
+                                Button("导出 CSV") {
+                                    ExportHelper.saveWithPanel(rows: app.exportRows(for: kind), format: .csv, defaultName: "鹦鹉跟读_\(kind.title)", app: app)
+                                }.buttonStyle(.bordered).controlSize(.small).disabled(count == 0)
+                                Button("导出 TSV") {
+                                    ExportHelper.saveWithPanel(rows: app.exportRows(for: kind), format: .tsv, defaultName: "鹦鹉跟读_\(kind.title)", app: app)
+                                }.buttonStyle(.bordered).controlSize(.small).disabled(count == 0)
+                            }
+                        }
+                    }
+                }
+
                 // 快捷键说明
                 SurfaceCard {
                     VStack(alignment: .leading, spacing: 10) {
@@ -304,10 +498,14 @@ struct SettingsView: View {
                         LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 8) {
                             shortcutRow("空格 Space", "主按钮：播放 / 暂停 / 确认下一步 / 结束录音")
                             shortcutRow("S", "跟读评分：先听原声后自动录音（再按停止）")
-                            shortcutRow("R", "重听当前句原声")
+                            shortcutRow("R", "重听当前句 / 重开当前 AB 区间")
                             shortcutRow("← / →", "上一句 / 下一句")
-                            shortcutRow("C", "显示 / 隐藏英文字幕")
-                            shortcutRow("L", "打开复读遍数设置")
+                            shortcutRow("C / G", "开关字幕 / 循环英文→词下释义→隐藏")
+                            shortcutRow("A", "开启当前句 AB 循环 / 退出 AB 循环")
+                            shortcutRow("[ / ]", "以当前播放头设置 A 点 / B 点")
+                            shortcutRow("P", "精讲当前句（生成并缓存三卡精讲）")
+                            shortcutRow("L", "七步：遍数设置；自由精听：单句循环")
+                            shortcutRow(", / .", "自由精听位置微调 -3 秒 / +3 秒")
                         }
                     }
                 }
@@ -334,7 +532,7 @@ struct SettingsView: View {
                     }
                 }
 
-                Text("鹦鹉跟读 Mac v1.0.0 · 纯 Swift / SwiftUI 原生开发（AppKit 生命周期 + AVFoundation 音频），非网页套壳。")
+                Text("鹦鹉跟读 Mac v1.1.0 · 纯 Swift / SwiftUI 原生开发（AppKit 生命周期 + AVFoundation 音频），非网页套壳。")
                     .font(.caption).foregroundStyle(.tertiary)
             }
             .padding(26)
@@ -348,12 +546,33 @@ struct SettingsView: View {
                 app.progress = ProgressStore()
                 app.vocab.restore(from: Data("{}".utf8))
                 app.review.clear()
+                app.phraseBook.restore(from: Data("{\"order\":[],\"items\":{}}".utf8))
+                app.lessonStore.restore(from: Data("[]".utf8))
+                app.attemptLog.restore(from: Data("[]".utf8))
+                app.growthLedger = GrowthLedger()
                 app.saveStudyNow()
                 app.objectWillChange.send()
                 app.showToast("已重置全部本地学习数据")
             }
             Button("取消", role: .cancel) {}
         }
+    }
+
+    private var prefSubMode: Binding<SubtitleDisplayMode> {
+        Binding<SubtitleDisplayMode>(get: { self.app.prefs.defaultSubtitleMode },
+                                     set: { self.app.prefs.defaultSubtitleMode = $0; self.app.savePrefs() })
+    }
+    private var prefSpeed: Binding<Double> {
+        Binding<Double>(get: { self.app.prefs.defaultSpeed },
+                        set: { self.app.prefs.defaultSpeed = $0; self.app.savePrefs() })
+    }
+    private var prefFontSize: Binding<Double> {
+        Binding<Double>(get: { self.app.prefs.fontSize },
+                        set: { self.app.prefs.fontSize = $0; self.app.savePrefs() })
+    }
+    private var prefPauseWord: Binding<Bool> {
+        Binding<Bool>(get: { self.app.prefs.pauseOnWordLookup },
+                      set: { self.app.prefs.pauseOnWordLookup = $0; self.app.savePrefs() })
     }
 
     private func currentMicText() -> String {
