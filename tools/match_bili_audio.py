@@ -121,6 +121,9 @@ def match_one(v, delay):
             common = len(ctoks & btoks)
             cover = common / max(1, len(ctoks))
             ddiff = abs(bdur - corpus_dur) if bdur else 9999
+            # 排除通用文件名 / 素材包标题（同时长易误匹配）
+            if re.search(r'studio_video|\.mp4\b|anki牌组|素材包', bt, re.I) and cover < 0.80:
+                continue
             if cover < 0.50 or ddiff > tol:
                 continue
             # 合集/课程包通常不是单集，降权；标题含 TED 且时长接近可放宽覆盖阈值
@@ -151,6 +154,8 @@ def match_one(v, delay):
             ptitle = p.get('part') or ''
             pcover = len(ctoks & norm_tokens(ptitle)) / max(1, len(ctoks))
             pdiff = abs(pdur - corpus_dur) if pdur else 9999
+            if re.search(r'studio_video|\.mp4\b|anki牌组|素材包', ptitle, re.I) and pcover < 0.80:
+                continue
             if pdiff <= tol and (pcover >= 0.55 or len(pages) == 1):
                 cands2.append((pcover - pdiff / max(tol, 1) * 0.18, int(p['cid']), ptitle, pdur, len(pages)))
         if cands2:
