@@ -467,7 +467,7 @@ public final class Pages {
         k.textL("在线数据服务", rx + 28, 420, 16, Theme.MUTED, true);
         k.textEll(ui.api.base(), rx + 28, 452, 19, Theme.INK2, false, rw - 56);
         k.fillCircle(rx + 34, 486, 5, Theme.TEAL);
-        k.textEll("已连接 · " + c.videos.size() + " 个视频 · " + c.totalSentences + " 句 · " + Fmt.minutesLabel(c.totalDurationSec)
+        k.textEll("已连接 · " + c.videos.size() + " 个视频（音频可播 " + Shelf.playableCount(c) + "）· " + Fmt.minutesLabel(c.totalDurationSec)
                 + " · 目录 " + (ui.corpusMs >= 0 ? ui.corpusMs + " ms" : "—"), rx + 48, 486, 17, Theme.TEAL, false, rw - 82);
         k.textEll("字幕 / 词库 / 音频流全部运行期在线请求，不保存本地文件", rx + 28, 518, 15, Theme.MUTED, false, rw - 56);
         String llmLine = "档位「" + ui.levelName() + "」· AI 解析 " + (ui.llmConfigured ? "LLM 已配置 · " + Ui.shortTxt(ui.llmModel, 20) : "本地模板（LLM 未配置）");
@@ -475,8 +475,8 @@ public final class Pages {
 
         // 底部快捷卡片：语料册 · 泛听 · 今日复习 · 听力自测定级
         float qy = 592, qh = 232, qw = 393;
-        quickCard(0, qy, qw, qh, "shelf", "library", "在线语料册", c.videos.size() + " 视频",
-                "按来源 / CEFR 分级 / 时长 / 主题筛选；档位自动隐藏太难内容，OK 直接开练第 1 节。", T_BG, Theme.TEAL);
+        quickCard(0, qy, qw, qh, "shelf", "library", "在线语料册", "可播 " + Shelf.playableCount(c),
+                "按来源 / 分级 / 时长 / 主题筛选，左侧「音频」行一键「仅看可播放」；OK 直接开练。", T_BG, Theme.TEAL);
         quickCard(1, qy, qw, qh, "listen", "headphones", "泛听模式", "连续播放",
                 "连续播放整节 / 整个视频：只听不跟，只累计专注时间，不计遍数、不评分。", T_VIO, Theme.VIOLET);
         int revN = ui.progress.reviewCount(), revDue = ui.reviewDueCount();
@@ -619,7 +619,7 @@ public final class Pages {
         List<Model.Video> list = ui.shelfVideos();
         header("在线语料册", "在线语料册",
                 "在线课程 · 目录 / 字幕 / 音频流均向在线服务请求（哔哩哔哩 / YouTube）· 档位「" + ui.levelName() + "」",
-                "显示 " + list.size() + " 个" + (hidden > 0 ? " · 按档位隐藏 " + hidden + " 个" : ""));
+                "显示 " + list.size() + " 个（音频可播 " + Shelf.playableCount(c) + "）" + (hidden > 0 ? " · 按档位隐藏 " + hidden + " 个" : ""));
 
         // ---------------- 左侧筛选栏（x 144–496）：档位卡 + 来源 / 分级 / 时长 / 主题 + 结果摘要
         float sx = L, sy = 200, sw = 352, sh = 736;
@@ -650,20 +650,38 @@ public final class Pages {
         fy = filterStrip(0, "来源", "filterSrc", ui.shelfSrc, chs, null, ix, fy, iw) + 8;
         fy = filterStrip(1, "分级", "filterLevel", ui.shelfLevel, Arrays.asList(lvs), c, ix, fy, iw) + 8;
         fy = filterStrip(2, "时长", "filterDur", ui.shelfDur, Arrays.asList(Shelf.DURATIONS), null, ix, fy, iw) + 8;
-        fy = filterStrip(3, "主题", "filterTopic", ui.shelfTopic, tps, null, ix, fy, iw) + 4;
+        fy = filterStrip(3, "主题", "filterTopic", ui.shelfTopic, tps, null, ix, fy, iw) + 6;
 
-        // 结果摘要：当前筛选下的数量 / 隐藏数 / 总时长 / 句数 / 难度分布
-        float ry = fy;
+        // 第 5 组「音频」筛选：单行双胶囊（全部 / 仅看可播放），filter 前缀自动支持左右切换与 OK 应用
+        final float ay = fy, ah = 36, afs = 15f;
+        String curAu = ui.shelfOnlyPlayable ? Shelf.PLAYABLE : Shelf.ALL;
+        k.textL("音频", ix, ay + 23, 14, Theme.TEAL, true);
+        String[] auVals = Shelf.AUDIO_FILTER;
+        float ax0 = ix + 46, aw0 = 84, aw1 = iw - 46 - aw0 - 8;
+        for (int i = 0; i < auVals.length; i++) {
+            String val = auVals[i];
+            boolean sel = val.equals(curAu);
+            float cx0 = ax0 + (i == 0 ? 0 : aw0 + 8);
+            float cw0 = i == 0 ? aw0 : aw1;
+            int idx = reg("filterAudio", val, "音频 " + val, "", cx0, ay, cw0, ah, 18, Node.SCROLL_NONE);
+            k.fillRound(cx0, ay, cw0, ah, 18, sel ? 0xFF27435A : Theme.CARD2);
+            k.strokeRound(cx0, ay, cw0, ah, 18, sel ? Theme.ORANGE : Theme.LINE, sel ? 1.8f : 1f);
+            k.textC(val, cx0 + cw0 / 2f, ay + ah / 2f, afs, sel ? Theme.ORANGE : Theme.INK2, sel);
+            focusIf(idx, cx0, ay, cw0, ah, 18);
+        }
+
+        // 结果摘要：当前筛选下的数量 / 隐藏数 / 总时长 / 句数 / 难度分布（紧凑排版，为「音频」筛选行留出空间）
+        float ry = ay + ah + 12;
         k.line(ix, ry, ix + iw, ry, Theme.LINE, 1f);
-        k.textL("当前结果", ix, ry + 24, 13.5f, Theme.TEAL, true);
+        k.textL("当前结果", ix, ry + 20, 13.5f, Theme.TEAL, true);
         String cntTxt = String.valueOf(list.size());
-        k.textL(cntTxt, ix, ry + 72, 40, Theme.INK, true);
-        k.textL("个视频", ix + k.textW(cntTxt, 40, true) + 10, ry + 70, 15, Theme.MUTED, false);
+        k.textL(cntTxt, ix, ry + 60, 36, Theme.INK, true);
+        k.textL("个视频", ix + k.textW(cntTxt, 36, true) + 10, ry + 58, 15, Theme.MUTED, false);
         if (hidden > 0) {
             String ht = "隐藏 " + hidden;
             float hw2 = k.textW(ht, 13, true) + 20;
-            k.fillRound(ix + iw - hw2, ry + 46, hw2, 26, 13, T_AMB);
-            k.textC(ht, ix + iw - hw2 / 2f, ry + 59, 13, Theme.AMBER, true);
+            k.fillRound(ix + iw - hw2, ry + 36, hw2, 24, 12, T_AMB);
+            k.textC(ht, ix + iw - hw2 / 2f, ry + 48, 13, Theme.AMBER, true);
         }
         int durSum = 0, sentSum = 0;
         int[] lc = new int[6];
@@ -673,24 +691,24 @@ public final class Pages {
             int li = levelIdx(v.level);
             if (li >= 0) lc[li]++;
         }
-        k.textL("总时长", ix, ry + 112, 13.5f, Theme.MUTED, false);
-        k.textR(Fmt.minutesLabel(durSum), ix + iw, ry + 112, 15, Theme.INK2, true);
-        k.textL("句子总数", ix, ry + 138, 13.5f, Theme.MUTED, false);
-        k.textR(sentSum + " 句", ix + iw, ry + 138, 15, Theme.INK2, true);
-        k.line(ix, ry + 154, ix + iw, ry + 154, Theme.LINE, 1f);
-        k.textL("难度分布（CEFR 估算）", ix, ry + 178, 13.5f, Theme.MUTED, false);
-        float by2 = ry + 190;
-        k.fillRound(ix, by2, iw, 12, 6, Theme.CARD2);
+        k.textL("总时长", ix, ry + 92, 13.5f, Theme.MUTED, false);
+        k.textR(Fmt.minutesLabel(durSum), ix + iw, ry + 92, 15, Theme.INK2, true);
+        k.textL("句子总数", ix, ry + 114, 13.5f, Theme.MUTED, false);
+        k.textR(sentSum + " 句", ix + iw, ry + 114, 15, Theme.INK2, true);
+        k.line(ix, ry + 128, ix + iw, ry + 128, Theme.LINE, 1f);
+        k.textL("难度分布（CEFR 估算）", ix, ry + 150, 13.5f, Theme.MUTED, false);
+        float by2 = ry + 160;
+        k.fillRound(ix, by2, iw, 10, 5, Theme.CARD2);
         float bx = ix;
         int tot = Math.max(1, list.size());
         for (int li = 0; li < 6; li++) {
             if (lc[li] <= 0) continue;
             float segW = iw * lc[li] / tot;
-            k.fillRound(bx, by2, Math.max(4, segW - 2), 12, 6, Theme.levelColor(LV6[li]));
+            k.fillRound(bx, by2, Math.max(4, segW - 2), 10, 5, Theme.levelColor(LV6[li]));
             bx += segW;
         }
         for (int li = 0; li < 6; li++) {
-            float lx = ix + (li % 3) * 104, ly = ry + 232 + (li / 3) * 24;
+            float lx = ix + (li % 3) * 104, ly = ry + 188 + (li / 3) * 22;
             k.fillCircle(lx + 5, ly - 4, 4.5f, Theme.levelColor(LV6[li]));
             k.textL(LV6[li] + "  " + lc[li], lx + 15, ly, 13, Theme.INK2, lc[li] > 0);
         }
@@ -706,7 +724,9 @@ public final class Pages {
             card(gx0, top, R - gx0, 170, 22);
             String empty = hidden > 0
                     ? "当前「" + ui.levelName() + "」+ 筛选下没有可显示的课程（按档位隐藏 " + hidden + " 个）· 可点左侧「显示全部难度」或自测定级"
-                    : "该筛选下暂无课程，按方向键换 来源 / 分级 / 时长 / 主题";
+                    : (ui.shelfOnlyPlayable
+                        ? "当前筛选下没有可播放音频的课程 · 可在左侧「音频」行切回「全部」或放宽来源 / 主题"
+                        : "该筛选下暂无课程，按方向键换 来源 / 分级 / 时长 / 主题");
             k.textC(k.ellipsize(empty, 24, false, (int) (R - gx0 - 72)), (gx0 + R) / 2f, top + 85, 24, Theme.MUTED, false);
             ui.pageMaxScroll = 0; ui.pageScroll = 0;
             hint("‹←→↑↓› 切回筛选项 / 档位按钮 · ‹返回› 首页");
@@ -759,7 +779,7 @@ public final class Pages {
         }
         k.c.restore();
         vscroll(1788, vTop, vBot, ui.pageScroll, ui.pageMaxScroll);
-        hint("‹↑↓←→› 移动焦点 · 筛选行 ‹←→› 换项 / ‹OK› 应用 · 卡片 ‹OK› 开练第 1 节 · ‹返回› 首页 · 共 " + list.size() + " / " + c.videos.size() + " 个视频");
+        hint("‹↑↓←→› 移动焦点 · 筛选行 ‹←→› 换项 / ‹OK› 应用（音频行可选仅看可播放） · 卡片 ‹OK› 开练第 1 节 · 共 " + list.size() + " / " + c.videos.size() + " 个");
     }
 
     // ================================================================ 视频分段 / 小节地图

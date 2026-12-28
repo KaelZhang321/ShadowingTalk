@@ -103,7 +103,7 @@ Set `BILI_DISABLED=1` to force YouTube-only, or `BILI_MAP_JSON=/path/to/map.json
 |---|---|
 | `tv/app/src/` | Native Android TV client (Java) |
 | `tv/app/res/` | Strings, launcher icon, Leanback banner |
-| `tv/tests/` | JUnit unit tests (49 tests) |
+| `tv/tests/` | JUnit unit tests (50 tests) |
 | `tv/tools/` | APK build, unit-test runner, e2e & LLM fallback harness, mock LLM |
 | `tv/docs/` | Product README, API spec, test report, 53 UI screenshots |
 | `tv/dist/` | Signed v1.4.0 APK |
@@ -148,7 +148,7 @@ belong to their respective creators and platforms; this project does not redistr
 ```bash
 ./tools/start_server.sh                   # 一键启动在线服务（随包语料，UDP 8766 + 内置云端地址）
 adb install -r tv/dist/shadowing-tv.apk   # 电视开机自动连云端；设置页按 8 可切换/自定义服务地址
-(cd tv && ./tools/run_unit_tests.sh)      # 49 项单元测试
+(cd tv && ./tools/run_unit_tests.sh)      # 50 项单元测试
 ```
 
 详细构建、API 与测试说明见 [`tv/docs/`](tv/docs/README.md)。源码采用 MIT 协议；课程名称、封面、字幕与音频归原作者及平台所有，本项目不分发这些内容。

@@ -30,6 +30,9 @@ public final class CorpusParser {
         List<Object> rest = Json.arr(m.get("restSections"));
         Model.RestSection[] rests = new Model.RestSection[rest == null ? 0 : rest.size()];
         if (rest != null) for (int i = 0; i < rests.length; i++) rests[i] = rest(Json.obj(rest.get(i)));
+        String audioSource = Json.str(m, "audioSource");
+        boolean audioPlayable = m.containsKey("audioPlayable")
+                ? Json.bool(m, "audioPlayable") : "bilibili".equals(audioSource);
         return new Model.Video(
                 Json.str(m, "id"), Json.str(m, "videoId"), Json.str(m, "title"), Json.str(m, "titleFull"),
                 Json.str(m, "speaker"), Json.str(m, "channel"), Json.str(m, "duration"),
@@ -38,7 +41,7 @@ public final class CorpusParser {
                 Json.dbl(m, "longWordPct", 0), Json.dbl(m, "avgWords", 0), Json.str(m, "topic"),
                 Json.strArray(m, "topics"), Json.str(m, "thumbnail"), Json.str(m, "captionsKind"),
                 Json.integer(m, "totalSentences", 0), Json.integer(m, "totalSections", 0),
-                sections, rests);
+                sections, rests, audioSource, audioPlayable);
     }
 
     private static Model.Section section(Map<String, Object> m) {

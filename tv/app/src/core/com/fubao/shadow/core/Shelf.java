@@ -59,11 +59,26 @@ public final class Shelf {
     }
 
     public static final String[] DURATIONS = {ALL, "≤3′", "3–5′", "5–10′", "10–20′", "20′+"};
+    public static final String PLAYABLE = "仅看可播放";
+    public static final String[] AUDIO_FILTER = {ALL, PLAYABLE};
+
+    public static int playableCount(Model.Corpus c) {
+        int n = 0;
+        if (c != null) for (Model.Video v : c.videos) if (v.audioPlayable) n++;
+        return n;
+    }
 
     /** 筛选：src = ALL 或频道名；level / dur / topic = ALL 或具体值。 */
     public static List<Model.Video> list(Model.Corpus c, String src, String level, String dur, String topic) {
+        return list(c, src, level, dur, topic, false);
+    }
+
+    /** 带「仅看可播放」的筛选：onlyPlayable=true 时只保留服务端标记 audioPlayable 的课程。 */
+    public static List<Model.Video> list(Model.Corpus c, String src, String level, String dur, String topic,
+                                         boolean onlyPlayable) {
         List<Model.Video> out = new ArrayList<Model.Video>();
         for (Model.Video v : c.videos) {
+            if (onlyPlayable && !v.audioPlayable) continue;
             if (src != null && !ALL.equals(src) && !v.channel.equals(src)) continue;
             if (level != null && !ALL.equals(level) && !v.level.equals(level)) continue;
             if (dur != null && !ALL.equals(dur) && !Fmt.durBucket(v.durationSec).equals(dur)) continue;

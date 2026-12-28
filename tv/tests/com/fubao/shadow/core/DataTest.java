@@ -264,4 +264,32 @@ public class DataTest {
         for (Model.Video v : corpus.videos) if ("TED-Ed".equals(v.channel) && "B1".equals(v.level)) tedEdB1++;
         assertEquals(tedEdB1, Shelf.list(corpus, "TED-Ed", "B1", "全部", "全部").size());
     }
+
+    @Test public void onlyPlayableFilter() {
+        String json = "{\"meta\":{\"totalSentences\":3,\"videoCount\":3},\"videos\":["
+                + "{\"id\":\"v1\",\"title\":\"One\",\"channel\":\"TED\",\"level\":\"B1\",\"durationSec\":120,\"audioSource\":\"bilibili\",\"audioPlayable\":true,\"sections\":[]},"
+                + "{\"id\":\"v2\",\"title\":\"Two\",\"channel\":\"TED\",\"level\":\"A2\",\"durationSec\":150,\"audioSource\":\"youtube\",\"audioPlayable\":false,\"sections\":[]},"
+                + "{\"id\":\"v3\",\"title\":\"Three\",\"channel\":\"BBC Learning English\",\"level\":\"B1\",\"durationSec\":180,\"audioSource\":\"bilibili\",\"sections\":[]}"
+                + "]}";
+        Model.Corpus c = CorpusParser.parse(json);
+        assertEquals(3, c.videos.size());
+        assertTrue(c.videos.get(0).audioPlayable);
+        assertFalse(c.videos.get(1).audioPlayable);
+        // 旧服务端未下发 audioPlayable 时，audioSource=bilibili 兜底视为可播放
+        assertTrue("缺少 audioPlayable 字段时按 audioSource=bilibili 兜底", c.videos.get(2).audioPlayable);
+        assertEquals("youtube", c.videos.get(1).audioSource);
+        assertEquals(2, Shelf.playableCount(c));
+
+        List<Model.Video> all = Shelf.list(c, Shelf.ALL, Shelf.ALL, Shelf.ALL, Shelf.ALL, false);
+        assertEquals(3, all.size());
+        assertEquals(2, Shelf.list(c, Shelf.ALL, Shelf.ALL, Shelf.ALL, Shelf.ALL, true).size());
+        // 组合筛选：仅看可播放 + TED 频道 + B1 分级
+        List<Model.Video> tedB1 = Shelf.list(c, "TED", "B1", Shelf.ALL, Shelf.ALL, true);
+        assertEquals(1, tedB1.size());
+        assertEquals("v1", tedB1.get(0).id);
+        // 组合筛选：仅看可播放 + 无交集时长桶
+        assertEquals(0, Shelf.list(c, Shelf.ALL, Shelf.ALL, "20′+", Shelf.ALL, true).size());
+        // 5 参数旧接口保持默认不过滤音频
+        assertEquals(3, Shelf.list(c, Shelf.ALL, Shelf.ALL, Shelf.ALL, Shelf.ALL).size());
+    }
 }

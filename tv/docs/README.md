@@ -124,7 +124,7 @@ shadowing_tv/
     │   ├── res/values|drawable/
     │   └── src/core/...              纯 Java 核心库（含 ReviewQueue / Plan / ShadowScore / VoiceCommands）
     │   └── src/android/...           Android 层（ui / data / audio / MainActivity）
-    ├── tests/...                     JUnit 4 单元测试（JVM 上跑 core：49 项）
+    ├── tests/...                     JUnit 4 单元测试（JVM 上跑 core：50 项）
     ├── tools/
     │   ├── build_apk.sh              资源 → aapt2 link → javac → d8 → 包 dex → zipalign → apksigner
     │   ├── run_unit_tests.sh         JUnitCore DataTest PracticeTest ShadowScoreTest VoiceCommandsTest ReviewQueueTest PlanTest
@@ -140,7 +140,7 @@ shadowing_tv/
 
 | 层 | 模块 | 职责 | 依赖约束 |
 |---|---|---|---|
-| 核心领域层 `core` | `Json` `Model` `CorpusParser` `Deck` `WordResolver` `PracticeState` `LoopConfig` `Steps` `Progress` `ReviewQueue` `Plan` `VocabBook` `Shelf` `QuoteFinder` `AiTemplates` `Dates` `Fmt` `ShadowScore` `VoiceCommands` | 语料解析、词库、七步 / 快练状态机、复读配置、进度 / 复习队列 / 8 周计划 / 基线、AI 本地模板与分段、评分、语音指令解析 | 仅依赖 JDK，可在 JVM 直接单测（49 个用例） |
+| 核心领域层 `core` | `Json` `Model` `CorpusParser` `Deck` `WordResolver` `PracticeState` `LoopConfig` `Steps` `Progress` `ReviewQueue` `Plan` `VocabBook` `Shelf` `QuoteFinder` `AiTemplates` `Dates` `Fmt` `ShadowScore` `VoiceCommands` | 语料解析、词库、七步 / 快练状态机、复读配置、进度 / 复习队列 / 8 周计划 / 基线、AI 本地模板与分段、评分、语音指令解析 | 仅依赖 JDK，可在 JVM 直接单测（50 个用例） |
 | 数据层 `data` | `OnlineApi` `ThumbLoader` | 在线目录 / 全文 / 取流 / 健康检查 / `/api/ai` 请求、内存缓存、封面高清候选链与 LRU | 只依赖 `core` 与 `HttpURLConnection` |
 | 媒体层 `audio` | `StreamPlayer` `Recorder` | 在线音频流播放（异步准备 / seek / 倍速）、录音与 50 ms 能量包络 | `MediaPlayer` / `AudioRecord` |
 | 表现层 `ui` | `Theme` `Kit` `Node` `Pages` `ShadowView` | 1920×1080 绘制、焦点节点注册、滚动视口、帧循环、触摸命中 | 只读 `Ui` 状态，写操作全部回调 `Ui` |
@@ -174,8 +174,8 @@ cd shadowing_tv
 cd tv
 ./tools/build_apk.sh            # → dist/shadowing-tv.apk（295,521 字节）
 
-# 3) 单元测试（核心库 49 项）
-./tools/run_unit_tests.sh       # → OK (49 tests)
+# 3) 单元测试（核心库 50 项）
+./tools/run_unit_tests.sh       # → OK (50 tests)
 
 # 4) 实机端到端（Sony TV 已在 adb 中，地址 <TV_IP>:5555）
 python3 tools/e2e_tv.py         # → build/e2e/report.json（171 项断言 / 53 张截图，含 2 张降级场景）
@@ -214,6 +214,6 @@ adb -s <TV_IP>:5555 install -r dist/shadowing-tv.apk
 ## 8. 相关文档
 
 - [在线数据服务 API](API.md)（含 `POST /api/ai` 与 LLM 配置）
-- [测试与性能报告](TEST_REPORT.md)（v1.4.0 · 49 单测 + 服务端 764 门全量就绪 + 整句切分 A/B 评测；实机 e2e 待设备网络恢复后补跑）
+- [测试与性能报告](TEST_REPORT.md)（v1.4.0 · 50 单测 + 服务端 764 门全量就绪 + 整句切分 A/B 评测；实机 e2e 待设备网络恢复后补跑）
 - 实机截图：`docs/screenshots/`（53 张，1920×1080：e2e 步骤 01–51 + LLM 降级 52–53）
 - 原始结果：`docs/test-artifacts/report.json`、`summary.txt`、`e2e_final_run.log`、`llm_fallback_report.json`、`llm_fallback_run.log`

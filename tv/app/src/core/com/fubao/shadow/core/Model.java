@@ -76,9 +76,10 @@ public final class Model {
 
     public static final class Video {
         public final String id, videoId, title, titleFull, speaker, channel, duration, uploadDate, category,
-                level, topic, thumbnail, captionsKind, viewsLabel;
+                level, topic, thumbnail, captionsKind, viewsLabel, audioSource;
         public final int durationSec, totalSentences, totalSections, wpm;
         public final double longWordPct, avgWords;
+        public final boolean audioPlayable;
         public final String[] topics;
         public final Section[] sections;
         public final RestSection[] restSections;
@@ -88,6 +89,16 @@ public final class Model {
                      String level, int wpm, double longWordPct, double avgWords, String topic, String[] topics,
                      String thumbnail, String captionsKind, int totalSentences, int totalSections,
                      Section[] sections, RestSection[] restSections) {
+            this(id, videoId, title, titleFull, speaker, channel, duration, durationSec, viewsLabel, uploadDate,
+                    category, level, wpm, longWordPct, avgWords, topic, topics, thumbnail, captionsKind,
+                    totalSentences, totalSections, sections, restSections, "youtube", false);
+        }
+
+        public Video(String id, String videoId, String title, String titleFull, String speaker, String channel,
+                     String duration, int durationSec, String viewsLabel, String uploadDate, String category,
+                     String level, int wpm, double longWordPct, double avgWords, String topic, String[] topics,
+                     String thumbnail, String captionsKind, int totalSentences, int totalSections,
+                     Section[] sections, RestSection[] restSections, String audioSource, boolean audioPlayable) {
             this.id = id; this.videoId = videoId; this.title = title; this.titleFull = titleFull;
             this.speaker = speaker; this.channel = channel; this.duration = duration;
             this.durationSec = durationSec; this.viewsLabel = viewsLabel; this.uploadDate = uploadDate;
@@ -95,6 +106,8 @@ public final class Model {
             this.avgWords = avgWords; this.topic = topic; this.topics = topics; this.thumbnail = thumbnail;
             this.captionsKind = captionsKind; this.totalSentences = totalSentences;
             this.totalSections = totalSections; this.sections = sections; this.restSections = restSections;
+            this.audioSource = audioSource == null ? "youtube" : audioSource;
+            this.audioPlayable = audioPlayable;
         }
 
         public int previewSentences() {

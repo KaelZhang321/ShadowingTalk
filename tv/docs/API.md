@@ -91,7 +91,7 @@
 - `/api/stream/<id>` 立即返回 `source: "bilibili"`、`bvid`、`cached: false`、`bufferKB: 0`，**不启动 yt-dlp 预缓冲**；
 - `/api/audio/<id>` 调用 `api.bilibili.com/x/player/playurl?bvid=&cid=&qn=16&fnval=16` 取 DASH 音频直链，内存缓存并在到期前刷新，然后按客户端 `Range` 直连 B 站 CDN 透传（206 / `audio/mp4`，上游返回 `application/octet-stream` 时规范化为 `audio/mp4`）；403/401/404 时自动刷新直链重试一次；
 - 未映射课程仍走上述 YouTube 内存缓冲；启动与每 5 分钟探测 `youtubeReachable`，不可达时未映射课程在 1 ms 内返回 `502 {"error":"audio_unavailable"}`，避免 45 s 卡顿；
-- `/api/health` 新增 `biliMapped`、`youtubeReachable`、`audioMode`；`/api/catalog` 与 `/api/video/<id>` 新增 `audioSource`（`bilibili` / `youtube`）；
+- `/api/health` 新增 `biliMapped`、`youtubeReachable`、`audioMode`；`/api/catalog` 与 `/api/video/<id>` 新增 `audioSource`（`bilibili` / `youtube`）与 `audioPlayable`（布尔值，`audioSource=bilibili` 或当前服务器可达 YouTube 时为 `true`），`/api/catalog` 的 `meta.audioPlayableCount` 给出可播放总数；客户端据此提供「仅看可播放」筛选；
 - 环境变量：`BILI_MAP_JSON` 自定义映射路径，`BILI_DISABLED=1` 强制仅 YouTube。
 
 ## 6. `POST /api/ai`（v1.2.0 新增 · LLM 解析代理）

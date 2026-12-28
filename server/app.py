@@ -612,12 +612,16 @@ def stream_info(vid):
 
 # ---------------------------------------------------------------- HTTP
 
-def lite_video(v):
+def lite_video(v, yt_ok=None):
     """语料册条目：保留全部元数据与小节摘要，去掉句子正文等重字段。"""
     lite = {k: v[k] for k in v if k not in ('sections', 'chapters', 'restSections')}
     lite['sections'] = [{k: s[k] for k in s if k != 'sentences'} for s in v['sections']]
     lite['restSections'] = [{k: s[k] for k in s if k != 'sentences'} for s in v.get('restSections', [])]
-    lite['audioSource'] = 'bilibili' if v.get('id') in BILI_MAP else 'youtube'
+    is_bili = v.get('id') in BILI_MAP
+    if yt_ok is None:
+        yt_ok = check_youtube()
+    lite['audioSource'] = 'bilibili' if is_bili else 'youtube'
+    lite['audioPlayable'] = bool(is_bili or yt_ok)
     return lite
 
 
@@ -843,7 +847,9 @@ class Handler(BaseHTTPRequestHandler):
                         'skipped': [[k, v] for k, v in STATE['errors'].items()],
                         'online': True,
                     }
-                    self._send(200, {'meta': meta, 'videos': [lite_video(v) for v in vids]})
+                    yt_ok = check_youtube()
+                    meta['audioPlayableCount'] = sum(1 for v in vids if v.get('id') in BILI_MAP or yt_ok)
+                    self._send(200, {'meta': meta, 'videos': [lite_video(v, yt_ok) for v in vids]})
             elif path.startswith('/api/video/'):
                 vid = path[len('/api/video/'):]
                 if vid not in VIDEO_IDS:
@@ -856,6 +862,7 @@ class Handler(BaseHTTPRequestHandler):
                     v = dict(STATE['videos'][vid])
                     v['servedAt'] = datetime.now(TZ_CN).isoformat(timespec='seconds')
                     v['audioSource'] = 'bilibili' if vid in BILI_MAP else 'youtube'
+                    v['audioPlayable'] = bool(vid in BILI_MAP or check_youtube())
                     self._send(200, v)
             elif path.startswith('/api/stream/'):
                 vid = path[len('/api/stream/'):]

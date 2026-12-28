@@ -126,6 +126,7 @@ public final class Ui {
     public long aiRevealAt = 0;
     public boolean aiRevealed = false;
     public String shelfSrc = "全部", shelfLevel = "全部", shelfDur = "全部", shelfTopic = "全部";
+    public boolean shelfOnlyPlayable = false;          // 仅看可播放（音频源可用）课程，默认关闭
     public int wordsTab = 0;
     public int wordsItemsShown = 0;
     public boolean[] hardChecked = new boolean[0];
@@ -1198,14 +1199,14 @@ public final class Ui {
     public List<Model.Video> shelfVideos() {
         List<Model.Video> out = new ArrayList<Model.Video>();
         if (corpus == null) return out;
-        List<Model.Video> all = Shelf.list(corpus, shelfSrc, shelfLevel, shelfDur, shelfTopic);
+        List<Model.Video> all = Shelf.list(corpus, shelfSrc, shelfLevel, shelfDur, shelfTopic, shelfOnlyPlayable);
         for (Model.Video v : all) if (levelAllowsLevel(v.level)) out.add(v);
         return out;
     }
 
     public int shelfHiddenCount() {
         if (corpus == null || shelfShowAll || userLevel == 0) return 0;
-        List<Model.Video> all = Shelf.list(corpus, shelfSrc, shelfLevel, shelfDur, shelfTopic);
+        List<Model.Video> all = Shelf.list(corpus, shelfSrc, shelfLevel, shelfDur, shelfTopic, shelfOnlyPlayable);
         int h = 0;
         for (Model.Video v : all) if (!levelAllowsLevel(v.level)) h++;
         return h;
@@ -2621,6 +2622,7 @@ public final class Ui {
             }
             case "filterDur": shelfDur = e.data; pageScroll = 0; host.invalidate(); traceState(); break;
             case "filterTopic": shelfTopic = e.data; pageScroll = 0; host.invalidate(); traceState(); break;
+            case "filterAudio": shelfOnlyPlayable = Shelf.PLAYABLE.equals(e.data); pageScroll = 0; host.invalidate(); traceState(); break;
             case "levelTest": openLevelTest(); break;
             case "levelPick": pickLevel(parseInt(e.data, 1)); break;
             case "levelPlay": playLevelSentence(parseInt(e.data, 0)); break;
@@ -2799,7 +2801,8 @@ public final class Ui {
                     + " planWeek=" + progress.planWeek(todayDays()) + " todayMin=" + progress.todayMinutes(todayDays())
                     + " reviewN=" + progress.reviewCount() + " reviewDue=" + reviewDueCount();
             case "shelf": return "src=" + shelfSrc + " level=" + shelfLevel + " dur=" + shelfDur + " topic=" + shelfTopic
-                    + " count=" + shelfVideos().size() + " hidden=" + shelfHiddenCount() + " userLevel=" + userLevel + " shelfAll=" + shelfShowAll;
+                    + " count=" + shelfVideos().size() + " hidden=" + shelfHiddenCount() + " userLevel=" + userLevel + " shelfAll=" + shelfShowAll
+                    + " onlyPlayable=" + shelfOnlyPlayable + " playableTotal=" + (corpus != null ? Shelf.playableCount(corpus) : 0);
             case "video": return "segs=" + (curVideo == null ? 0 : curVideo.sections.length) + " rests=" + (curVideo == null ? 0 : curVideo.restSections.length)
                     + " secIdx=" + secIdx + " loaded=" + isVideoLoaded(curVideo);
             case "section": return "sec=" + secIdx + " sents=" + curSents.length + " ps=" + P.s;
