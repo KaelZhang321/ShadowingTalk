@@ -9,6 +9,19 @@ public enum IntervalModel {
     public static let minGapMs = 200
     public static let maxSubtitleDelayMs = 3000
 
+    /// 未解码本地 PCM 时的紧凑回退区间（严禁固定大尾垫，绝不越过下一句起点；B 严格排他）
+    public static func tightSentenceRange(for s: Sentence, delayMs: Int = 0, nextStartMs: Int? = nil) -> (startMs: Int, endMs: Int) {
+        let a = max(0, s.startMs + delayMs)
+        let b = max(a + 200, s.endMs + delayMs)
+        let start = max(0, a - 15)
+        var end = b + 15
+        if let na = nextStartMs, na > a + 300 {
+            end = min(end, na - 25)
+        }
+        end = max(end, start + 240)
+        return (start, end)
+    }
+
     public static func clampSubtitleDelay(_ ms: Int) -> Int {
         let clamped = max(-maxSubtitleDelayMs, min(maxSubtitleDelayMs, ms))
         return (clamped / 100) * 100

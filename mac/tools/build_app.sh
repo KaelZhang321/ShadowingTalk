@@ -28,12 +28,12 @@ done
 codesign --verify --verbose=2 "$APP_DIR"
 
 echo "[4/5] 生成 zip 与 DMG"
-ditto -c -k --sequesterRsrc --keepParent "$APP_DIR" "dist/ParrotShadowingMac-v1.3.0-macOS-arm64.zip"
+ditto -c -k --sequesterRsrc --keepParent "$APP_DIR" "dist/ParrotShadowingMac-v1.3.1-macOS-arm64.zip"
 STAGE="$(mktemp -d)/dmg"
 mkdir -p "$STAGE"
 cp -R "$APP_DIR" "$STAGE/"
 ln -s /Applications "$STAGE/Applications"
-hdiutil create -volname "鹦鹉跟读Mac" -srcfolder "$STAGE" -ov -format UDZO "dist/ParrotShadowingMac-v1.3.0-macOS-arm64.dmg" >/dev/null
+hdiutil create -volname "鹦鹉跟读Mac" -srcfolder "$STAGE" -ov -format UDZO "dist/ParrotShadowingMac-v1.3.1-macOS-arm64.dmg" >/dev/null
 rm -rf "$(dirname "$STAGE")"
 
 echo "[5/5] 产物信息"

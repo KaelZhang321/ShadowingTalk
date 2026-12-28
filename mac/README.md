@@ -2,19 +2,21 @@
 
 与「鹦鹉跟读 TV」同源的 **macOS 原生桌面客户端**：纯 **Swift + SwiftUI / AppKit + AVFoundation** 编写，不使用 Electron、WebView 网页套壳或 Python 打包。
 
-- 当前版本：**`1.3.0`**（`CFBundleVersion = 4`，`CFBundleIdentifier = com.fubao.shadow.mac`）
+- 当前版本：**`1.3.1`**（`CFBundleVersion = 5`，`CFBundleIdentifier = com.fubao.shadow.mac`）
 - 系统要求：**macOS 13.0+**，**Apple Silicon（arm64）**
 - 默认云端服务：`http://152.136.109.23:8765`（可在「设置与诊断」里改为自己的服务器地址并测试连通）
 - v1.1.0 在保留 v1.0 云端语料与七步跟读核心之上，吸收开源参考项目 [`TideSparrow/shadowing-english`](https://github.com/TideSparrow/shadowing-english)（MIT License）的 UI、布局、操作与功能理念，用原生 SwiftUI 重新设计实现，**不是搬运 Flutter 代码**。
 
 ## 下载与安装
 
-最新版 v1.3.0 发布在独立 GitHub Release **`mac-v1.3.0`**（与历史 TV 包、Mac 1.0.0 / 1.1.0 / 1.2.0 分开，互不覆盖）：
+最新版 v1.3.1 发布在独立 GitHub Release **`mac-v1.3.1`**（与历史 TV 包、Mac 1.0.0 / 1.1.0 / 1.2.0 / 1.3.0 分开，互不覆盖）：
 
-- `ParrotShadowingMac-v1.3.0-macOS-arm64.dmg`（推荐）：打开后把 `ParrotShadowingMac.app` 拖入 `Applications`。
-- `ParrotShadowingMac-v1.3.0-macOS-arm64.zip`：解压后把 App 拖入「应用程序」。
+- `ParrotShadowingMac-v1.3.1-macOS-arm64.dmg`（推荐）：打开后把 `ParrotShadowingMac.app` 拖入 `Applications`。
+  - SHA-256：`bb0cd195a00a8d9ab78f5b293b9cba906b5251cf4b60b9a93c6da0d50b3b085e`
+- `ParrotShadowingMac-v1.3.1-macOS-arm64.zip`：解压后把 App 拖入「应用程序」。
+  - SHA-256：`68a3e61b5127242f39343e7f3476d30b3cc90cc34fe45b3a06fe53cb15b14ade`
 
-> 历史版本保留位置：Mac 1.2.0 在 `mac-v1.2.0`，Mac 1.1.0 在 `mac-v1.1.0`，Mac 1.0.0 在原 Release `v1.4.0` 资产中。
+> 历史版本保留位置：Mac 1.3.0 在 `mac-v1.3.0`，Mac 1.2.0 在 `mac-v1.2.0`，Mac 1.1.0 在 `mac-v1.1.0`，Mac 1.0.0 在原 Release `v1.4.0` 资产中。
 
 > **首次打开提示**：当前安装包使用本机 ad-hoc 签名（`codesign -s -`），未购买 Apple Developer 证书做公证。macOS Gatekeeper 首次可能提示「无法验证开发者」。处理方式：在 Finder 中**右键 App → 打开**，或执行：
 >
@@ -24,7 +26,30 @@
 >
 > 应用不打包在沙盒内（保留本地文件读写与局域网/公网 HTTP 明文访问能力）。学习数据保存在 `~/Library/Application Support/ParrotShadowing/`，录音保存在其下 `recordings/`，课程音频缓存保存在 `~/Library/Caches/ParrotShadowing/`。麦克风权限与「语音识别」权限首次跟读词级匹配时由系统弹窗申请（也可只用波形对照与节奏评分）。
 
+## v1.3.1：句尾零多余——声学波谷切句与采样级物理精剪
+
+针对用户反馈「每句话截取结尾总多出一点音频（下一句首词、观众笑声或拖尾）」，本版对真实本地音频与原始字幕 json3 逐帧核查后定位三大根因并根治：
+
+### 1. 根因（有源码与实测数据支撑）
+1. **客户端固定强加 `+380ms` 尾垫与 `-220ms` 头垫**：`PracticeSession` 旧 `leadMs=220 / tailMs=380` 叠加在所有单句播放路径上（七步、重听、自由精听、断点续播）。
+2. **语料 `endMs` 被服务端强制与下一句 `startMs` 首尾相接**：`fetch_youtube_corpus.py` 把相邻句 `out[-1].endMs` 压成 `min(endMs, next.startMs)`，导致大量相邻句 `endMs == next.startMs`（`gapNext = 0ms`）。实测 `5MgBikgcWnY` 前 14 句的 `+380ms` 尾垫区间里，**发声活跃帧占比达 29%–76%**，峰值 -11.5 ~ -22 dB——播出来的就是下一句话的开头。
+3. **非语音事件被 `clean_text` 从字幕里剔除**：如 Ken Robinson 演讲 `iG9CE55wbtY` 中 `(Audience) Good.`、`(Laughter)` 被清洗掉，字幕时间轴上看不见它们。`"In fact, I'm leaving."` 在 **37.23s** 就接观众笑声，旧版放到 `endMs+380 = 37.625s` 必然播进笑声。
+4. **仅靠主线程 40ms 周期定时器检查 `now >= end` 再 `pause()`**：主线程繁忙时 overshoot 50–150ms，再叠加硬件输出缓冲延迟，进一步漏出下一句起音。
+
+### 2. 解决方案（双保险 + 播放器精确停）
+- **局部波谷极小点声学切句（`SentenceBoundaryRefiner`，纯 Swift 信号处理）**：10ms 跳距 / 25ms RMS 窗 + 3 点功率平滑；自适应噪声底（全窗 dB 12 分位）与说话能量（句内 85 分位）；检测能量曲线的显著局部极小点（波谷底，谷深 ≥2dB 或近噪声底），结合词数预期时长与距离代价打分选 `cutB`（波谷后 10ms）与 `cutA`（句首前波谷）；首尾各做 **4ms 线性微淡化** 防切点咔哒声。不依赖固定阈值切死缝宽，因此「末词后仅 40ms 窄缝紧跟响亮笑声」也能准确切在缝底，既不吞末词也不进笑声。
+- **物理精剪成独立 WAV 片段再播放（`SentenceClipBuilder` + `prepareAndPlayClip`）**：本机已缓存 `.m4a` 时，用 `AVAssetReader` 解码句界附近窗口（`[a-1700, b+1600]`ms）到 16kHz 单声道 PCM，按 `[cutA, cutB)` **只保留该段采样写出独立 WAV 文件**（带内存 + 磁盘双层缓存、并发任务合并、LRU 保留 500 条，预取下一句实现零等待切换）。播放这个 WAV 时**文件末尾就是最后一个采样**，从物理层 100% 杜绝了切点之后的任何下一句词或笑声，不受主线程卡顿影响。
+- **接入所有单句场景**：七步全部自动遍与重听、单练难点链、先听原声后跟读、自由精听点句即播、单句循环（直接循环精剪片段本身）、连续通读自动接下一句（预取下一句）、暂停断点续播（直接对精剪 WAV `fromOffsetMs` 续播）、右侧逐句「试听原声」、跟读对照台参考原声抽取与「导出本句 `.m4a`」全部使用精修后的区间。
+- **未缓存到本机的首遍流式兜底**：移除全部固定 `leadMs/tailMs` 大垫，改用 `IntervalModel.tightSentenceRange`（仅 `-15ms` 预卷 / `+15ms` 余量，且受 `nextStartMs - 25ms` 硬上限保护）；`SegmentPlayer` 升级为 `AVPlayerItem.forwardPlaybackEndTime`（渲染线程精确停）+ `addBoundaryTimeObserver` + `AVPlayerItemDidPlayToEndTime` 三重精确停播，周期观察者缩至 20ms 只刷新 UI 进度并做 3ms 阈值兜底。`fineSeek` 在精剪 WAV 装载时自动切回完整原声 URL 避免跨句跳转失灵。
+- **顺带补齐**：`SpeechTranscriber` 补上 v1.3.0 注释承诺但漏设的 `requiresOnDeviceRecognition`（端侧优先、无结果自动回退非强制端侧重试一次）。
+
+### 3. 诚实边界
+- 物理采样级零越界以**课程音频已缓存到本机**为前提；首次播放尚未下载完的极短窗口内走「零尾垫紧凑区间 + `forwardPlaybackEndTime`」流式回退，一旦本机音频就绪立即全部切到物理精剪 WAV。
+- 切句边界基于声学能量波谷与字幕近似时间，`words[].t` 词首时间戳漂移不影响端点；导出为 `.m4a` 时 AAC 容器帧对齐可能带约几十毫秒编码 priming 余量，正常 App 内播放用的是 WAV 精剪片段（采样级精确）。
+- 区间泛听（无逐句字幕的 `restSections`）与多句 AB 区间循环是用户/小节明确指定的连续区间，不属于「单句切句」，保持原区间定义不变。
+
 ## v1.3.0：区间定义、片段截取、学习模式与跟读闭环整合优化
+
 
 本版基于参考项目 `TideSparrow/shadowing-english` 的**源码逐行核查**（MIT License），针对「学习的视频如何定义区间、如何截取、学习模式怎么组织、跟读怎么练与反馈」四个维度做机制整合，而不只是改 UI。
 
@@ -171,13 +196,15 @@ mac/
 │   │   ├── ShadowScore.swift            # 50ms 包络五维节奏评分算法
 │   │   ├── Deck.swift                   # Anki 词库、词形还原、本地 AI 模板与 LLM 分段
 │   │   ├── Workbench.swift              # v1.1/v1.3：偏好(含字幕偏移/连续通读)、短语本、录音历史、三卡精讲与导出编码
-│   │   ├── IntervalModel.swift          # v1.3：半开毫秒区间、重叠推导、选句状态机、手柄边界与预览点
+│   │   ├── IntervalModel.swift          # v1.3/v1.3.1：半开毫秒区间、重叠推导、选句状态机、tightSentenceRange 零尾垫回退
+│   │   ├── SentenceBoundaryRefiner.swift # v1.3.1：局部波谷极小点声学切句 + 4ms 微淡化（纯逻辑可单测）
 │   │   ├── PronunciationSupport.swift   # v1.3：去头静音、192 桶波形、WAV 编解码、词对齐 DP 与发音要领库
 │   │   ├── Growth.swift                 # v1.1：每日封顶 XP、十级称号与成就徽章
 │   │   └── Resources/anki_deck.json     # 内置 721 词条（与 TV assets 一致）
 │   └── ShadowMac/                       # 原生 GUI 可执行程序
 │       ├── AudioEngine.swift            # SegmentPlayer(AVPlayer 区间连续循环) / MicRecorder / 指定片段播放器
 │       ├── ClipExtractor.swift          # v1.3：AVAssetReader 抽 16k 单声道 WAV + AVAssetExportSession 导出 m4a
+│       ├── SentenceClipBuilder.swift    # v1.3.1：把精修 [cutA, cutB) 物理写成独立 WAV（缓存+预取+并发合并）
 │       ├── SpeechTranscriber.swift      # v1.3：SFSpeechRecognizer 本机词识别（优先端侧、22s 超时保护）
 │       ├── ShadowCompareEngine.swift    # v1.3：原声与录音去头静音波形 + 词匹配并行构建
 │       ├── PracticeSession.swift        # 双模式会话编排、AB 循环、短语、精讲生成与缓存
@@ -186,10 +213,10 @@ mac/
 │       ├── Views/                       # RootView、PracticeView、ABTimelineView、TranscriptPanel、
 │       │                                # LessonViews、PhrasesView、WordCardView、VocabAndSettingsViews 等原生视图
 │       ├── SelfCheck.swift              # --selfcheck 云端/播放器/循环/精讲/短语/导出全链路自检
-│       └── UISnapshot.swift             # --ui-snapshot 18 屏真实窗口渲染与功能冒烟断言
-├── Tests/ShadowCoreTests/               # CoreTests(7) + WorkbenchTests(5) + IntervalAndPronunciation(12) = 24 项 XCTest
+│       └── UISnapshot.swift             # --ui-snapshot 19 屏真实窗口渲染与功能冒烟断言
+├── Tests/ShadowCoreTests/               # CoreTests(7) + Workbench(5) + IntervalAndPronunciation(12) + SentenceBoundary(7) = 31 项 XCTest
 ├── THIRD_PARTY_NOTICES.md               # TideSparrow/shadowing-english MIT 许可证声明
-└── tools/build_app.sh                   # 单测 → Release → .app → 签名 → v1.3.0 zip + dmg
+└── tools/build_app.sh                   # 单测 → Release → .app → 签名 → v1.3.1 zip + dmg
 ```
 
 持久化文件（均在 `~/Library/Application Support/ParrotShadowing/`）：`progress.json`、`review.json`、`vocab.json`、`phrases.json`、`lessons.json`、`attempts.json`、`prefs.json`、`growth.json`。录音文件存于同目录 `recordings/`。测试模式（`--selfcheck` / `--ui-snapshot`）会把数据目录和录音目录都重定向到 `/tmp/parrot_shadow_test_support` 并在退出时清理，不触碰真实用户数据。
@@ -202,7 +229,7 @@ mac/
 # 单测（外层沙箱环境中需加 --disable-sandbox；本机终端直接运行可省略）
 swift test --disable-sandbox
 
-# 完整构建 + 打包 dist/ParrotShadowingMac.app、v1.3.0 zip、dmg（不会删除本地旧版安装包）
+# 完整构建 + 打包 dist/ParrotShadowingMac.app、v1.3.1 zip、dmg（不会删除本地旧版安装包）
 ./tools/build_app.sh
 ```
 
@@ -220,7 +247,16 @@ APP=dist/ParrotShadowingMac.app/Contents/MacOS/ParrotShadowingMac
 "$APP" --ui-snapshot
 ```
 
-## 实测验证结论（v1.3.0）
+## 实测验证结论（v1.3.1）
+
+- **单元测试**：**31/31 通过**（原 24 项 + 新增 `SentenceBoundaryTests` 7 项：下一句紧贴时端点落在波谷、末词后 40ms 窄缝紧跟响亮笑声不吞尾也不越界、宽静音谷不误延、起点排除前句尾音、静音/超短输入安全回退、4ms 微淡化只改首尾、`tightSentenceRange` 无固定 padding）。Release 编译 **0 error / 0 warning**。
+- **包内 `--selfcheck`：PASS**（退出码 0，`docs/test-artifacts/selfcheck_v1.3.1.log`）。新增两项针对切句与精剪片段播放器的实测断言全过：
+  - 真实演讲首句 `"How are you?"` 物理精剪 WAV：切点 `[28427, 29532)`ms（`refined=true`，精确收在观众喊 "Good!" 之前的 29.532s 波谷），16kHz 采样数 17,680 与预期完全相等，末 20ms 能量 -24.4dB（低于峰值 -13.9dB 超 10dB）；
+  - `prepareAndPlayClip` 播该 1105ms 片段，`endAbs=29532ms` 与 `cutEnd=29532ms` 毫秒级对齐，`onEnd` 正常触发一次且停播。原有 repeatRange 循环 2 轮、16k 抽取与 `.m4a` 导出断言亦全部 PASS。
+- **包内 `--ui-snapshot`：PASS**（退出码 0，`docs/test-artifacts/ui_snapshot_v1.3.1.log`）。**19 张**截图 SHA-256 全唯一（`UNIQUE_HASHES=19`），`PAUSE_OK=true`（验证异步精剪期间点暂停不会延迟响起），13 项 `UI_FUNC_CHECK` 全 PASS（真实 AB 循环 `iterations=2`）。截图已归档到 [`docs/screenshots-v1.3/`](docs/screenshots-v1.3/) 并抽样目检确认排版正常；测试目录全部隔离在 `/tmp`。
+- **本机安装**：`v1.3.1 (5)` 已替换安装到 `/Applications/ParrotShadowingMac.app`，通过 `codesign --verify --deep --strict` 并启动运行。
+
+## 历史实测记录（v1.3.0）
 
 - **单元测试**：**24/24 通过**（CoreTests 7 + WorkbenchTests 5 + 新增 IntervalAndPronunciationTests 12，覆盖半开区间重叠/B 排他、乱序句选与四态标签、循环外退出与区间内保留、手柄最小间距与预览点、字幕偏移钳制、去头静音 40ms pre-roll 不裁弱起音、内部停顿保留、WAV 编解码往返与重采样、词对齐漏读/近似/多读/大小写撇号归一、发音建议与语料音变联动、旧 `prefs.json` 向后兼容解码）。Release 编译 **0 error / 0 warning**。
 - **包内 `--selfcheck`：PASS**（退出码 0，`docs/test-artifacts/selfcheck_v1.3.0.log`）。除原有云端 764 门课程、缓存、AVPlayer seek/解码与 repeatRange 循环外，新增两项真实物理截取检查通过：

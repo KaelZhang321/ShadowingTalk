@@ -21,7 +21,8 @@ struct ShadowCompareData {
 
 enum ShadowCompareEngine {
     static func build(s: Sentence, rec: MicRecorder.RecordingResult, score: ShadowScore.Result,
-                      localAudio: URL?, delayMs: Int, cacheKey: String) async -> ShadowCompareData {
+                      localAudio: URL?, delayMs: Int, cacheKey: String,
+                      refRangeOverride: (startMs: Int, endMs: Int)? = nil) async -> ShadowCompareData {
         // 1) 录音 WAV 读取与去头静音
         var recWave: [Double] = []
         var recAlignedDurMs = rec.durMs
@@ -40,10 +41,11 @@ enum ShadowCompareEngine {
         // 2) 并行提取本地原声区间（若已缓存本地 m4a）与执行本机语音识别
         async let refTask: ExtractedAudio? = {
             guard let localAudio else { return nil }
+            let rs = refRangeOverride?.startMs ?? max(0, s.startMs + delayMs)
+            let re = refRangeOverride?.endMs ?? max(1, s.endMs + delayMs)
+            let ck = refRangeOverride != nil ? "\(cacheKey)_ac_\(rs)_\(re)" : cacheKey
             return try? await ClipExtractor.extract16kMono(source: localAudio,
-                                                           startMs: max(0, s.startMs + delayMs),
-                                                           endMs: max(1, s.endMs + delayMs),
-                                                           cacheKey: cacheKey)
+                                                           startMs: rs, endMs: re, cacheKey: ck)
         }()
         async let asrTask: (tokens: [RecognizedToken], statusText: String) = {
             guard !rec.path.isEmpty, rec.durMs >= 300 else {

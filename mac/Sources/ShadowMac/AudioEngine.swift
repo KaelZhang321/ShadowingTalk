@@ -2,7 +2,11 @@ import Foundation
 import AVFoundation
 import ShadowCore
 
-/// 基于 AVPlayer 的句段在线流播放器（云端 /api/audio 支持 HTTP Range，直接边下边播 + 精确 seek）。
+/// 基于 AVPlayer 的精确区间播放器：
+/// - 支持全文件流式区间（prepareAndPlay）与「已按采样精剪的本地 WAV 片段」播放（prepareAndPlayClip）；
+/// - 本地精剪 WAV 的末尾就是最后一个采样，物理上不可能播出切点之外的任何下一句音频；
+/// - 非循环区间使用 AVPlayerItem.forwardPlaybackEndTime（渲染线程精确停）+ 边界时间观察者 + DidPlayToEndTime 三重保障，
+///   周期观察者只负责 UI 进度刷新与极小阈值兜底，不再因 40ms 定时器延迟多放尾音。
 @MainActor
 final class SegmentPlayer: ObservableObject {
     @Published private(set) var isPlaying = false
@@ -16,17 +20,21 @@ final class SegmentPlayer: ObservableObject {
 
     private var player: AVPlayer?
     private var timeObserver: Any?
-    private var segStartSec: Double = 0
-    private var segEndSec: Double = 0
+    private var boundaryObserver: Any?
+    private var endNotification: NSObjectProtocol?
+    private weak var observerHost: AVPlayer?
+    private var segStartSec: Double = 0 // 媒体时间轴上的区间起点
+    private var segEndSec: Double = 0   // 媒体时间轴上的区间终点
+    private var absOriginSec: Double = 0 // 媒体 segStartSec 对应的绝对音频时间轴秒数
     private var rate: Float = 1.0
     private var muted = false
     private var lapToken = 0
     private var repeatRange = false
     private var loopGap = false
     private var onEnd: (() -> Void)?
-    private var preparedUrlString: String?
+    private(set) var preparedUrlString: String?
 
-
+    /// 在全文件 URL 上播放绝对毫秒区间 [startMs, endMs)
     func prepareAndPlay(url: URL, startMs: Int, endMs: Int, speed: Float, repeatRange: Bool = false, completion: @escaping () -> Void) {
         loadError = ""
         let key = url.absoluteString
@@ -45,12 +53,12 @@ final class SegmentPlayer: ObservableObject {
             let p = AVPlayer(playerItem: item)
             p.isMuted = muted
             player = p
-            attachObserver(p)
-            Task {
+            attachObserver(p, item: item)
+            Task { [weak self] in
                 do {
                     let dur = try await asset.load(.duration)
                     let sec = CMTimeGetSeconds(dur)
-                    guard token == self.lapToken else { return }
+                    guard let self, token == self.lapToken else { return }
                     if !sec.isFinite || sec <= 0 {
                         self.isPreparing = false
                         self.loadError = "音频流无法解析（服务端可能正在拉流或上游不可用），请稍后重试"
@@ -58,15 +66,64 @@ final class SegmentPlayer: ObservableObject {
                     }
                     self.durationSec = sec
                     self.isPreparing = false
-                    self.seekAndPlay(p, startMs: startMs, endMs: endMs, speed: speed, onEnd: completion)
+                    let origin = Double(startMs) / 1000.0
+                    self.seekAndPlay(p, startMs: startMs, endMs: endMs, speed: speed,
+                                     absOriginSec: origin, mediaStartSec: origin, onEnd: completion)
                 } catch {
-                    guard token == self.lapToken else { return }
+                    guard let self, token == self.lapToken else { return }
                     self.isPreparing = false
                     self.loadError = "音频加载失败：\(error.localizedDescription)"
                 }
             }
         } else if let p = player {
-            seekAndPlay(p, startMs: startMs, endMs: endMs, speed: speed, onEnd: completion)
+            let origin = Double(startMs) / 1000.0
+            seekAndPlay(p, startMs: startMs, endMs: endMs, speed: speed,
+                        absOriginSec: origin, mediaStartSec: origin, onEnd: completion)
+        }
+    }
+
+    /// 播放「已物理精剪到 [cutStartMs, cutEndMs)」的本地 WAV 片段：媒体时间 0 对应绝对时间轴 cutStartMs。
+    /// 片段文件本身不包含区间外采样，因此 100% 不会播出切点外的下一句词或笑声。
+    func prepareAndPlayClip(url: URL, cutStartMs: Int, cutEndMs: Int, speed: Float,
+                            repeatRange: Bool = false, fromOffsetMs: Int = 0, completion: @escaping () -> Void) {
+        guard cutEndMs > cutStartMs else { return }
+        loadError = ""
+        let key = url.absoluteString
+        lapToken += 1
+        let token = lapToken
+        self.repeatRange = repeatRange
+        loopGap = false
+        loopIteration = 0
+        let durSec = Double(cutEndMs - cutStartMs) / 1000.0
+        let origin = Double(cutStartMs) / 1000.0 // 媒体 0 秒对应的绝对时间轴秒数
+
+        if player == nil || preparedUrlString != key {
+            isPreparing = true
+            preparedUrlString = key
+            let asset = AVURLAsset(url: url)
+            let item = AVPlayerItem(asset: asset)
+            item.audioTimePitchAlgorithm = .timeDomain
+            let p = AVPlayer(playerItem: item)
+            p.isMuted = muted
+            player = p
+            attachObserver(p, item: item)
+            Task { [weak self] in
+                let sec = (try? await asset.load(.duration)).flatMap { CMTimeGetSeconds($0) } ?? durSec
+                guard let self, token == self.lapToken else { return }
+                self.durationSec = sec > 0 && sec.isFinite ? sec : durSec
+                self.isPreparing = false
+                let realDurMs = (self.durationSec > 0 ? min(durSec, self.durationSec + 0.005) : durSec) * 1000.0
+                let off = min(max(0, fromOffsetMs), max(0, Int(realDurMs.rounded()) - 60))
+                let mediaStartSec = Double(off) / 1000.0
+                let endMs = Int(realDurMs.rounded())
+                self.seekAndPlay(p, startMs: off, endMs: max(off + 50, endMs), speed: speed,
+                                 absOriginSec: origin + mediaStartSec, mediaStartSec: mediaStartSec, onEnd: completion)
+            }
+        } else if let p = player {
+            let off = min(max(0, fromOffsetMs), max(0, Int((durSec * 1000.0).rounded()) - 60))
+            let mediaStartSec = Double(off) / 1000.0
+            seekAndPlay(p, startMs: off, endMs: max(off + 50, Int((durSec * 1000.0).rounded())), speed: speed,
+                        absOriginSec: origin + mediaStartSec, mediaStartSec: mediaStartSec, onEnd: completion)
         }
     }
 
@@ -75,19 +132,22 @@ final class SegmentPlayer: ObservableObject {
         player?.isMuted = m
     }
 
-    private func seekAndPlay(_ p: AVPlayer, startMs: Int, endMs: Int, speed: Float, onEnd: @escaping () -> Void) {
+    private func seekAndPlay(_ p: AVPlayer, startMs: Int, endMs: Int, speed: Float,
+                             absOriginSec: Double, mediaStartSec: Double, onEnd: @escaping () -> Void) {
         lapToken += 1
         let token = lapToken
-        segStartSec = Double(startMs) / 1000.0
-        segEndSec = Double(endMs) / 1000.0
+        segStartSec = mediaStartSec
+        segEndSec = max(mediaStartSec + 0.05, Double(endMs - startMs) / 1000.0 + mediaStartSec)
+        self.absOriginSec = absOriginSec
         rate = speed
         self.onEnd = onEnd
         positionMs = 0
-        currentAbsMs = Double(startMs)
+        currentAbsMs = absOriginSec * 1000.0
         isSeeking = true
         loopGap = false
         p.pause()
-        let t = CMTime(seconds: segStartSec, preferredTimescale: 600)
+        applyEndControls(to: p)
+        let t = CMTime(seconds: mediaStartSec, preferredTimescale: 60_000)
         p.seek(to: t, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] ok in
             Task { @MainActor [weak self] in
                 guard let self, token == self.lapToken else { return }
@@ -103,20 +163,53 @@ final class SegmentPlayer: ObservableObject {
         }
     }
 
-    /// 在已加载音频内精确跳转（保持循环区间或仅定位单点）。若目标超出当前播放区间，同时把区间终点延伸到文件尾。
+    private func absToMediaSec(_ absMs: Double) -> Double {
+        segStartSec + (absMs / 1000.0 - absOriginSec)
+    }
+
+    private func applyEndControls(to p: AVPlayer) {
+        if let item = p.currentItem {
+            if repeatRange {
+                item.forwardPlaybackEndTime = .invalid
+            } else {
+                item.forwardPlaybackEndTime = CMTime(seconds: segEndSec, preferredTimescale: 60_000)
+            }
+        }
+        scheduleBoundaryObserver(p)
+    }
+
+    private func scheduleBoundaryObserver(_ p: AVPlayer) {
+        if let b = boundaryObserver { p.removeTimeObserver(b); boundaryObserver = nil }
+        let endSec = segEndSec
+        let tok = lapToken
+        boundaryObserver = p.addBoundaryTimeObserver(
+            forTimes: [NSValue(time: CMTime(seconds: endSec, preferredTimescale: 60_000))],
+            queue: .main
+        ) { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, tok == self.lapToken else { return }
+                self.handleRangeReachedEnd()
+            }
+        }
+    }
+
+    /// 在已加载音频内精确跳转。ms 为绝对音频时间轴毫秒。
     func seek(toAbsMs ms: Int, endMs: Int? = nil) {
         guard let p = player else { return }
         lapToken += 1
         let token = lapToken
-        if let endMs { segEndSec = Double(endMs) / 1000.0 }
-        let targetSec = max(0, Double(ms) / 1000.0)
+        if let endMs {
+            segEndSec = max(segStartSec + 0.05, absToMediaSec(Double(endMs)))
+        }
+        let targetMediaSec = max(0, absToMediaSec(Double(ms)))
         let wasPlaying = isPlaying
-        currentAbsMs = targetSec * 1000.0
-        positionMs = max(0, (targetSec - segStartSec) * 1000.0)
+        currentAbsMs = Double(ms)
+        positionMs = max(0, (targetMediaSec - segStartSec) * 1000.0)
         loopGap = false
         isSeeking = true
         p.pause()
-        let t = CMTime(seconds: targetSec, preferredTimescale: 600)
+        applyEndControls(to: p)
+        let t = CMTime(seconds: targetMediaSec, preferredTimescale: 60_000)
         p.seek(to: t, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] ok in
             Task { @MainActor [weak self] in
                 guard let self, token == self.lapToken else { return }
@@ -135,6 +228,7 @@ final class SegmentPlayer: ObservableObject {
     func resume() {
         guard let p = player, !isSeeking else { return }
         isPlaying = true
+        applyEndControls(to: p)
         p.defaultRate = rate
         p.play()
     }
@@ -154,6 +248,7 @@ final class SegmentPlayer: ObservableObject {
 
     func stopRepeat() {
         repeatRange = false
+        if let p = player { applyEndControls(to: p) }
     }
 
     func stop() {
@@ -165,6 +260,7 @@ final class SegmentPlayer: ObservableObject {
         isPreparing = false
         isSeeking = false
         onEnd = nil
+        if let item = player?.currentItem { item.forwardPlaybackEndTime = .invalid }
     }
 
     func releaseAll() {
@@ -177,13 +273,27 @@ final class SegmentPlayer: ObservableObject {
     }
 
     private func stopObserver() {
-        if let obs = timeObserver, let p = player { p.removeTimeObserver(obs) }
+        let host = observerHost ?? player
+        if let obs = timeObserver, let host { host.removeTimeObserver(obs) }
         timeObserver = nil
+        if let b = boundaryObserver, let host { host.removeTimeObserver(b) }
+        boundaryObserver = nil
+        if let n = endNotification { NotificationCenter.default.removeObserver(n); endNotification = nil }
+        observerHost = nil
     }
 
-    private func attachObserver(_ p: AVPlayer) {
+    private func attachObserver(_ p: AVPlayer, item: AVPlayerItem) {
         stopObserver()
-        let interval = CMTime(seconds: 0.04, preferredTimescale: 600)
+        observerHost = p
+        endNotification = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, !self.isSeeking, !self.loopGap else { return }
+                self.handleRangeReachedEnd()
+            }
+        }
+        let interval = CMTime(seconds: 0.02, preferredTimescale: 600)
         timeObserver = p.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
             let now = CMTimeGetSeconds(time)
             guard now.isFinite else { return }
@@ -191,34 +301,44 @@ final class SegmentPlayer: ObservableObject {
                 guard let self, !self.isSeeking, !self.loopGap else { return }
                 let rel = (now - self.segStartSec) * 1000.0
                 self.positionMs = max(0, rel)
-                self.currentAbsMs = now * 1000.0
-                if self.isPlaying && self.segEndSec > self.segStartSec && now >= self.segEndSec - 0.04 {
-                    if self.repeatRange {
-                        // AB / 单句连续循环：短暂停顿后精确回到区间起点，保持 isPlaying 状态不打断
-                        self.loopIteration += 1
-                        self.loopGap = true
-                        self.isSeeking = true
-                        self.player?.pause()
-                        self.positionMs = (self.segEndSec - self.segStartSec) * 1000
-                        let tok = self.lapToken
-                        let startMs = Int((self.segStartSec * 1000).rounded())
-                        let endMs = Int((self.segEndSec * 1000).rounded())
-                        let spd = self.rate
-                        Task { @MainActor [weak self] in
-                            try? await Task.sleep(nanoseconds: 360_000_000)
-                            guard let self, !Task.isCancelled, tok == self.lapToken, self.repeatRange, let p = self.player else { return }
-                            self.seekAndPlay(p, startMs: startMs, endMs: endMs, speed: spd, onEnd: {})
-                        }
-                    } else {
-                        self.player?.pause()
-                        self.isPlaying = false
-                        self.positionMs = (self.segEndSec - self.segStartSec) * 1000
-                        let cb = self.onEnd
-                        self.onEnd = nil
-                        cb?()
-                    }
+                self.currentAbsMs = (self.absOriginSec + (now - self.segStartSec)) * 1000.0
+                // 兜底检查：forwardPlaybackEndTime 与边界观察者正常时不会走到这里
+                if self.isPlaying && self.segEndSec > self.segStartSec && now >= self.segEndSec - 0.003 {
+                    self.handleRangeReachedEnd()
                 }
             }
+        }
+    }
+
+    private func handleRangeReachedEnd() {
+        guard isPlaying || repeatRange else { return }
+        guard !isSeeking, !loopGap else { return }
+        if repeatRange {
+            loopIteration += 1
+            loopGap = true
+            isSeeking = true
+            player?.pause()
+            positionMs = (segEndSec - segStartSec) * 1000
+            let tok = lapToken
+            let mediaStartMs = Int((segStartSec * 1000.0).rounded())
+            let mediaEndMs = Int((segEndSec * 1000.0).rounded())
+            let spd = rate
+            let origin = absOriginSec
+            let cb = onEnd
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 300_000_000)
+                guard let self, !Task.isCancelled, tok == self.lapToken, self.repeatRange, let p = self.player else { return }
+                self.seekAndPlay(p, startMs: mediaStartMs, endMs: mediaEndMs, speed: spd,
+                                 absOriginSec: origin, mediaStartSec: Double(mediaStartMs) / 1000.0, onEnd: cb ?? {})
+            }
+        } else {
+            player?.pause()
+            isPlaying = false
+            positionMs = (segEndSec - segStartSec) * 1000
+            currentAbsMs = (absOriginSec + (segEndSec - segStartSec)) * 1000.0
+            let cb = onEnd
+            onEnd = nil
+            cb?()
         }
     }
 }

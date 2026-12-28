@@ -5,7 +5,6 @@ import ShadowCore
 
 @MainActor
 final class PracticeSession: ObservableObject {
-    static let leadMs = 220, tailMs = 380
 
     let id = UUID()
     unowned let app: AppState
@@ -91,6 +90,9 @@ final class PracticeSession: ObservableObject {
 
     private var scheduleTask: Task<Void, Never>?
     private var epoch = 0
+    private var sentencePlayToken = 0
+    private var previewToken = 0
+    private var currentExactClip: ExactSentenceClip?
     private var replayOnce = false
     private var shadowPending = false
     private var hardChain: [Int] = []
@@ -159,6 +161,7 @@ final class PracticeSession: ObservableObject {
     }
 
     func stopAll() {
+        epoch += 1; sentencePlayToken += 1; previewToken += 1
         scheduleTask?.cancel(); scheduleTask = nil
         focusTimer?.invalidate(); focusTimer = nil
         abLoopOn = false; abExplicitFirst = nil; abExplicitLast = nil
@@ -296,18 +299,94 @@ final class PracticeSession: ObservableObject {
         return proxyPath.isEmpty ? nil : app.audioProxyURL(proxyPath)
     }
 
-    private func playRange(startMs: Int, endMs: Int, onEnd: @escaping () -> Void) {
+    // MARK: - 精确单句切句播放（声学波谷边界 + 物理精剪 WAV + 零尾垫流式兜底）
+
+    private func nextSentenceStartMs(forIndex idx: Int?) -> Int? {
+        guard let idx, sentences.indices.contains(idx + 1) else { return nil }
+        let baseA = sentences[idx].startMs + subtitleDelayMs
+        let na = sentences[idx + 1].startMs + subtitleDelayMs
+        return na > baseA + 400 ? na : nil
+    }
+
+    private func tightRange(for s: Sentence, idx: Int?) -> (startMs: Int, endMs: Int) {
+        IntervalModel.tightSentenceRange(for: s, delayMs: subtitleDelayMs, nextStartMs: nextSentenceStartMs(forIndex: idx))
+    }
+
+    /// 预取相邻句的精剪 WAV：首遍缓存后或连续通读时，切句零等待。
+    private func prefetchSentenceClip(at idx: Int) {
+        guard (0..<sentences.count).contains(idx), let local = localAudioURL ?? localCacheHit() else { return }
+        let s = sentences[idx]
+        let a = max(0, s.startMs + subtitleDelayMs), b = max(a + 200, s.endMs + subtitleDelayMs)
+        let na = nextSentenceStartMs(forIndex: idx)
+        let wc = max(1, s.text.split(whereSeparator: { $0.isWhitespace }).count)
+        Task.detached(priority: .utility) {
+            _ = await SentenceClipBuilder.shared.build(source: local, approxA: a, approxB: b, nextA: na, wordCount: wc)
+        }
+    }
+
+    /// 单句播放统一入口：本机有缓存音频时物理精剪成只含本句采样的 WAV 再播（文件末尾即终点，100% 不会多出下一句/笑声）；
+    /// 尚未缓存到本机时回退到零尾垫紧凑区间（-15ms/+15ms，且硬夹在下一句起点前 25ms）。
+    private func playExactSentence(s: Sentence, idx: Int?,
+                                   on targetPlayer: SegmentPlayer,
+                                   rate: Float, repeatRange: Bool = false, fromOffsetMs: Int = 0,
+                                   isStillCurrent: @escaping () -> Bool,
+                                   onEnd: @escaping () -> Void) {
         guard let url = effectiveAudioURL() else {
             app.showToast("音频尚未就绪")
             return
         }
-        let lead = min(Self.leadMs, max(0, startMs))
-        let s0 = max(0, startMs - lead)
-        let e0 = max(s0 + 300, endMs + Self.tailMs)
+        let a = max(0, s.startMs + subtitleDelayMs), b = max(a + 200, s.endMs + subtitleDelayMs)
+        let na = nextSentenceStartMs(forIndex: idx)
+        let wc = max(1, s.text.split(whereSeparator: { $0.isWhitespace }).count)
+        // 先停旧声，避免解码窗口期间上一句尾巴还在响
+        targetPlayer.pause()
+        if let local = localAudioURL ?? localCacheHit() {
+            Task { [weak self] in
+                let clip = await SentenceClipBuilder.shared.build(source: local, approxA: a, approxB: b, nextA: na, wordCount: wc)
+                guard let self, isStillCurrent() else { return }
+                let tight = IntervalModel.tightSentenceRange(for: s, delayMs: self.subtitleDelayMs, nextStartMs: na)
+                if let clip {
+                    if targetPlayer === self.player { self.currentExactClip = clip }
+                    targetPlayer.prepareAndPlayClip(url: clip.wavURL, cutStartMs: clip.cutStartMs, cutEndMs: clip.cutEndMs,
+                                                    speed: rate, repeatRange: repeatRange, fromOffsetMs: fromOffsetMs, completion: onEnd)
+                } else {
+                    let s0 = fromOffsetMs > 0 ? min(tight.endMs - 80, tight.startMs + fromOffsetMs) : tight.startMs
+                    targetPlayer.prepareAndPlay(url: url, startMs: max(tight.startMs, s0), endMs: tight.endMs,
+                                                speed: rate, repeatRange: repeatRange, completion: onEnd)
+                }
+            }
+        } else {
+            let tight = IntervalModel.tightSentenceRange(for: s, delayMs: subtitleDelayMs, nextStartMs: na)
+            let s0 = fromOffsetMs > 0 ? min(tight.endMs - 80, tight.startMs + fromOffsetMs) : tight.startMs
+            targetPlayer.prepareAndPlay(url: url, startMs: max(tight.startMs, s0), endMs: tight.endMs,
+                                        speed: rate, repeatRange: repeatRange, completion: onEnd)
+        }
+    }
+
+    private func playRange(startMs: Int, endMs: Int, onEnd: @escaping () -> Void) {
+        let idx = sentences.firstIndex(where: { $0.startMs == startMs && $0.endMs == endMs })
         P.playing = true; P.paused = false; P.recording = false
-        player.prepareAndPlay(url: url, startMs: s0, endMs: e0, speed: speed) { [weak self] in
-            guard let self else { return }
+        let myEpoch = epoch
+        sentencePlayToken += 1
+        let myTok = sentencePlayToken
+        let guardPlay: () -> Bool = { [weak self] in
+            guard let self else { return false }
+            return self.epoch == myEpoch && self.sentencePlayToken == myTok
+        }
+        let done: () -> Void = { [weak self] in
+            guard let self, self.epoch == myEpoch else { return }
+            onEnd()
             self.handleLapEndCallback()
+        }
+        if let idx {
+            playExactSentence(s: sentences[idx], idx: idx, on: player, rate: speed,
+                              isStillCurrent: guardPlay, onEnd: done)
+            prefetchSentenceClip(at: idx + 1)
+        } else {
+            // 兜底（理论上不会走到）：紧凑区间无大尾垫
+            player.pause()
+            player.prepareAndPlay(url: effectiveAudioURL()!, startMs: max(0, startMs - 15),
+                                  endMs: max(startMs + 220, endMs + 15), speed: speed, completion: done)
         }
     }
 
@@ -458,15 +537,29 @@ final class PracticeSession: ObservableObject {
     }
 
     private func resumePausedLap() {
-        guard let s = curSentence, let url = effectiveAudioURL() else { playCurrentLap(); return }
-        let s0 = max(0, s.startMs - min(Self.leadMs, max(0, s.startMs)))
-        let e0 = max(s0 + 300, s.endMs + Self.tailMs)
+        guard let s = curSentence, effectiveAudioURL() != nil else { playCurrentLap(); return }
         let pos = Int(player.currentAbsMs)
-        // 断点仍在当前句区间内则精确从断点继续；若暂停发生在遍间空档则重播当前遍
-        if pos >= s0 + 60 && pos < e0 - 180 {
+        // 断点仍在当前精剪片段内：直接从本地 WAV 的断点采样继续，不重剪也不越界
+        if let clip = currentExactClip, pos >= clip.cutStartMs + 40, pos < clip.cutEndMs - 80 {
             P.paused = false; P.playing = true
-            player.prepareAndPlay(url: url, startMs: pos, endMs: e0, speed: speed) { [weak self] in
-                self?.handleLapEndCallback()
+            let myEpoch = epoch
+            sentencePlayToken += 1
+            player.prepareAndPlayClip(url: clip.wavURL, cutStartMs: clip.cutStartMs, cutEndMs: clip.cutEndMs,
+                                      speed: speed, fromOffsetMs: pos - clip.cutStartMs) { [weak self] in
+                guard let self, self.epoch == myEpoch else { return }
+                self.handleLapEndCallback()
+            }
+            return
+        }
+        let tight = tightRange(for: s, idx: P.s)
+        if pos >= tight.startMs + 40 && pos < tight.endMs - 100, let url = effectiveAudioURL() {
+            P.paused = false; P.playing = true
+            let myEpoch = epoch
+            sentencePlayToken += 1
+            player.pause()
+            player.prepareAndPlay(url: url, startMs: pos, endMs: tight.endMs, speed: speed) { [weak self] in
+                guard let self, self.epoch == myEpoch else { return }
+                self.handleLapEndCallback()
             }
         } else {
             P.paused = false
@@ -757,8 +850,17 @@ final class PracticeSession: ObservableObject {
         let cacheKey = "\(course.id)_\(s.startMs + subtitleDelayMs)_\(s.endMs + subtitleDelayMs)"
         let local = localAudioURL ?? localCacheHit()
         let delay = subtitleDelayMs
+        let nextA: Int? = sentences.indices.contains(P.s + 1) ? sentences[P.s + 1].startMs + delay : nil
+        let wc = max(1, s.text.split(whereSeparator: { $0.isWhitespace }).count)
         Task { [weak self] in
-            let built = await ShadowCompareEngine.build(s: s, rec: rec, score: score, localAudio: local, delayMs: delay, cacheKey: cacheKey)
+            var refOverride: (startMs: Int, endMs: Int)? = nil
+            if let local {
+                let a = max(0, s.startMs + delay), b = max(a + 200, s.endMs + delay)
+                if let clip = await SentenceClipBuilder.shared.build(source: local, approxA: a, approxB: b, nextA: nextA, wordCount: wc) {
+                    refOverride = (clip.cutStartMs, clip.cutEndMs)
+                }
+            }
+            let built = await ShadowCompareEngine.build(s: s, rec: rec, score: score, localAudio: local, delayMs: delay, cacheKey: cacheKey, refRangeOverride: refOverride)
             guard let self, self.compareToken == myToken, self.curSentence?.startMs == s.startMs else { return }
             self.shadowCompare = built
             self.compareLoading = false
@@ -856,12 +958,19 @@ final class PracticeSession: ObservableObject {
 extension PracticeSession {
     /// 独立试听某句原声（或指定时间范围），不影响步骤机进度
     func previewSentenceAudio(_ s: Sentence) {
-        guard streamReady, let url = effectiveAudioURL() else {
+        guard streamReady, effectiveAudioURL() != nil else {
             app.showToast("音频尚未就绪，请先重试取流")
             return
         }
+        previewToken += 1
         if urlPreview.isPlaying { urlPreview.pause(); return }
-        urlPreview.prepareAndPlay(url: url, startMs: max(0, s.startMs + subtitleDelayMs), endMs: max(1, s.endMs + subtitleDelayMs), speed: 1.0) {}
+        let myTok = previewToken
+        let idx = sentences.firstIndex(where: { $0.startMs == s.startMs && $0.endMs == s.endMs })
+        playExactSentence(s: s, idx: idx, on: urlPreview, rate: 1.0, repeatRange: false,
+                          isStillCurrent: { [weak self] in
+                              guard let self else { return false }
+                              return self.previewToken == myTok
+                          }, onEnd: {})
     }
 
     func previewRangeAudio(startMs: Int, endMs: Int) {
@@ -926,21 +1035,22 @@ extension PracticeSession {
         app.savePrefs()
     }
 
-    private func freeRange(for s: Sentence) -> (Int, Int) {
-        let r = IntervalModel.paddedRange(for: s, leadMs: Self.leadMs, tailMs: Self.tailMs, delayMs: subtitleDelayMs)
-        return (r.startMs, r.endMs)
-    }
-
     func playFreeCurrent() {
         guard !sentences.isEmpty else { toggleSegmentPlay(); return }
-        guard streamReady, let url = effectiveAudioURL() else { retryStream(); return }
+        guard streamReady, effectiveAudioURL() != nil else { retryStream(); return }
         guard let s = curSentence else { return }
         epoch += 1; scheduleTask?.cancel(); scheduleTask = nil
+        sentencePlayToken += 1
         if abLoopOn, let a = abA, let b = abB { startABLoop(a: a, b: b); return }
-        let (r0, r1) = freeRange(for: s)
+        currentExactClip = nil
         P.playing = true; P.paused = false; P.recording = false
         let playEpoch = epoch
-        player.prepareAndPlay(url: url, startMs: r0, endMs: r1, speed: speed, repeatRange: loopCurrentSentence) { [weak self] in
+        let myTok = sentencePlayToken
+        playExactSentence(s: s, idx: P.s, on: player, rate: speed, repeatRange: loopCurrentSentence,
+                          isStillCurrent: { [weak self] in
+                              guard let self else { return false }
+                              return self.epoch == playEpoch && self.sentencePlayToken == myTok
+                          }) { [weak self] in
             guard let self, self.epoch == playEpoch else { return }
             if self.loopCurrentSentence { return } // repeatRange 模式下由 SegmentPlayer 内部循环
             // 连续通读（对齐参考连续流式 tick 自动推进下一行）：未开循环且开启 autoAdvanceSentence 时自动接下一句
@@ -955,8 +1065,8 @@ extension PracticeSession {
             self.P.playing = false; self.P.paused = true
             self.lapLabel = (self.autoAdvanceSentence && self.P.s + 1 >= self.sentences.count) ? "本节连续通读完成 · 空格重听" : "本句播放完成 · 空格重听"
         }
-        if abLoopOn { lapLabel = "AB 循环中 · \(Fmt.fmtTenths(abA ?? 0)) – \(Fmt.fmtTenths(abB ?? 0))" }
-        else if loopCurrentSentence { lapLabel = "单句循环中 · 第 \(max(1, player.loopIteration + 1)) 遍" }
+        prefetchSentenceClip(at: P.s + 1)
+        if loopCurrentSentence { lapLabel = "单句循环中 · 第 \(max(1, player.loopIteration + 1)) 遍" }
         else if autoAdvanceSentence { lapLabel = "连续通读 · 第 \(P.s + 1)/\(sentences.count) 句" }
         else { lapLabel = "自由精听 · 播放第 \(P.s + 1) 句" }
     }
@@ -969,12 +1079,29 @@ extension PracticeSession {
         if player.isPlaying { pausePlayback(); return }
         // 若暂停发生在当前句播放区间内，断点恢复
         if P.paused, !player.isSeeking, !player.isPreparing, !abLoopOn, let s = curSentence {
-            let (r0, r1) = freeRange(for: s)
             let pos = Int(player.currentAbsMs)
-            if pos >= r0 + 60 && pos < r1 - 160, let url = effectiveAudioURL() {
+            if let clip = currentExactClip, pos >= clip.cutStartMs + 30, pos < clip.cutEndMs - 60 {
                 P.paused = false; P.playing = true
-                player.prepareAndPlay(url: url, startMs: pos, endMs: r1, speed: speed, repeatRange: loopCurrentSentence) { [weak self] in
-                    guard let self, !self.loopCurrentSentence else { return }
+                let myEpoch = epoch
+                sentencePlayToken += 1
+                player.prepareAndPlayClip(url: clip.wavURL, cutStartMs: clip.cutStartMs, cutEndMs: clip.cutEndMs,
+                                          speed: speed, repeatRange: loopCurrentSentence,
+                                          fromOffsetMs: pos - clip.cutStartMs) { [weak self] in
+                    guard let self, self.epoch == myEpoch, !self.loopCurrentSentence else { return }
+                    self.P.playing = false; self.P.paused = true
+                    self.lapLabel = "本句播放完成 · 空格重听"
+                }
+                lapLabel = "继续播放第 \(P.s + 1) 句"
+                return
+            }
+            let tight = tightRange(for: s, idx: P.s)
+            if pos >= tight.startMs + 40 && pos < tight.endMs - 100, let url = effectiveAudioURL() {
+                P.paused = false; P.playing = true
+                let myEpoch = epoch
+                sentencePlayToken += 1
+                player.pause()
+                player.prepareAndPlay(url: url, startMs: pos, endMs: tight.endMs, speed: speed, repeatRange: loopCurrentSentence) { [weak self] in
+                    guard let self, self.epoch == myEpoch, !self.loopCurrentSentence else { return }
                     self.P.playing = false; self.P.paused = true
                     self.lapLabel = "本句播放完成 · 空格重听"
                 }
@@ -1102,7 +1229,9 @@ extension PracticeSession {
             P.playing = player.isPlaying; P.paused = !player.isPlaying
             return
         }
-        let endLimit = max(clamped + 500, timelineMaxMs + Self.tailMs)
+        sentencePlayToken += 1
+        currentExactClip = nil
+        let endLimit = max(clamped + 500, timelineMaxMs + 60)
         player.prepareAndPlay(url: url, startMs: clamped, endMs: endLimit, speed: speed, repeatRange: false) { [weak self] in
             self?.P.playing = false; self?.P.paused = true
         }
@@ -1143,7 +1272,19 @@ extension PracticeSession {
                 abLoopOn = false; abExplicitFirst = nil; abExplicitLast = nil; player.stopRepeat()
             }
         }
-        player.seek(toAbsMs: target, endMs: (abLoopOn ? abB : nil) ?? max(timelineMaxMs + Self.tailMs, target + 1000))
+        let endLimit = (abLoopOn ? abB : nil) ?? max(timelineMaxMs + 60, target + 1000)
+        // 若当前播放器装载的是单句精剪 WAV（短文件），快退/快进需切回完整原声 URL 才能跨句定位
+        if let fullURL = effectiveAudioURL(), player.preparedUrlString == fullURL.absoluteString {
+            player.seek(toAbsMs: target, endMs: endLimit)
+        } else if let fullURL = effectiveAudioURL() {
+            sentencePlayToken += 1
+            currentExactClip = nil
+            player.prepareAndPlay(url: fullURL, startMs: max(0, target), endMs: endLimit, speed: speed, repeatRange: abLoopOn) { [weak self] in
+                guard let self else { return }
+                self.P.playing = false; self.P.paused = true
+            }
+            P.paused = !player.isPlaying
+        }
         P.paused = !player.isPlaying
     }
 
@@ -1271,9 +1412,23 @@ extension PracticeSession {
 
     func exportCurrentSentenceClip() {
         guard let s = curSentence else { app.showToast("当前无字幕句子可导出"); return }
-        let a = s.startMs + subtitleDelayMs, b = s.endMs + subtitleDelayMs
         let name = "句子\(P.s + 1)_\(s.startMs)ms"
-        exportLocalAudioClip(startMs: a, endMs: b, defaultName: name)
+        guard let local = localAudioURL ?? localCacheHit() else {
+            app.showToast("原声尚未缓存到本机：请先完整播放一次本课程缓存音频，再导出精确片段")
+            return
+        }
+        let a = max(0, s.startMs + subtitleDelayMs), b = max(a + 200, s.endMs + subtitleDelayMs)
+        let na = nextSentenceStartMs(forIndex: P.s)
+        let wc = max(1, s.text.split(whereSeparator: { $0.isWhitespace }).count)
+        Task { [weak self] in
+            guard let self else { return }
+            if let clip = await SentenceClipBuilder.shared.build(source: local, approxA: a, approxB: b, nextA: na, wordCount: wc) {
+                self.exportLocalAudioClip(startMs: clip.cutStartMs, endMs: clip.cutEndMs, defaultName: name)
+            } else {
+                let tight = IntervalModel.tightSentenceRange(for: s, delayMs: self.subtitleDelayMs, nextStartMs: na)
+                self.exportLocalAudioClip(startMs: tight.startMs, endMs: tight.endMs, defaultName: name)
+            }
+        }
     }
 
     func exportABRangeClip() {

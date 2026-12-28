@@ -53,9 +53,20 @@ enum SpeechTranscriber {
             return ([], "录音文件不存在，无法做词匹配。")
         }
 
+        // 优先端侧离线识别（隐私好、无网络延迟）；若端侧识别失败再自动回退系统默认识别通道一次
+        let canOnDevice = recognizer.supportsOnDeviceRecognition
         let request = SFSpeechURLRecognitionRequest(url: url)
         request.shouldReportPartialResults = false
-        return await runTask(recognizer: recognizer, request: request, timeoutSeconds: timeoutSeconds)
+        request.requiresOnDeviceRecognition = canOnDevice
+        let first = await runTask(recognizer: recognizer, request: request, timeoutSeconds: timeoutSeconds)
+        if first.0.isEmpty, canOnDevice {
+            let fallbackReq = SFSpeechURLRecognitionRequest(url: url)
+            fallbackReq.shouldReportPartialResults = false
+            fallbackReq.requiresOnDeviceRecognition = false
+            let second = await runTask(recognizer: recognizer, request: fallbackReq, timeoutSeconds: timeoutSeconds)
+            if !second.0.isEmpty { return second }
+        }
+        return first
     }
 
     private static func runTask(recognizer: SFSpeechRecognizer, request: SFSpeechURLRecognitionRequest, timeoutSeconds: Double) async -> ([RecognizedToken], String) {

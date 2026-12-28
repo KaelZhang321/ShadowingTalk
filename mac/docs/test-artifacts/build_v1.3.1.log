@@ -1,0 +1,11 @@
+swift test + release build @ Mon Dec 28 20:49:58 CST 2026
+	 Executed 31 tests, with 0 failures (0 unexpected) in 0.169 (0.179) seconds
+◇ Test run started.
+↳ Testing Library Version: 2503
+↳ Target Platform: arm64e-apple-macos14.0
+✔ Test run with 0 tests in 0 suites passed after 0.001 seconds.
+[3 / 11] ShadowCore
+[5 / 12] ShadowCore
+Build complete! (7.53秒)
+68a3e61b5127242f39343e7f3476d30b3cc90cc34fe45b3a06fe53cb15b14ade  dist/ParrotShadowingMac-v1.3.1-macOS-arm64.zip
+bb0cd195a00a8d9ab78f5b293b9cba906b5251cf4b60b9a93c6da0d50b3b085e  dist/ParrotShadowingMac-v1.3.1-macOS-arm64.dmg

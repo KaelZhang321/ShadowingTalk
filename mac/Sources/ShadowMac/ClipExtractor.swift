@@ -36,7 +36,7 @@ enum ClipExtractor {
     /// 参考原声与词片段缓存目录；AppState 在初始化时指向与数据目录一致的隔离目录（测试模式自动落 /tmp）
     static var workDirectory: URL?
 
-    private static func clipsDir(_ sub: String) -> URL {
+    static func clipsDir(_ sub: String) -> URL {
         let base = workDirectory ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("ParrotShadowing/clips", isDirectory: true)
         let dir = base.appendingPathComponent(sub, isDirectory: true)

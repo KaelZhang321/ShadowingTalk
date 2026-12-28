@@ -149,6 +149,53 @@ enum SelfCheck {
                 check(expSize > 500 && expDur.isFinite && abs(expDur - expectedSec) < 0.6,
                       "导出独立 m4a 原声区间片段（AVAssetExportSession）",
                       "导出时长 \(String(format: "%.3f", expDur))s / 预期 \(String(format: "%.3f", expectedSec))s，大小 \(expSize) B")
+
+                // 3c) v1.3.1 精确切句：声学波谷边界 + 物理精剪 WAV（末尾不含切点外采样）+ 精剪片段播放器完整播完回调
+                let idx0 = 0
+                let nextA = sec.sentences.indices.contains(idx0 + 1) ? sec.sentences[idx0 + 1].startMs : nil
+                if let exact = await SentenceClipBuilder.shared.build(source: localURL, approxA: sent.startMs, approxB: sent.endMs,
+                                                                     nextA: nextA, wordCount: max(1, sent.text.split(separator: " ").count)),
+                   let wavData = try? Data(contentsOf: exact.wavURL),
+                   let pcm = AudioSignal.parseWavPCM16(wavData) {
+                    let expectedCount = (exact.cutEndMs - exact.cutStartMs) * pcm.sampleRate / 1000
+                    let tailN = min(pcm.samples.count, pcm.sampleRate * 20 / 1000)
+                    let winN = min(pcm.samples.count, pcm.sampleRate * 100 / 1000)
+                    func rmsDb(_ arr: ArraySlice<Float>) -> Double {
+                        guard !arr.isEmpty else { return -120 }
+                        let sq = arr.reduce(0.0) { $0 + Double($1) * Double($1) } / Double(arr.count)
+                        return 10 * log10(max(1e-12, sq))
+                    }
+                    let tailDb = rmsDb(pcm.samples.suffix(tailN))
+                    var maxWinDb = -120.0
+                    if pcm.samples.count >= winN, winN > 0 {
+                        var i = 0
+                        while i + winN <= pcm.samples.count {
+                            maxWinDb = max(maxWinDb, rmsDb(pcm.samples[i..<(i + winN)]))
+                            i += max(1, winN / 4)
+                        }
+                    }
+                    check(pcm.sampleRate == 16000 && abs(pcm.samples.count - expectedCount) <= 32 && exact.cutEndMs > exact.cutStartMs + 150 && tailDb < maxWinDb - 5.0,
+                          "单句物理精剪 WAV：采样数与切句区间严格一致，尾部落在低能波谷",
+                          "切点 [\(exact.cutStartMs), \(exact.cutEndMs))ms（refined=\(exact.isRefined)），样本 \(pcm.samples.count)/预期 \(expectedCount)，末20ms \(String(format: "%.1f", tailDb))dB vs 峰值 \(String(format: "%.1f", maxWinDb))dB")
+
+                    let clipPlayer = SegmentPlayer()
+                    clipPlayer.setMuted(true)
+                    var endFired = false
+                    clipPlayer.prepareAndPlayClip(url: exact.wavURL, cutStartMs: exact.cutStartMs, cutEndMs: exact.cutEndMs,
+                                                  speed: 1.0, repeatRange: false) { endFired = true }
+                    let tClip0 = Date()
+                    while Date().timeIntervalSince(tClip0) < Double(exact.durationMs) / 1000.0 + 3.0 && !endFired {
+                        try? await Task.sleep(nanoseconds: 60_000_000)
+                    }
+                    let endAbs = clipPlayer.currentAbsMs
+                    let durMs = exact.durationMs
+                    clipPlayer.releaseAll()
+                    check(endFired && !clipPlayer.isPlaying && abs(endAbs - Double(exact.cutEndMs)) < 150,
+                          "prepareAndPlayClip 在精剪 WAV 末尾精确停播且不越界",
+                          "用时 \(String(format: "%.2f", Date().timeIntervalSince(tClip0)))s（片段 \(durMs)ms），endAbs=\(Int(endAbs))ms / cutEnd=\(exact.cutEndMs)ms，onEnd=\(endFired)")
+                } else {
+                    check(false, "单句物理精剪 WAV 构建", "SentenceClipBuilder.build 返回空或 WAV 读取失败")
+                }
             } catch {
                 check(false, "本地物理区间截取与导出", error.localizedDescription)
                 return false
