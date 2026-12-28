@@ -3,6 +3,14 @@ import SwiftUI
 import ShadowCore
 
 
+/// 单句卡片内的即时操作回执（直接显示在被点击的那张卡片上，而不是只出现在全局角落）。
+struct CardActionNotice: Equatable {
+    var icon: String
+    var text: String
+    var tone: String
+    var serial: Int
+}
+
 @MainActor
 final class PracticeSession: ObservableObject {
 
@@ -49,6 +57,17 @@ final class PracticeSession: ObservableObject {
     @Published var soeLoading = false
     @Published var soeErr: String = ""
     private var soeToken = 0
+
+    // 单句列表原位反馈状态（v1.6.1：每个按钮点击后都有明确的卡片内状态与视觉反馈）
+    @Published var cardNotices: [Int: CardActionNotice] = [:]
+    @Published var preparingSentenceIdx: Int?
+    @Published var micStartingSentenceIdx: Int?
+    @Published var recordingSentenceIdx: Int?
+    @Published var previewSentenceStartMs: Int?
+    @Published var lastScoreStartMs: Int?
+    private var noticeSerialCounter = 0
+    private var noticeClearTasks: [Int: Task<Void, Never>] = [:]
+    private var preparingWatchTask: Task<Void, Never>?
     @Published var repairJobId: String = ""
     @Published var repairStatusText: String = ""
     @Published var repairingCaptions = false
@@ -223,6 +242,11 @@ final class PracticeSession: ObservableObject {
         compareToken += 1; compareLoading = false
         flushFocus()
         if recorder.isRecording { _ = recorder.stop() }
+        recordingSentenceIdx = nil
+        micStartingSentenceIdx = nil
+        preparingWatchTask?.cancel(); preparingWatchTask = nil
+        preparingSentenceIdx = nil
+        previewSentenceStartMs = nil
         P.recording = false
         player.releaseAll()
         urlPreview.stop()
@@ -906,30 +930,49 @@ final class PracticeSession: ObservableObject {
         compareToken += 1
         shadowCompare = nil
         compareLoading = false
+        micStartingSentenceIdx = nil
         if let err = recorder.start(maxSeconds: 30) {
             P.endRecording()
+            recordingSentenceIdx = nil
             lapLabel = err
             app.showToast(err)
+            if sentences.indices.contains(P.s) {
+                flashCardNotice(P.s, icon: "exclamationmark.triangle.fill", text: "无法开始录音：\(err)", tone: "red", duration: 7)
+            }
             return
         }
+        recordingSentenceIdx = P.s
         lapLabel = "正在录音… 念完后点「结束并评分」（或按 S / 空格）"
     }
 
     func finishRecordingAndScore() {
         guard recorder.isRecording || P.recording else { return }
+        let targetIdx = (recordingSentenceIdx.flatMap { sentences.indices.contains($0) ? $0 : nil }) ?? P.s
+        let targetSentence = sentences.indices.contains(targetIdx) ? sentences[targetIdx] : curSentence
+        recordingSentenceIdx = nil
+        micStartingSentenceIdx = nil
         let r = recorder.stop()
         P.endRecording()
-        guard let r, r.ok, let s = curSentence else {
+        guard let r, r.ok, let s = targetSentence else {
             lapLabel = r?.error ?? "录音未完成"
             app.showToast(lapLabel)
+            if sentences.indices.contains(targetIdx) {
+                flashCardNotice(targetIdx, icon: "exclamationmark.triangle.fill", text: "录音未完成：\(r?.error ?? "请重试")", tone: "amber", duration: 6)
+            }
             return
         }
+        P.s = targetIdx
         var sc = ShadowScore.score(s: s, recDurMs: r.durMs, onsetMs: r.onsetMs,
                                    avgDb: r.avgDb, peakDb: r.peakDb, pauseRatioIn: r.pauseRatio, env: r.env)
         sc.recPath = r.path
         lastScore = sc
-        app.recordAttempt(vid: course.id, sec: section.n, si: P.s, s: s, path: r.path, durMs: r.durMs, sc: sc)
+        lastScoreStartMs = s.startMs
+        app.recordAttempt(vid: course.id, sec: section.n, si: targetIdx, s: s, path: r.path, durMs: r.durMs, sc: sc)
         lapLabel = sc.valid ? "跟读评分完成：\(sc.total) 分 · \(sc.grade)" : "未检测到人声 · 可重新录音"
+        flashCardNotice(targetIdx,
+                        icon: sc.valid ? "checkmark.circle.fill" : "exclamationmark.triangle.fill",
+                        text: sc.valid ? "本地节奏评分 \(sc.total) 分（\(sc.grade)）· 录音已保存在下方，可直接回听" : "未检测到人声（麦克风音量过低？）· 可点下方「听录音」检查或重录",
+                        tone: sc.valid ? "green" : "amber", duration: 8)
         if mode == .ls100 { creditLS100FromRecording(sc: sc) }
         saveProgressSnapshot()
         launchCompareBuild(s: s, rec: r, score: sc)
@@ -953,12 +996,18 @@ final class PracticeSession: ObservableObject {
                     self.soeResultsByStart[sStart] = res
                     self.soeLoading = false
                     self.lapLabel = "腾讯云口语评分：\(String(format: "%.1f", res.overall)) 分（\(res.grade)）· 精准 \(String(format: "%.0f", res.accuracy)) / 流利 \(String(format: "%.0f", res.fluency)) / 完整 \(String(format: "%.0f", res.completion))"
+                    if let rowIdx = self.sentences.firstIndex(where: { $0.startMs == sStart }) {
+                        self.flashCardNotice(rowIdx, icon: "star.circle.fill", text: "腾讯云 SOE 口语评分：\(res.overallInt) 分（\(res.grade.isEmpty ? "已出分" : res.grade)）· 点下方逐词色块可听示范", tone: "green", duration: 9)
+                    }
                 }
             } catch {
                 await MainActor.run {
                     guard let self, self.soeToken == myTok else { return }
                     self.soeLoading = false
                     self.soeErr = "腾讯云口语评测暂不可用：\(error.localizedDescription)"
+                    if let rowIdx = self.sentences.firstIndex(where: { $0.startMs == sStart }) {
+                        self.flashCardNotice(rowIdx, icon: "wifi.exclamationmark", text: "SOE 云端评分未完成（本地评分仍有效）：\(error.localizedDescription)", tone: "amber", duration: 8)
+                    }
                 }
             }
         }
@@ -1505,7 +1554,11 @@ extension PracticeSession {
         player.pause(); P.playing = false; P.paused = true
         urlPreview.stop()
         isSelectingLoopRange = true
-        if subMode == .hidden { setSubMode(.english) } // 参考：隐藏字幕进入选区间自动恢复显示
+        // 100LS 盲听/盲跟/仅中文阶段进入选区间绝不泄露英文；英文字幕阶段才自动恢复英文显示
+        if subMode == .hidden, mode != .ls100 || ls100Progress.lsStage.needsEnglishSubsAllowed {
+            setSubMode(.english)
+        }
+        flashCardNotice(P.s, icon: "text.badge.plus", text: "已进入区间选择：点两句的「区间选择」设为起止点", tone: "blue", duration: 5)
         loopSelFirst = nil; loopSelLast = nil; loopSelAnchor = nil // 不预置锚点，保证用户第一下点的就是首句
         lapLabel = "选择循环区间：点击首句，再点击末句"
     }
@@ -2219,4 +2272,378 @@ extension PracticeSession {
             }
         }
     }
+}
+
+// MARK: - 单句列表按钮原位反馈与明确动作（v1.6.1）
+
+extension PracticeSession {
+    /// 在被点击的卡片内部展示一条即时回执（带图标与颜色，自动到期消失），同时同步到主状态文字。
+    func flashCardNotice(_ idx: Int, icon: String, text: String, tone: String = "blue", duration: Double = 4.0) {
+        guard sentences.indices.contains(idx) else { return }
+        noticeSerialCounter += 1
+        let serial = noticeSerialCounter
+        cardNotices[idx] = CardActionNotice(icon: icon, text: text, tone: tone, serial: serial)
+        noticeClearTasks[idx]?.cancel()
+        noticeClearTasks[idx] = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(max(0.5, duration) * 1_000_000_000))
+            guard !Task.isCancelled, let self else { return }
+            if self.cardNotices[idx]?.serial == serial {
+                self.cardNotices.removeValue(forKey: idx)
+            }
+        }
+    }
+
+    /// 清除某句的提示条（用于用户手动关闭或状态切换）。
+    func dismissCardNotice(_ idx: Int) {
+        noticeClearTasks[idx]?.cancel()
+        noticeClearTasks[idx] = nil
+        cardNotices.removeValue(forKey: idx)
+    }
+
+    /// 右侧单句卡「播放」按钮：
+    /// - 永远播用户点的那一句（而非整节开头）；
+    /// - 正在本句播放/准备时再点一次立即暂停/取消；
+    /// - 准备切句与音频加载期间立即给出转圈反馈；播放失败显式报错不静默。
+    func tapQueuePlay(_ idx: Int) {
+        guard (0..<sentences.count).contains(idx) else { return }
+        if isSelectingLoopRange {
+            tapLoopLineForSelection(idx)
+            flashCardNotice(idx, icon: "checkmark.circle.fill", text: selectionBannerForNotice, tone: "blue", duration: 4)
+            return
+        }
+        let s = sentences[idx]
+        // 录音中点击播放：若正在录本句，点播放不结束录音（防止误触丢录音），直接提示
+        if recorder.isRecording {
+            let rIdx = recordingSentenceIdx ?? P.s
+            if rIdx == idx {
+                flashCardNotice(idx, icon: "mic.fill", text: "正在录这一句：请先点上方红色「结束并评分」", tone: "red", duration: 4)
+            } else {
+                flashCardNotice(idx, icon: "info.circle", text: "第 \(rIdx + 1) 句正在录音，先结束录音再播放原声", tone: "amber", duration: 4)
+            }
+            return
+        }
+
+        // 点击本行正在播放/准备中的按钮 -> 暂停或取消
+        let isPreparingRow = preparingSentenceIdx == idx || (P.s == idx && player.isPreparing && P.playing)
+        if P.s == idx && lsPhase != .speak && (player.isPlaying || isPreparingRow) {
+            pausePlayback()
+            preparingWatchTask?.cancel()
+            preparingSentenceIdx = nil
+            lsPhase = .idle
+            flashCardNotice(idx, icon: "pause.circle.fill", text: "已暂停第 \(idx + 1) 句 · 点「重播本句」从头再听", tone: "amber", duration: 4)
+            return
+        }
+
+        // 开始播放指定单句
+        lsSpeakTimer?.invalidate(); lsSpeakTimer = nil
+        lsPhase = .idle
+        shadowPending = false; replayOnce = false
+        preview.stop()
+        urlPreview.stop()
+        previewSentenceStartMs = nil
+        player.stopRepeat()
+        player.pause()
+        if abLoopOn {
+            abLoopOn = false; abExplicitFirst = nil; abExplicitLast = nil
+        }
+        P.s = idx; P.repeatCount = 0; P.elapsedMs = 0; P.recording = false
+
+        guard mode == .ls100 else {
+            if streamReady {
+                playFreeCurrent()
+                lapLabel = "正在播放第 \(idx + 1) 句 · 点按钮可暂停"
+                flashCardNotice(idx, icon: "speaker.wave.2.fill", text: "正在播放第 \(idx + 1) 句原声", tone: "green", duration: 4)
+                watchRowPreparing(idx, expectedEpoch: epoch)
+            } else {
+                flashCardNotice(idx, icon: "arrow.triangle.2.circlepath", text: "音频流尚未就绪，正在重新拉取…", tone: "amber", duration: 6)
+                retryStream()
+            }
+            return
+        }
+
+        ls100Progress.sentenceIndex = idx
+        saveProgressSnapshot()
+        persistLS100()
+
+        // 字幕严格服从当前 100LS 阶段：盲听/盲跟不露字、中文字幕步不露英文
+        switch ls100Progress.lsStage {
+        case .blindPass, .blindHundred:
+            if subMode != .hidden { setSubMode(.hidden) }
+        case .zhSubtitle:
+            if subMode != .chinese { setSubMode(.chinese) }
+        case .enSubtitle, .segmentDrill:
+            if subMode == .hidden || subMode == .chinese { setSubMode(.english) }
+        }
+
+        guard streamReady, effectiveAudioURL() != nil else {
+            flashCardNotice(idx, icon: "arrow.triangle.2.circlepath", text: "音频未就绪，正在重新拉流，请稍候再点播放…", tone: "amber", duration: 6)
+            retryStream()
+            return
+        }
+
+        preparingSentenceIdx = idx
+        if ls100Progress.lsStage == .segmentDrill {
+            playLS100ListenPass()
+            lapLabel = "第4步片段循环 · 第 \(idx + 1) 句原声播放中（目标 \(ls100Progress.segmentTarget) 遍，已练 \(ls100Progress.drillPasses(si: idx))）"
+            flashCardNotice(idx, icon: "play.circle.fill", text: "正在播放第 \(idx + 1) 句 · 播完进入跟读窗口（也可直接点录音评分）", tone: "green", duration: 5)
+            watchRowPreparing(idx, expectedEpoch: epoch)
+        } else {
+            epoch += 1; scheduleTask?.cancel(); scheduleTask = nil
+            sentencePlayToken += 1
+            let myEpoch = epoch, myTok = sentencePlayToken
+            currentExactClip = nil
+            P.playing = true; P.paused = false
+            lsPhase = .listen
+            let secText = String(format: "%.1f", Double(s.durMs) / 1000.0)
+            lapLabel = "正在播放第 \(idx + 1)/\(sentences.count) 句原声（\(secText) 秒）"
+            flashCardNotice(idx, icon: "speaker.wave.2.fill", text: "正在播放第 \(idx + 1) 句本句原声（\(secText) 秒）· 再点可暂停", tone: "green", duration: 4.5)
+            playExactSentence(s: s, idx: idx, on: player, rate: speed, repeatRange: loopCurrentSentence,
+                              isStillCurrent: { [weak self] in
+                                  guard let self else { return false }
+                                  return self.epoch == myEpoch && self.sentencePlayToken == myTok && self.mode == .ls100 && self.P.s == idx
+                              }) { [weak self] in
+                guard let self, self.epoch == myEpoch, self.P.s == idx else { return }
+                self.preparingSentenceIdx = nil
+                if self.loopCurrentSentence { return }
+                self.P.playing = false; self.P.paused = true; self.lsPhase = .idle
+                self.lapLabel = "第 \(idx + 1) 句播放完成 · 点「重播本句」或点「录音评分」开口"
+                self.flashCardNotice(idx, icon: "checkmark.circle", text: "本句播放完成 · 可重播，或点「录音评分」跟读", tone: "blue", duration: 4)
+            }
+            watchRowPreparing(idx, expectedEpoch: myEpoch)
+        }
+    }
+
+    private var selectionBannerForNotice: String {
+        if loopSelAnchor != nil { return "已记下起点，请再点另一句作为区间终点" }
+        if let a = loopSelFirst, let b = loopSelLast { return "已选好循环区间：第 \(min(a, b) + 1)–\(max(a, b) + 1) 句" }
+        return "已选择本句作为循环起点"
+    }
+
+    private func watchRowPreparing(_ idx: Int, expectedEpoch: Int) {
+        preparingWatchTask?.cancel()
+        preparingWatchTask = Task { @MainActor [weak self] in
+            for _ in 0..<100 { // 最长跟踪 10 秒（首句远端拉流预留）
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                guard !Task.isCancelled, let self else { return }
+                if self.preparingSentenceIdx != idx { return }
+                if self.epoch != expectedEpoch { self.preparingSentenceIdx = nil; return }
+                if self.player.isPlaying {
+                    self.preparingSentenceIdx = nil
+                    return
+                }
+                if !self.player.loadError.isEmpty {
+                    self.preparingSentenceIdx = nil
+                    self.P.playing = false; self.P.paused = false
+                    self.flashCardNotice(idx, icon: "speaker.slash.fill", text: "播放失败：\(self.player.loadError)", tone: "red", duration: 8)
+                    return
+                }
+            }
+            if let self, self.preparingSentenceIdx == idx { self.preparingSentenceIdx = nil }
+        }
+    }
+
+    /// 播放器底层 loadError 上抛到当前卡片与 lapLabel（否则 AVPlayer 失败时完全静默）。
+    func notifyPlayerLoadError(_ msg: String) {
+        guard !msg.isEmpty else { return }
+        let idx = P.s
+        P.playing = false; P.paused = false
+        preparingWatchTask?.cancel()
+        preparingSentenceIdx = nil
+        lapLabel = "音频播放失败：\(msg)"
+        flashCardNotice(idx, icon: "speaker.slash.fill", text: "播放失败：\(msg)（可点「重试取流」）", tone: "red", duration: 9)
+    }
+
+    /// 右侧单句卡「录音 / 结束并评分」按钮。
+    func tapQueueRecord(_ idx: Int) {
+        guard (0..<sentences.count).contains(idx) else { return }
+        if recorder.isRecording {
+            let rIdx = recordingSentenceIdx ?? P.s
+            if rIdx == idx {
+                finishRecordingAndScore()
+            } else {
+                // 换句录音：先完整结束并保存上一句录音与评分，再干净启动新句
+                finishRecordingAndScore()
+                micStartingSentenceIdx = idx
+                flashCardNotice(idx, icon: "mic.badge.plus", text: "上一句已结束并出分，正在准备录制第 \(idx + 1) 句…", tone: "amber", duration: 3)
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(nanoseconds: 260_000_000)
+                    guard let self, self.micStartingSentenceIdx == idx else { return }
+                    self.beginQueueRecordingGranted(on: idx)
+                }
+            }
+            return
+        }
+        if micStartingSentenceIdx != nil { return }
+
+        let perm = MicRecorder.micPermissionStatus
+        if perm == .authorized {
+            beginQueueRecordingGranted(on: idx)
+        } else {
+            micStartingSentenceIdx = idx
+            flashCardNotice(idx, icon: "mic.badge.plus", text: "正在请求麦克风权限，请在系统弹窗中点击允许…", tone: "amber", duration: 20)
+            Task { @MainActor [weak self] in
+                let granted = await MicRecorder.requestMicPermission()
+                guard let self, self.micStartingSentenceIdx == idx else { return }
+                if granted {
+                    self.beginQueueRecordingGranted(on: idx)
+                } else {
+                    self.micStartingSentenceIdx = nil
+                    flashCardNotice(idx, icon: "mic.slash.fill", text: "未获得麦克风权限：请前往「系统设置 → 隐私与安全性 → 麦克风」开启后重试", tone: "red", duration: 10)
+                    self.app.showToast("请先开启麦克风权限后再录音评分")
+                }
+            }
+        }
+    }
+
+    private func beginQueueRecordingGranted(on idx: Int) {
+        guard sentences.indices.contains(idx) else { return }
+        micStartingSentenceIdx = nil
+        // 干净停止播放与计时器（不走 jumpToSentence，避免切句自动播放与录音互相抢）
+        lsSpeakTimer?.invalidate(); lsSpeakTimer = nil
+        preparingWatchTask?.cancel(); preparingWatchTask = nil
+        preparingSentenceIdx = nil
+        epoch += 1; scheduleTask?.cancel(); scheduleTask = nil
+        player.pause(); player.stopRepeat()
+        if abLoopOn { abLoopOn = false; abExplicitFirst = nil; abExplicitLast = nil }
+        preview.stop(); urlPreview.stop(); previewSentenceStartMs = nil
+        shadowPending = false; lsPhase = .idle; lsSpeakRemaining = 0
+        P.playing = false; P.paused = false
+        P.s = idx; P.repeatCount = 0; P.elapsedMs = 0
+        ls100Progress.sentenceIndex = idx
+        beginRecordingNow()
+        saveProgressSnapshot()
+        if mode == .ls100 { persistLS100() }
+        if recorder.isRecording {
+            flashCardNotice(idx, icon: "mic.fill", text: "正在录音第 \(idx + 1) 句 · 大声跟读，说完点上方红色「结束并评分」", tone: "red", duration: 40)
+        } else {
+            flashCardNotice(idx, icon: "mic.slash.fill", text: "录音启动失败：\(lapLabel)", tone: "red", duration: 8)
+        }
+    }
+
+    /// 点选列表里的非当前行卡片本体：定位并明确告知已选中（播放交给 ▶ 按钮，避免误触）。
+    func selectQueueSentence(_ idx: Int) {
+        guard (0..<sentences.count).contains(idx) else { return }
+        if isSelectingLoopRange {
+            tapQueuePlay(idx)
+            return
+        }
+        if recorder.isRecording {
+            flashCardNotice(idx, icon: "mic.fill", text: "正在录第 \((recordingSentenceIdx ?? P.s) + 1) 句，先点「结束并评分」再切换", tone: "amber")
+            return
+        }
+        if P.s != idx {
+            epoch += 1; scheduleTask?.cancel(); scheduleTask = nil
+            lsSpeakTimer?.invalidate(); lsSpeakTimer = nil
+            player.pause(); P.playing = false; P.paused = false; lsPhase = .idle
+            preparingWatchTask?.cancel(); preparingSentenceIdx = nil
+            P.s = idx; P.repeatCount = 0
+            if mode == .ls100 {
+                ls100Progress.sentenceIndex = idx
+                switch ls100Progress.lsStage {
+                case .blindPass, .blindHundred: if subMode != .hidden { setSubMode(.hidden) }
+                case .zhSubtitle: if subMode != .chinese { setSubMode(.chinese) }
+                case .enSubtitle, .segmentDrill: if subMode == .hidden || subMode == .chinese { setSubMode(.english) }
+                }
+                persistLS100()
+            }
+            saveProgressSnapshot()
+        }
+        lapLabel = "已选中第 \(idx + 1) 句 · 点「播放本句」听原声，或点「录音评分」"
+        flashCardNotice(idx, icon: "cursorarrow.click.2", text: "已选中第 \(idx + 1) 句 · 点上方「播放本句」或「录音评分」", tone: "blue", duration: 3)
+    }
+
+    /// 单独试听某句标准原声（走 urlPreview，不打乱学习进度；再点一次停止）。
+    func previewQueueReference(_ idx: Int) {
+        guard (0..<sentences.count).contains(idx) else { return }
+        let s = sentences[idx]
+        if urlPreview.isPlaying && previewSentenceStartMs == s.startMs {
+            urlPreview.stop(); previewSentenceStartMs = nil
+            flashCardNotice(idx, icon: "stop.circle", text: "已停止原声试听", tone: "blue", duration: 2.5)
+            return
+        }
+        guard streamReady, effectiveAudioURL() != nil else {
+            flashCardNotice(idx, icon: "arrow.triangle.2.circlepath", text: "音频未就绪，正在重新拉流…", tone: "amber")
+            retryStream()
+            return
+        }
+        player.pause(); P.playing = false; P.paused = true
+        preview.stop()
+        previewToken += 1
+        let myTok = previewToken
+        previewSentenceStartMs = s.startMs
+        playExactSentence(s: s, idx: idx, on: urlPreview, rate: 1.0, repeatRange: false,
+                          isStillCurrent: { [weak self] in
+                              guard let self else { return false }
+                              return self.previewToken == myTok && self.previewSentenceStartMs == s.startMs
+                          }) { [weak self] in
+            guard let self, self.previewToken == myTok else { return }
+            self.previewSentenceStartMs = nil
+        }
+        flashCardNotice(idx, icon: "speaker.wave.2.fill", text: "正在播放第 \(idx + 1) 句标准原声（1.0x 语速，再点可停止）", tone: "blue", duration: 4)
+    }
+
+    /// 回听某句最近一次录音，按钮状态随 playingPath 同步变化。
+    func toggleQueueRecordingPlayback(idx: Int, path: String) {
+        guard !path.isEmpty, FileManager.default.fileExists(atPath: path) else {
+            flashCardNotice(idx, icon: "exclamationmark.triangle", text: "录音文件已不在本机，请重新录制", tone: "amber")
+            return
+        }
+        if preview.playingPath == path {
+            preview.stop()
+            flashCardNotice(idx, icon: "stop.circle", text: "已停止录音回放", tone: "blue", duration: 2.5)
+        } else {
+            player.pause(); P.playing = false; P.paused = true
+            preview.play(path: path)
+            flashCardNotice(idx, icon: "ear.fill", text: "正在回听你的录音 · 再点「停止回放」可结束", tone: "green", duration: 4)
+        }
+    }
+
+    func toggleQueueStar(_ idx: Int) {
+        guard (0..<sentences.count).contains(idx) else { return }
+        let s = sentences[idx]
+        P.s = idx
+        let wasSaved = app.isPhraseSaved(english: s.text, vid: course.id, startMs: s.startMs)
+        toggleCurrentSentencePhrase()
+        flashCardNotice(idx,
+                        icon: wasSaved ? "star.slash.fill" : "star.fill",
+                        text: wasSaved ? "已取消收藏本句" : "已收藏到短语库（可在「短语」页复习）",
+                        tone: wasSaved ? "gray" : "amber", duration: 3.5)
+    }
+
+    func toggleQueueAB(_ idx: Int) {
+        guard (0..<sentences.count).contains(idx) else { return }
+        let s = sentences[idx]
+        let singleActive = abLoopOn && abExplicitFirst == idx && abExplicitLast == idx
+            || (abLoopOn && abA.map { abs($0 - (s.startMs + subtitleDelayMs)) < 60 } ?? false && abB.map { abs($0 - (s.endMs + subtitleDelayMs)) < 80 } ?? false)
+        if singleActive {
+            abLoopOn = false; abA = nil; abB = nil; abExplicitFirst = nil; abExplicitLast = nil
+            player.stopRepeat()
+            pausePlayback()
+            flashCardNotice(idx, icon: "repeat", text: "已关闭本句 AB 循环并暂停播放", tone: "gray", duration: 4)
+        } else {
+            loopSentenceAB(idx)
+            flashCardNotice(idx, icon: "repeat.circle.fill", text: "已开启第 \(idx + 1) 句循环播放（AB 循环中，再点可停止）", tone: "green", duration: 6)
+        }
+    }
+
+    func toggleQueueGloss() {
+        guard subMode == .english || subMode == .gloss else { return }
+        let toGloss = subMode != .gloss
+        setSubMode(toGloss ? .gloss : .english)
+        let targetIdx = P.s
+        flashCardNotice(targetIdx, icon: "captions.bubble.fill", text: toGloss ? "已开启词下中文短释义（所有句子同步显示）" : "已切回纯英文字幕（词下释义已关闭）", tone: toGloss ? "green" : "blue", duration: 4)
+    }
+
+    func toggleQueueReview(_ idx: Int) {
+        guard (0..<sentences.count).contains(idx) else { return }
+        let s = sentences[idx]
+        let inReview = app.review.contains(s.text)
+        app.toggleReview(chunk: s.text, vid: course.id, sec: sessionSectionNumberForReview, si: idx)
+        flashCardNotice(idx,
+                        icon: inReview ? "calendar.badge.minus" : "calendar.badge.checkmark",
+                        text: inReview ? "已移出明日复习清单" : "已加入明日复习清单（明天复习日出现）",
+                        tone: inReview ? "gray" : "green", duration: 4)
+    }
+
+    private var sessionSectionNumberForReview: Int { section.n }
 }

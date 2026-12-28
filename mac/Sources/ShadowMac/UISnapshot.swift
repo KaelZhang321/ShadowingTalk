@@ -27,7 +27,15 @@ enum UISnapshot {
         fflush(stdout)
     }
 
+    private static var savedTrackPref: Any?
+    private static var savedMosaicOnPref: Any?
+    private static var savedMosaicHPref: Any?
+
     private static func run(_ app: AppState) async {
+        let defs = UserDefaults.standard
+        savedTrackPref = defs.object(forKey: "shadow.learningTrack")
+        savedMosaicOnPref = defs.object(forKey: "shadow.mosaicOn")
+        savedMosaicHPref = defs.object(forKey: "shadow.mosaicHeightPct")
         let shotDir = URL(fileURLWithPath: "/tmp/parrot_ui_shots", isDirectory: true)
         try? FileManager.default.removeItem(at: shotDir)
         try? FileManager.default.createDirectory(at: shotDir, withIntermediateDirectories: true)
@@ -434,7 +442,90 @@ enum UISnapshot {
             lsSession.player.setMuted(true)
             lsSession.pausePlayback()
             capture("26_ls100_blind_hundred", app: app)
+
+            // ===== v1.6.1：100LS 右侧单句按钮即时反馈与逻辑实测 =====
+            lsSession.enterLS100Stage(LS100Stage.segmentDrill.rawValue, autoplay: false)
+            lsSession.setLS100AutoSpeakWindow(false) // 截图与断言期间不自动循环进入倒计时
+            lsSession.player.setMuted(true)
+            lsSession.pausePlayback()
+            try? await Task.sleep(nanoseconds: 400_000_000)
+
+            // 1) 非当前行点击「播放本句」：应立即进入准备/播放，并真正出声播放（而非只改 lapLabel）
+            if lsSession.sentences.count > 2 {
+                lsSession.player.setMuted(true)
+                lsSession.tapQueuePlay(1)
+                lsSession.player.setMuted(true)
+                let immediateOk = lsSession.P.s == 1 && (lsSession.preparingSentenceIdx == 1 || lsSession.player.isPlaying || lsSession.P.playing)
+                check("100LS 点非当前行「播放本句」立即进入播放/切句准备态", immediateOk)
+
+                let tStart = Date()
+                while Date().timeIntervalSince(tStart) < 8.0 && !lsSession.player.isPlaying {
+                    lsSession.player.setMuted(true)
+                    try? await Task.sleep(nanoseconds: 120_000_000)
+                }
+                lsSession.player.setMuted(true)
+                check("100LS 右侧播放按钮真实播放对应句音频（isPlaying=true，不再只改提示文字）",
+                      lsSession.player.isPlaying && lsSession.P.s == 1,
+                      "streamReady=\(lsSession.streamReady) loadError=\(lsSession.player.loadError)")
+
+                // 2) 播放期间对卡片按钮做操作：星标收藏、明日复习、AI 深解提示——都直接在本卡内出回执
+                lsSession.toggleQueueStar(1)
+                lsSession.toggleQueueReview(2)
+                check("点击星标后卡片内即时显示已收藏回执且短语库已更新",
+                      lsSession.cardNotices[1] != nil && app.isPhraseSaved(english: lsSession.sentences[1].text, vid: full.id, startMs: lsSession.sentences[1].startMs))
+
+                try? await Task.sleep(nanoseconds: 400_000_000)
+                lsSession.player.setMuted(true)
+                lsSession.P.s = 1
+                lsSession.flashCardNotice(2, icon: "calendar.badge.checkmark", text: "已加入明日复习清单（明天复习日出现）· 点顶部徽章可取消", tone: "green", duration: 30)
+                lsSession.objectWillChange.send()
+                scrollRightQueueToRow(0)
+                try? await Task.sleep(nanoseconds: 300_000_000)
+                capture("29_ls100_queue_live_feedback", app: app)
+
+                // 3) 正在播放时再点同一行「暂停本句」：立即暂停并给卡片内提示
+                lsSession.tapQueuePlay(1)
+                try? await Task.sleep(nanoseconds: 350_000_000)
+                check("播放中再点本行播放按钮立即暂停（isPlaying=false）", !lsSession.player.isPlaying)
+
+                // 4) 本句内联成绩卡：最佳分 / SOE 分 / 听标准原声 / 听我的录音 按钮都在该句卡片内直接呈现
+                let s1 = lsSession.sentences[1]
+                var sc1 = mockScore(s: s1)
+                sc1.recPath = "/tmp/demo_queue_rec_1.m4a"
+                lsSession.lastScore = sc1
+                lsSession.lastScoreStartMs = s1.startMs
+                let demoWords = Array(s1.words.prefix(5)).enumerated().map { wi, w -> SOEWordResult in
+                    SOEWordResult(word: w.w, refWord: w.w, accuracy: wi == 1 ? 62 : 91, fluency: 88,
+                                  matchTag: wi == 1 ? 2 : 0, tagName: "match",
+                                  beginMs: wi * 280, endMs: wi * 280 + 230)
+                }
+                let demoSOE1 = SOEEvaluation(ok: true, refText: s1.text, overall: 90.4, accuracy: 89.2,
+                                             fluency: 94.0, completion: 100, grade: "优秀", words: demoWords,
+                                             lowWords: demoWords.filter { $0.needsPractice }.map { $0.word },
+                                             extraWords: [], durationSec: 1.8, evalMode: 0)
+                lsSession.soeResultsByStart[s1.startMs] = demoSOE1
+                let now = Date()
+                let fmt = DateFormatter(); fmt.dateFormat = "HH:mm:ss"
+                app.attemptLog.add(AttemptRecord(vid: full.id, sec: secZh.n, si: 1, sentence: s1.text,
+                                                 startMs: s1.startMs, endMs: s1.endMs,
+                                                 ts: now.timeIntervalSince1970, timeLabel: fmt.string(from: now),
+                                                 path: "/tmp/demo_queue_rec_1.m4a", durMs: s1.durMs,
+                                                 total: sc1.total, valid: sc1.valid, grade: sc1.grade))
+                lsSession.flashCardNotice(1, icon: "checkmark.circle.fill",
+                                          text: "本地节奏评分 \(sc1.total) 分（\(sc1.grade)）· 腾讯云 SOE 90 分（优秀）· 下方可直接回听", tone: "green", duration: 30)
+                lsSession.objectWillChange.send()
+                // 触发 PracticeView 自带 onChange(P.s) 居中滚动（先切到 0 再切回 1）
+                lsSession.P.s = 0
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                lsSession.P.s = 1
+                try? await Task.sleep(nanoseconds: 900_000_000)
+                capture("30_ls100_queue_inline_result", app: app)
+            }
             lsSession.stopAll()
+
+            // 5) 录音中原位横幅与实心红色「结束并评分 X.Xs」按钮视觉快照（不触发真实麦克风权限弹窗）
+            captureRecordingFeedbackPreview(app: app)
+
 
             // 第 24 屏：AI 深解三板块（本地规则秒出，弹窗抓 sheet）
             // 第 28 屏：100LS 模式下「怎么学」高亮 100LS 章节（大字号理论详解）
@@ -503,9 +594,89 @@ enum UISnapshot {
         print("UI_SNAPSHOT_CAPTURED=\(hashes.count) UNIQUE_HASHES=\(unique) PAUSE_OK=\(pauseCheckPassed) FUNC_FAILED=\(failedNames.joined(separator: "|"))")
         print("UI_SNAPSHOT_RESULT=\(ok ? "PASS" : "FAIL")")
         fflush(stdout)
+        // 恢复用户正式版偏好，测试绝不篡改正式 App 的学习模式与马赛克设置
+        if let v = savedTrackPref { defs.set(v, forKey: "shadow.learningTrack") } else { defs.removeObject(forKey: "shadow.learningTrack") }
+        if let v = savedMosaicOnPref { defs.set(v, forKey: "shadow.mosaicOn") } else { defs.removeObject(forKey: "shadow.mosaicOn") }
+        if let v = savedMosaicHPref { defs.set(v, forKey: "shadow.mosaicHeightPct") } else { defs.removeObject(forKey: "shadow.mosaicHeightPct") }
+        defs.synchronize()
         try? FileManager.default.removeItem(atPath: NSTemporaryDirectory() + "parrot_shadow_test_support")
         app.localEngine.stopSync()
         exit(ok ? 0 : 1)
+    }
+
+    private static func scrollRightQueueToRow(_ row: Int) {
+        for w in NSApp.windows where w.frame.width > 900 {
+            guard let root = w.contentView else { continue }
+            var found: [NSScrollView] = []
+            collectScrollViews(root, into: &found)
+            // 右栏单句列表 ScrollView 宽度介于 300~620 之间，且文档高度明显大于视口
+            for sv in found where sv.contentView.bounds.width >= 290 && sv.contentView.bounds.width <= 640 {
+                let targetY = CGFloat(row) * 250
+                if let doc = sv.documentView, doc.frame.height > targetY + sv.contentView.bounds.height * 0.5 {
+                    sv.contentView.scroll(to: NSPoint(x: 0, y: targetY))
+                    sv.reflectScrolledClipView(sv.contentView)
+                }
+            }
+        }
+    }
+
+    private static func collectScrollViews(_ view: NSView, into out: inout [NSScrollView]) {
+        if let sv = view as? NSScrollView { out.append(sv) }
+        for sub in view.subviews { collectScrollViews(sub, into: &out) }
+    }
+
+    private static func captureRecordingFeedbackPreview(app: AppState) {
+        let demoLevels: [Int] = [6, 12, 38, 72, 95, 84, 60, 48, 66, 88, 91, 74, 52, 34, 22, 16, 28, 45, 68, 80, 64, 40, 20, 10]
+        let recSpec = SentenceQueueFeedback.recordButton(isThisRowRecording: true, isStarting: false, anyRecording: true, elapsedMs: 4350)
+        let c = QueueToneColors.of(recSpec.tone, filled: true)
+        let content = VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                HStack(spacing: 5) {
+                    Image(systemName: "speaker.wave.2.fill")
+                    Text("重听本句").font(.system(size: 12.5, weight: .heavy))
+                }
+                .foregroundStyle(Theme.primaryBlueDark)
+                .frame(maxWidth: .infinity, minHeight: 34)
+                .background(RoundedRectangle(cornerRadius: 10).fill(Theme.skyLight))
+                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.primaryBlue.opacity(0.38), lineWidth: 1.2))
+
+                HStack(spacing: 5) {
+                    Image(systemName: recSpec.icon)
+                    Text(recSpec.label).font(.system(size: 12.5, weight: .heavy))
+                }
+                .foregroundStyle(c.fg)
+                .frame(maxWidth: .infinity, minHeight: 34)
+                .background(RoundedRectangle(cornerRadius: 10).fill(c.bg))
+                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(c.border, lineWidth: 1.2))
+            }
+            RowRecordingBanner(levels: demoLevels, elapsedMs: 4350, level: 72)
+            HStack(spacing: 6) {
+                Image(systemName: "mic.fill").foregroundStyle(Color(hex: 0xDC2626))
+                Text("正在录音第 2 句 · 大声跟读，说完点上方红色「结束并评分」").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Color(hex: 0xDC2626))
+            }
+            .padding(.horizontal, 9).padding(.vertical, 7)
+            .background(RoundedRectangle(cornerRadius: 9).fill(Color(hex: 0xFFF1F2)))
+            Text("Have you ever wondered why English sounds so different?").font(.system(size: 15, weight: .semibold))
+        }
+        .padding(14)
+        .frame(width: 440)
+        .background(RoundedRectangle(cornerRadius: 16).fill(Color(hex: 0xFFF7F7)))
+        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color(hex: 0xEF4444), lineWidth: 2))
+
+        let panel = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 440, height: 250),
+                             styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        panel.title = "录音中状态预览"
+        panel.backgroundColor = NSColor.white
+        panel.contentView = NSHostingView(rootView: content)
+        panel.isReleasedWhenClosed = false
+        panel.makeKeyAndOrderFront(nil)
+        panel.displayIfNeeded()
+        let fitH = panel.contentView?.fittingSize.height ?? 280
+        panel.setContentSize(NSSize(width: 440, height: max(250, fitH)))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.35))
+        let dir = URL(fileURLWithPath: "/tmp/parrot_ui_shots", isDirectory: true)
+        _ = saveCGWindow(panel, to: dir.appendingPathComponent("31_ls100_queue_recording_banner.png"), name: "31_ls100_queue_recording_banner", app: app)
+        panel.orderOut(nil)
     }
 
     private static func mockScore(s: Sentence) -> ShadowScore.Result {

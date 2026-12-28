@@ -2,7 +2,7 @@
 
 与「鹦鹉跟读 TV」同源的 **macOS 原生桌面客户端**：界面、播放、录音与评分用 **Swift + SwiftUI / AppKit + AVFoundation** 原生编写，不使用 Electron 或 WebView 网页套壳；自 v1.4.0 起在 App 资源目录内**内置本机独立引擎运行时**（完整服务端逻辑随包分发，仅监听本机回环地址）。
 
-- 当前版本：**`1.6.0`**（`CFBundleVersion = 8`，`CFBundleIdentifier = com.fubao.shadow.mac`）
+- 当前版本：**`1.6.1`**（`CFBundleVersion = 9`，`CFBundleIdentifier = com.fubao.shadow.mac`）
 - 系统要求：**macOS 13.0+**，**Apple Silicon（arm64）**
 - 默认数据来源：**本机独立引擎**（内置在 App 内的 Python 3.12 + yt-dlp + deno + 语料/字幕/切句/导入服务端代码，只在 `127.0.0.1` 回环地址运行，**不依赖任何外部服务器**，也不要求用户另装 Python/Homebrew/ffmpeg/Node/Deno）
 - 远程服务端：仅作可选模式（例如 Android 电视仍在使用的 `http://152.136.109.23:8765`，或自建服务器）；可在「设置 → 数据来源与本机独立引擎」一键切换。
@@ -10,16 +10,14 @@
 
 ## 下载与安装
 
-最新版 v1.6.0 发布在独立 GitHub Release **`mac-v1.6.0`**（与历史 TV 包、Mac 1.0.0 / 1.1.0 / 1.2.0 / 1.3.0 / 1.3.1 / 1.4.0 / 1.5.0 分开，永久保留不覆盖）：
+最新版 v1.6.1 发布在独立 GitHub Release **`mac-v1.6.1`**（与历史 TV 包、Mac 1.0.0 / 1.1.0 / 1.2.0 / 1.3.0 / 1.3.1 / 1.4.0 / 1.5.0 / 1.6.0 分开，永久保留不覆盖）：
 
-- `ParrotShadowingMac-v1.6.0-macOS-arm64.dmg`（推荐，约 65 MB）：打开后把 `ParrotShadowingMac.app` 拖入 `Applications`（镜像内已带 `/Applications` 快捷方式）。
-  - SHA-256：`cc9db73ada0104cd25ea4acdaa914df331e278d449dd64739227b5078a141005`
-- `ParrotShadowingMac-v1.6.0-macOS-arm64.zip`（约 60 MB）：解压后把 App 拖入「应用程序」。
-  - SHA-256：`de552a8fb9407b1d6dbf6f1b90dbd6f8d343fd1a06fd58311c905eb04f92531c`
+- `ParrotShadowingMac-v1.6.1-macOS-arm64.dmg`（推荐，约 65 MB）：打开后把 `ParrotShadowingMac.app` 拖入 `Applications`（镜像内已带 `/Applications` 快捷方式）。
+  - SHA-256：`f6123e2ab44987e0bca2a9d71deecaf65fdca1cb93b46c38f9dcf35309ce4007`
+- `ParrotShadowingMac-v1.6.1-macOS-arm64.zip`（约 60 MB）：解压后把 App 拖入「应用程序」。
+  - SHA-256：`1a46ea4a6f52c383c96cb99bcd01c458ed86bafe79780723c507a0023318ee7a`
 
-> 历史版本保留位置：Mac 1.5.0 在 `mac-v1.5.0`，Mac 1.4.0 在 `mac-v1.4.0`，Mac 1.3.1 在 `mac-v1.3.1`，Mac 1.3.0 在 `mac-v1.3.0`，Mac 1.2.0 在 `mac-v1.2.0`，Mac 1.1.0 在 `mac-v1.1.0`，Mac 1.0.0 在原 Release `v1.4.0` 资产中（`v1.4.0` tag 是历史 TV/Mac 1.0 包，请勿混淆）。
-
-> 历史版本保留位置：Mac 1.4.0 在 `mac-v1.4.0`，Mac 1.3.1 在 `mac-v1.3.1`，Mac 1.3.0 在 `mac-v1.3.0`，Mac 1.2.0 在 `mac-v1.2.0`，Mac 1.1.0 在 `mac-v1.1.0`，Mac 1.0.0 在原 Release `v1.4.0` 资产中（`v1.4.0` tag 是历史 TV/Mac 1.0 包，请勿混淆）。
+> 历史版本保留位置：Mac 1.6.0 在 `mac-v1.6.0`，Mac 1.5.0 在 `mac-v1.5.0`，Mac 1.4.0 在 `mac-v1.4.0`，Mac 1.3.1 在 `mac-v1.3.1`，Mac 1.3.0 在 `mac-v1.3.0`，Mac 1.2.0 在 `mac-v1.2.0`，Mac 1.1.0 在 `mac-v1.1.0`，Mac 1.0.0 在原 Release `v1.4.0` 资产中（`v1.4.0` tag 是历史 TV/Mac 1.0 包，请勿混淆）。
 
 > **给其他 Mac 安装**：拷过去 `.dmg`（或 `.zip`）即可，**对方不需要安装任何其它应用**（不用装 Homebrew、Python、yt-dlp、ffmpeg、Node、Deno）。硬性前提：对方电脑必须是 **Apple Silicon（arm64）+ macOS 13.0 及以上**（Intel Mac 不支持）。首次打开因未做 Apple 公证可能提示「无法验证开发者」：在 Finder 中**右键 App → 打开**，或执行：
 >
@@ -28,6 +26,19 @@
 > ```
 
 > **权限说明**：本包为 ad-hoc 签名（`codesign -s -`），非沙盒运行（保留本机数据目录读写与内嵌本地服务子进程能力）。首次使用麦克风跟读或导入「无英文字幕」的链接需要本机语音识别时，系统会弹窗请求「麦克风」与「语音识别」权限，点击允许即可（在「系统设置 → 隐私与安全性」中也可手动开启）。所有数据保存在 `~/Library/Application Support/ParrotShadowing/`，本机引擎数据与自定义课程保存在其下 `local_engine/`。
+
+## v1.6.1：100LS 右侧单句按钮即时反馈与播放/录音逻辑根治
+
+### 1. 根治「点播放没效果」「录音只变颜色、状态混乱」
+- **点播放不播的根因**：原单句 ▶ 调 `jumpToSentence`，100LS 下暂停态只改 `lapLabel` 提示按空格（盲听/百遍阶段甚至不播），且 `playLS100Range` 播的是整节起点而非该句；首次切句需异步精剪 WAV，准备期 `isPlaying=false` 导致按钮零反馈；`player.loadError` 从未在 UI 展示。
+- **新播放闭环**：新增 `PracticeSession.tapQueuePlay(_:)`——直接对该句触发播放/精剪；准备期按钮立即变为转圈 + 「正在准备音频…」，起播后变为实心绿「暂停本句」（再点立即暂停/取消准备，进度条实时前进）；跟读窗口显示「重听本句」、暂停显示「重播本句」。音频加载失败在卡片内直接显示红条与「重新取流」按钮。
+- **新录音闭环**：新增 `tapQueueRecord(_:)`——不走 `jumpToSentence`（避免触发自动播放与权限异步竞争），干净停播放后直接开录并绑定 `recordingSentenceIdx`。录音中该行按钮变为实心红「结束并评分 X.Xs」，卡片内嵌实时电平柱横幅（30s 自动停录也会自动走评分结算，不再卡死录音态）；点另一行「换录这句」会先结算当前录音再在目标句开录；结果锁定在被录的那张卡片内，不因中途切句记错句子。
+
+### 2. 每个按钮都有「图标 + 明确文字 + 原位状态回执」
+- **主按钮大胶囊**：`播放本句 / 正在准备音频… / 暂停本句 / 重听本句 / 重播本句` 与 `录音评分 / 开启麦克风中… / 换录这句 / 结束并评分 X.Xs`，按下统一带 `FeedbackButtonStyle` 缩放按压回弹。
+- **次级功能全部改文字胶囊**：词下释义、收藏（`已收藏 / 已收藏 ✓`）、循环本句（`循环本句 / 循环中 · 点击停`）、AI 深解、复习（顶部可点徽章 `复习中 · 点取消`）、更多菜单 `···`；点击后立刻弹出**卡片内部**彩色回执条（`CardActionNotice`，带图标/色调/序号，4–10 秒自动消失），不再只改一个小图标颜色。
+- **本句成绩内联在卡片底部**：本地五维最佳分与 SOE 分数直接嵌在对应句子卡片里，附 `听标准原声 / 停止原声`（URL 预览试听原声）、`听我的录音 / 停止回放`（回听刚录的 WAV，实时监听 `playingPath` 刷新）、`波形与逐词` 按钮。
+- **字幕纯净保护补强**：修复 `译` 按钮与 `beginLoopSelection()` 在盲听/中文阶段误把字幕切回英文而泄露原文的问题；卡片支持单击选中高亮、双击直接播放本句。
 
 ## v1.6.0：字幕源与切句根治 + 首页唯一学习模式 + 100LS 原书五阶段 + AI 深解 + 腾讯云 SOE 评分 + 独立视觉色板
 
@@ -324,11 +335,11 @@ mac/
 │       ├── Views/                       # RootView、ShelfView、HomeView、PracticeView、ABTimelineView、TranscriptPanel、
 │       │                                # LessonViews、PhrasesView、WordCardView、VocabAndSettingsViews（含本机引擎设置）等原生视图
 │       ├── SelfCheck.swift              # --selfcheck 本机引擎/播放器/循环/精讲/导入接口校验全链路自检
-│       └── UISnapshot.swift             # --ui-snapshot 28 屏真实窗口渲染与功能冒烟断言
-├── Tests/ShadowCoreTests/               # CoreTests(7) + Workbench(5) + IntervalAndPronunciation(12) + SentenceBoundary(7) + LS100(7) + MosaicMath(2) + V16CoreTests(5) = 45 项 XCTest
+│       └── UISnapshot.swift             # --ui-snapshot 31 屏真实窗口渲染与功能冒烟断言
+├── Tests/ShadowCoreTests/               # CoreTests(7) + Workbench(5) + IntervalAndPronunciation(12) + SentenceBoundary(7) + LS100(7) + MosaicMath(2) + V16CoreTests(5) + V161QueueFeedbackTests(4) = 49 项 XCTest
 ├── THIRD_PARTY_NOTICES.md               # TideSparrow/shadowing-english MIT 许可证声明
 ├── tools/
-│   ├── build_app.sh                     # 45 项单测 → Release → 内嵌引擎准备 → .app → 全部 Mach-O 签名 → zip + DMG
+│   ├── build_app.sh                     # 49 项单测 → Release → 内嵌引擎准备 → .app → 全部 Mach-O 签名 → zip + DMG
 │   ├── prepare_local_engine.sh          # uv 安装独立 Python 3.12 / yt-dlp / yt-dlp-ejs / deno（仅构建机需要 uv 与网络）
 │   ├── stage_local_engine.py            # 组装可重定位引擎目录、清理 tkinter/测试目录、@rpath 修正、otool 审计与许可证汇总
 │   └── package_artifacts.py             # Python zipfile（保留权限与软链接）与 DMG 打包
@@ -345,7 +356,7 @@ mac/
 # 单测（外层沙箱环境中需加 --disable-sandbox；本机终端直接运行可省略）
 swift test --disable-sandbox
 
-# 完整构建 + 打包 dist/ParrotShadowingMac.app、v1.6.0 zip、dmg（保留历史本地旧版安装包）
+# 完整构建 + 打包 dist/ParrotShadowingMac.app、v1.6.1 zip、dmg（保留历史本地旧版安装包）
 ./tools/build_app.sh
 ```
 
@@ -359,11 +370,20 @@ APP=dist/ParrotShadowingMac.app/Contents/MacOS/ParrotShadowingMac
 # 1) 本机独立引擎启动/导入参数校验/LLM 热更接口/语料/音频缓存/AVPlayer/原视频 Range 206 与真实像素帧解码/精剪切句自检
 "$APP" --selfcheck
 
-# 2) 28 屏真实 GUI 截图 + 功能冒烟（输出 /tmp/parrot_ui_shots，含 100LS 五阶段、中文字幕第2遍、AI 深解、SOE 卡、大字指南与 LLM/SOE 设置，校验 28 个 SHA-256 唯一与全部断言）
+# 2) 31 屏真实 GUI 截图 + 功能冒烟（输出 /tmp/parrot_ui_shots，含 100LS 五阶段、中文字幕第2遍、AI 深解、SOE 卡、大字指南、LLM/SOE 设置与单句卡片即时反馈/内联成绩/录音横幅，校验 31 个 SHA-256 唯一与全部断言）
 "$APP" --ui-snapshot
 ```
 
-## 实测验证结论（v1.6.0）
+## 实测验证结论（v1.6.1）
+
+- **单元测试与编译**：Swift `swift test --disable-sandbox` **49/49 通过**（新增 `QueueFeedback.swift` 纯逻辑规格与 `V161QueueFeedbackTests` 4 项，覆盖播放 5 态、录音 4 态、`3.5s` 计时标签、进度夹紧与电平条拉伸）；Python `server/test_v16_pipeline.py` **6/6 通过**。`./tools/build_app.sh` 全流程退出码 0，Release **0 error / 0 warning**（仅 `hdiutil` 自身弃用提示）。
+- **包内 `--selfcheck`：PASS**（退出码 0，`docs/test-artifacts/selfcheck_v1.6.1.log`）；**包内 `--ui-snapshot`：PASS**（退出码 0，`docs/test-artifacts/ui_snapshot_v1.6.1.log`）：**31 张**真实窗口截图 SHA-256 **31 个全唯一**（`UNIQUE_HASHES=31`），`PAUSE_OK=true`，`FUNC_FAILED` 为空。新增第 29–31 屏实测：真实调 `tapQueuePlay(1)` 立即进入准备态并起播（`player.isPlaying == true`）、收藏按钮产生卡片内文字回执、再次点击播放立即暂停并显示「重播本句」；内联本句成绩卡（本地分 + SOE 分 + 听标准原声/听我的录音按钮）完整居中展示；独立小窗展示录音中电平柱横幅与实心红「结束并评分 4.3s」按钮。截图归档于 [`docs/screenshots-v1.6/`](docs/screenshots-v1.6/) 并已逐张 `ViewImage` 目检确认。
+- **测试与生产偏好隔离修复**：`AppState.setLearningTrack` 增加 `sessionMismatch` 判断（同轨道偏好但会话模式不一致时仍正确重置会话），`UISnapshot` 起止保存并恢复用户 `learningTrack` / 马赛克偏好；修复临时预览窗口 `isReleasedWhenClosed` 默认 true 导致的关闭二次释放崩溃。
+- **本机 `/Applications` 实测**：已替换为 `v1.6.1 (9)`（旧版完整移入 `~/.Trash` 备份），`codesign --verify --deep --strict` 通过，`open` 启动后 `127.0.0.1:18765/api/health` 返回 `ok:true`、`videosReady=766`，`shadow.learningTrack` 保持 `ls100`。
+- **分发包**：`ParrotShadowingMac-v1.6.1-macOS-arm64.zip`（63,334,617 B）SHA-256 `1a46ea4a6f52c383c96cb99bcd01c458ed86bafe79780723c507a0023318ee7a`；`ParrotShadowingMac-v1.6.1-macOS-arm64.dmg`（68,062,307 B）SHA-256 `f6123e2ab44987e0bca2a9d71deecaf65fdca1cb93b46c38f9dcf35309ce4007`（另存 `docs/test-artifacts/sha256_v1.6.1.txt`）。独立发布在 Release `mac-v1.6.1`（`mac-v1.6.0` 等全部历史 Release 保留不覆盖）。
+- **说明**：本轮为纯 Mac 客户端 UI/交互与会话逻辑修复，内嵌后端 `SERVER_VERSION` 保持 `1.6.0`（后端协议无变更）。
+
+## 历史实测记录（v1.6.0）
 
 - **单元测试与编译**：Swift `swift test --disable-sandbox` **45/45 通过**（LS100Tests 重写为原书五阶段 7 项，新增 `V16CoreTests` 5 项覆盖 AI 深解三板块/LLM 解析回退、SOE MatchTag 配色与建议、`zh` 字段 Codable 往返、句尾硬夹下一句起音前）；Python `server/test_v16_pipeline.py` **6/6 通过**（不读真实密钥、不联网）。`./tools/build_app.sh` 全流程退出码 0，Release **0 error / 0 warning**（仅 `hdiutil` 自身弃用提示）。
 - **包内 `--selfcheck`：PASS**（退出码 0，`docs/test-artifacts/selfcheck_v1.6.0.log`）；**包内 `--ui-snapshot`：PASS**（退出码 0，`docs/test-artifacts/ui_snapshot_v1.6.0.log`）：**28 张**真实窗口截图 SHA-256 **28 个全唯一**（`UNIQUE_HASHES=28`），`PAUSE_OK=true`，全部 `UI_FUNC_CHECK` PASS（新增首页切全局模式清空旧会话互斥断言、100LS 第2遍字幕切中文、第4步单句目标遍数、第5步目标 97 遍、AI 深解本地三板块即时生成、SOE 结果按句读取）。截图归档于 [`docs/screenshots-v1.6/`](docs/screenshots-v1.6/) 并已逐张 `ViewImage` 目检确认第2遍中文纯显、AI 深解序号连续、SOE 卡配色与新翡翠主题一致。

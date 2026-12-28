@@ -160,7 +160,9 @@ final class AppState: ObservableObject {
     var soeUsable: Bool { soeConfig.configured && (soeConfig.enabled && ((UserDefaults.standard.object(forKey: "shadow.soeEnabled") as? Bool) ?? true)) }
 
     func setLearningTrack(_ track: LearningTrack) {
-        guard learningTrack != track else { return }
+        // 即使偏好值相同，若当前仍残留另一种模式的活动会话，也必须清理以维持全站互斥
+        let sessionMismatch = activePractice.map { $0.mode != track.practiceMode } ?? false
+        guard learningTrack != track || sessionMismatch else { return }
         learningTrack = track
         UserDefaults.standard.set(track.rawValue, forKey: "shadow.learningTrack")
         // 全站互斥：切换全局学习模式时结束旧模式会话，避免带着另一种模式留在工作台

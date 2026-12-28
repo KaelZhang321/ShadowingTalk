@@ -136,6 +136,55 @@ extension View {
     func toyOutline(_ textColor: Color = Theme.primaryBlueDark, fontSize: CGFloat = 13) -> some View {
         self.buttonStyle(ToyOutlineButtonStyle(textColor: textColor, fontSize: fontSize))
     }
+
+    /// 点击瞬间即给出缩放+压暗回弹反馈，不等异步结果返回就能感到「按到了」。
+    func feedbackButton(scale: CGFloat = 0.94) -> some View {
+        self.buttonStyle(FeedbackButtonStyle(pressedScale: scale))
+    }
+}
+
+struct FeedbackButtonStyle: ButtonStyle {
+    var pressedScale: CGFloat = 0.94
+
+    func makeBody(configuration: Configuration) -> some View {
+        let pressed = configuration.isPressed
+        return configuration.label
+            .scaleEffect(pressed ? pressedScale : 1.0)
+            .brightness(pressed ? -0.05 : 0)
+            .shadow(color: Color.black.opacity(pressed ? 0.0 : 0.06), radius: pressed ? 0 : 3, x: 0, y: 1)
+            .animation(.spring(response: 0.22, dampingFraction: 0.62), value: pressed)
+    }
+}
+
+struct QueueToneColors {
+    var fg: Color
+    var bg: Color
+    var border: Color
+
+    static func of(_ tone: String, filled: Bool) -> QueueToneColors {
+        switch tone {
+        case "green":
+            return filled
+                ? QueueToneColors(fg: .white, bg: Theme.brandGreen, border: Theme.brandGreenDark)
+                : QueueToneColors(fg: Theme.brandGreenDark, bg: Theme.greenTint, border: Theme.brandGreen.opacity(0.5))
+        case "red":
+            return filled
+                ? QueueToneColors(fg: .white, bg: Color(hex: 0xDC2626), border: Color(hex: 0xB91C1C))
+                : QueueToneColors(fg: Color(hex: 0xDC2626), bg: Color(hex: 0xFFF1F2), border: Color(hex: 0xFDA4AF))
+        case "amber":
+            return filled
+                ? QueueToneColors(fg: .white, bg: Theme.orangeAccent, border: Theme.orangeDeep)
+                : QueueToneColors(fg: Theme.orangeDeep, bg: Color(hex: 0xFFFBEB), border: Color(hex: 0xF59E0B).opacity(0.45))
+        case "gray":
+            return filled
+                ? QueueToneColors(fg: .white, bg: Color(hex: 0x475569), border: Color(hex: 0x334155))
+                : QueueToneColors(fg: Theme.textSecondary, bg: Theme.softGray, border: Theme.borderGray)
+        default:
+            return filled
+                ? QueueToneColors(fg: .white, bg: Theme.primaryBlue, border: Theme.primaryBlueDark)
+                : QueueToneColors(fg: Theme.primaryBlueDark, bg: Theme.skyLight, border: Theme.primaryBlue.opacity(0.38))
+        }
+    }
 }
 
 // MARK: - 通用部件

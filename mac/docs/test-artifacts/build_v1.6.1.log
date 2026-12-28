@@ -1,0 +1,176 @@
+[1/6] 运行纯逻辑单元测试
+Building for debugging...
+[2 / 19]
+[3 / 20] ShadowCore
+[5 / 21] ShadowCore
+[8 / 11] ShadowMac-product
+[13 / 16] ShadowMac-product
+[14 / 16] ShadowMac-product
+[16 / 18] ShadowMac-product
+[18 / 20] ShadowMac-product
+Build complete! (14.22秒)
+Test Suite 'All tests' started at 2026-12-29 07:30:33.986.
+Test Suite 'ShadowCoreTests.xctest' started at 2026-12-29 07:30:33.988.
+Test Suite 'CoreTests' started at 2026-12-29 07:30:33.988.
+Test Case '-[ShadowCoreTests.CoreTests testAiTemplatesWordAndSentenceAndSplitLlm]' started.
+Test Case '-[ShadowCoreTests.CoreTests testAiTemplatesWordAndSentenceAndSplitLlm]' passed (0.013 seconds).
+Test Case '-[ShadowCoreTests.CoreTests testDeckBundledLoadsAndResolvesInflections]' started.
+Test Case '-[ShadowCoreTests.CoreTests testDeckBundledLoadsAndResolvesInflections]' passed (0.008 seconds).
+Test Case '-[ShadowCoreTests.CoreTests testLoopConfigPresetsAndClamp]' started.
+Test Case '-[ShadowCoreTests.CoreTests testLoopConfigPresetsAndClamp]' passed (0.001 seconds).
+Test Case '-[ShadowCoreTests.CoreTests testPlanAlternatingDifficultyAndModelDecoding]' started.
+Test Case '-[ShadowCoreTests.CoreTests testPlanAlternatingDifficultyAndModelDecoding]' passed (0.001 seconds).
+Test Case '-[ShadowCoreTests.CoreTests testPracticeStateFullSevenStepsAndQuick]' started.
+Test Case '-[ShadowCoreTests.CoreTests testPracticeStateFullSevenStepsAndQuick]' passed (0.000 seconds).
+Test Case '-[ShadowCoreTests.CoreTests testReviewQueueIntervalsAndMastering]' started.
+Test Case '-[ShadowCoreTests.CoreTests testReviewQueueIntervalsAndMastering]' passed (0.000 seconds).
+Test Case '-[ShadowCoreTests.CoreTests testShadowScoreSilentAndAlignedSpeech]' started.
+Test Case '-[ShadowCoreTests.CoreTests testShadowScoreSilentAndAlignedSpeech]' passed (0.000 seconds).
+Test Suite 'CoreTests' passed at 2026-12-29 07:30:34.013.
+	 Executed 7 tests, with 0 failures (0 unexpected) in 0.023 (0.025) seconds
+Test Suite 'IntervalAndPronunciationTests' started at 2026-12-29 07:30:34.013.
+Test Case '-[ShadowCoreTests.IntervalAndPronunciationTests testCoachingTipsLinkSpellingAndSentenceChanges]' started.
+Test Case '-[ShadowCoreTests.IntervalAndPronunciationTests testCoachingTipsLinkSpellingAndSentenceChanges]' passed (0.001 seconds).
+Test Case '-[ShadowCoreTests.IntervalAndPronunciationTests testFourLoopLabelsMatchReference]' started.
+Test Case '-[ShadowCoreTests.IntervalAndPronunciationTests testFourLoopLabelsMatchReference]' passed (0.000 seconds).
+Test Case '-[ShadowCoreTests.IntervalAndPronunciationTests testIntervalOverlapIncludesSentenceGapsAndBExclusive]' started.
+Test Case '-[ShadowCoreTests.IntervalAndPronunciationTests testIntervalOverlapIncludesSentenceGapsAndBExclusive]' passed (0.000 seconds).
+Test Case '-[ShadowCoreTests.IntervalAndPronunciationTests testJumpInsideKeepsLoopOutsideClearsAndHandleDrag]' started.
+Test Case '-[ShadowCoreTests.IntervalAndPronunciationTests testJumpInsideKeepsLoopOutsideClearsAndHandleDrag]' passed (0.000 seconds).
+Test Case '-[ShadowCoreTests.IntervalAndPronunciationTests testRangeForLinesNormalizesOrderAndIncludesTrailingEnd]' started.
+Test Case '-[ShadowCoreTests.IntervalAndPronunciationTests testRangeForLinesNormalizesOrderAndIncludesTrailingEnd]' passed (0.000 seconds).
+Test Case '-[ShadowCoreTests.IntervalAndPronunciationTests testSelectionStateMachineAndLeaveLoopIfOutside]' started.
+Test Case '-[ShadowCoreTests.IntervalAndPronunciationTests testSelectionStateMachineAndLeaveLoopIfOutside]' passed (0.000 seconds).
+Test Case '-[ShadowCoreTests.IntervalAndPronunciationTests testStudyPrefsDecodeLegacyJSONWithNewDefaults]' started.
+Test Case '-[ShadowCoreTests.IntervalAndPronunciationTests testStudyPrefsDecodeLegacyJSONWithNewDefaults]' passed (0.000 seconds).
+Test Case '-[ShadowCoreTests.IntervalAndPronunciationTests testSubtitleDelayShiftsAudioRangeAndClamps]' started.
+Test Case '-[ShadowCoreTests.IntervalAndPronunciationTests testSubtitleDelayShiftsAudioRangeAndClamps]' passed (0.000 seconds).
+Test Case '-[ShadowCoreTests.IntervalAndPronunciationTests testTrimLeadingSilencePreservesConsonantsAndInternalPauses]' started.
+Test Case '-[ShadowCoreTests.IntervalAndPronunciationTests testTrimLeadingSilencePreservesConsonantsAndInternalPauses]' passed (0.001 seconds).
+Test Case '-[ShadowCoreTests.IntervalAndPronunciationTests testWaveformBucketsAndExcerptBoundaries]' started.
+Test Case '-[ShadowCoreTests.IntervalAndPronunciationTests testWaveformBucketsAndExcerptBoundaries]' passed (0.003 seconds).
+Test Case '-[ShadowCoreTests.IntervalAndPronunciationTests testWavRoundTripAndLinearResample]' started.
+Test Case '-[ShadowCoreTests.IntervalAndPronunciationTests testWavRoundTripAndLinearResample]' passed (0.002 seconds).
+Test Case '-[ShadowCoreTests.IntervalAndPronunciationTests testWordAlignmentDetectsMissingUncertainAndExtras]' started.
+Test Case '-[ShadowCoreTests.IntervalAndPronunciationTests testWordAlignmentDetectsMissingUncertainAndExtras]' passed (0.001 seconds).
+Test Suite 'IntervalAndPronunciationTests' passed at 2026-12-29 07:30:34.026.
+	 Executed 12 tests, with 0 failures (0 unexpected) in 0.010 (0.012) seconds
+Test Suite 'LS100Tests' started at 2026-12-29 07:30:34.026.
+Test Case '-[ShadowCoreTests.LS100Tests testBlindHundred97RoundsCompletes100LS]' started.
+Test Case '-[ShadowCoreTests.LS100Tests testBlindHundred97RoundsCompletes100LS]' passed (0.000 seconds).
+Test Case '-[ShadowCoreTests.LS100Tests testFiveStagesMatchOriginalBookSubtitleTheory]' started.
+Test Case '-[ShadowCoreTests.LS100Tests testFiveStagesMatchOriginalBookSubtitleTheory]' passed (0.000 seconds).
+Test Case '-[ShadowCoreTests.LS100Tests testLearningTrackMutuallyExclusivePracticeMode]' started.
+Test Case '-[ShadowCoreTests.LS100Tests testLearningTrackMutuallyExclusivePracticeMode]' passed (0.000 seconds).
+Test Case '-[ShadowCoreTests.LS100Tests testLegacyArchiveDecodesWith97DefaultAndStageClamped]' started.
+Test Case '-[ShadowCoreTests.LS100Tests testLegacyArchiveDecodesWith97DefaultAndStageClamped]' passed (0.001 seconds).
+Test Case '-[ShadowCoreTests.LS100Tests testOnePassRequiresBothListenAndSpeak]' started.
+Test Case '-[ShadowCoreTests.LS100Tests testOnePassRequiresBothListenAndSpeak]' passed (0.000 seconds).
+Test Case '-[ShadowCoreTests.LS100Tests testSegmentDrillCycleTargetAndAdvance]' started.
+Test Case '-[ShadowCoreTests.LS100Tests testSegmentDrillCycleTargetAndAdvance]' passed (0.000 seconds).
+Test Case '-[ShadowCoreTests.LS100Tests testTargetClampAndSpeakWindowBounds]' started.
+Test Case '-[ShadowCoreTests.LS100Tests testTargetClampAndSpeakWindowBounds]' passed (0.000 seconds).
+Test Suite 'LS100Tests' passed at 2026-12-29 07:30:34.030.
+	 Executed 7 tests, with 0 failures (0 unexpected) in 0.003 (0.004) seconds
+Test Suite 'MosaicMathTests' started at 2026-12-29 07:30:34.030.
+Test Case '-[ShadowCoreTests.MosaicMathTests testAspectFitRectLetterboxAndPillarbox]' started.
+Test Case '-[ShadowCoreTests.MosaicMathTests testAspectFitRectLetterboxAndPillarbox]' passed (0.000 seconds).
+Test Case '-[ShadowCoreTests.MosaicMathTests testMosaicStripAnchorsToVideoBottomNotLetterbox]' started.
+Test Case '-[ShadowCoreTests.MosaicMathTests testMosaicStripAnchorsToVideoBottomNotLetterbox]' passed (0.000 seconds).
+Test Suite 'MosaicMathTests' passed at 2026-12-29 07:30:34.031.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.001 (0.001) seconds
+Test Suite 'SentenceBoundaryTests' started at 2026-12-29 07:30:34.031.
+Test Case '-[ShadowCoreTests.SentenceBoundaryTests testApproxBInsideWidePauseNeverReachesNextSpeech]' started.
+Test Case '-[ShadowCoreTests.SentenceBoundaryTests testApproxBInsideWidePauseNeverReachesNextSpeech]' passed (0.031 seconds).
+Test Case '-[ShadowCoreTests.SentenceBoundaryTests testEndCutFallsInValleyBeforeNextSentence]' started.
+Test Case '-[ShadowCoreTests.SentenceBoundaryTests testEndCutFallsInValleyBeforeNextSentence]' passed (0.030 seconds).
+Test Case '-[ShadowCoreTests.SentenceBoundaryTests testMicroFadeOnlyTouchesEdges]' started.
+Test Case '-[ShadowCoreTests.SentenceBoundaryTests testMicroFadeOnlyTouchesEdges]' passed (0.000 seconds).
+Test Case '-[ShadowCoreTests.SentenceBoundaryTests testNarrowValleyBeforeLoudNextBurstProtectsLastWord]' started.
+Test Case '-[ShadowCoreTests.SentenceBoundaryTests testNarrowValleyBeforeLoudNextBurstProtectsLastWord]' passed (0.021 seconds).
+Test Case '-[ShadowCoreTests.SentenceBoundaryTests testPreviousSentenceTailExcludedAtStart]' started.
+Test Case '-[ShadowCoreTests.SentenceBoundaryTests testPreviousSentenceTailExcludedAtStart]' passed (0.025 seconds).
+Test Case '-[ShadowCoreTests.SentenceBoundaryTests testPureSilenceAndTinyInputFallback]' started.
+Test Case '-[ShadowCoreTests.SentenceBoundaryTests testPureSilenceAndTinyInputFallback]' passed (0.011 seconds).
+Test Case '-[ShadowCoreTests.SentenceBoundaryTests testTightSentenceRangeRemovesFixedPadding]' started.
+Test Case '-[ShadowCoreTests.SentenceBoundaryTests testTightSentenceRangeRemovesFixedPadding]' passed (0.000 seconds).
+Test Suite 'SentenceBoundaryTests' passed at 2026-12-29 07:30:34.151.
+	 Executed 7 tests, with 0 failures (0 unexpected) in 0.118 (0.120) seconds
+Test Suite 'V161QueueFeedbackTests' started at 2026-12-29 07:30:34.151.
+Test Case '-[ShadowCoreTests.V161QueueFeedbackTests testLevelBarsReflectVoiceLevel]' started.
+Test Case '-[ShadowCoreTests.V161QueueFeedbackTests testLevelBarsReflectVoiceLevel]' passed (0.000 seconds).
+Test Case '-[ShadowCoreTests.V161QueueFeedbackTests testPlayButtonStatesAreDistinctAndImmediate]' started.
+Test Case '-[ShadowCoreTests.V161QueueFeedbackTests testPlayButtonStatesAreDistinctAndImmediate]' passed (0.000 seconds).
+Test Case '-[ShadowCoreTests.V161QueueFeedbackTests testPlayProgressClampsSafely]' started.
+Test Case '-[ShadowCoreTests.V161QueueFeedbackTests testPlayProgressClampsSafely]' passed (0.000 seconds).
+Test Case '-[ShadowCoreTests.V161QueueFeedbackTests testRecordButtonStatesAreUnmistakable]' started.
+Test Case '-[ShadowCoreTests.V161QueueFeedbackTests testRecordButtonStatesAreUnmistakable]' passed (0.000 seconds).
+Test Suite 'V161QueueFeedbackTests' passed at 2026-12-29 07:30:34.153.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.001 (0.002) seconds
+Test Suite 'V16CoreTests' started at 2026-12-29 07:30:34.153.
+Test Case '-[ShadowCoreTests.V16CoreTests testChineseSubtitleFieldDecodesAndRoundTrips]' started.
+Test Case '-[ShadowCoreTests.V16CoreTests testChineseSubtitleFieldDecodesAndRoundTrips]' passed (0.000 seconds).
+Test Case '-[ShadowCoreTests.V16CoreTests testDeepAnalysisAlwaysProducesThreeRequiredSections]' started.
+Test Case '-[ShadowCoreTests.V16CoreTests testDeepAnalysisAlwaysProducesThreeRequiredSections]' passed (0.001 seconds).
+Test Case '-[ShadowCoreTests.V16CoreTests testDeepAnalysisParsesLLMThreeBoardsAndFallsBackMissingBoard]' started.
+Test Case '-[ShadowCoreTests.V16CoreTests testDeepAnalysisParsesLLMThreeBoardsAndFallsBackMissingBoard]' passed (0.003 seconds).
+Test Case '-[ShadowCoreTests.V16CoreTests testSentenceBoundaryNeverCrossesNextSentenceStartHardCap]' started.
+Test Case '-[ShadowCoreTests.V16CoreTests testSentenceBoundaryNeverCrossesNextSentenceStartHardCap]' passed (0.017 seconds).
+Test Case '-[ShadowCoreTests.V16CoreTests testSOEEvaluationDecodingWordTagsAndAdvice]' started.
+Test Case '-[ShadowCoreTests.V16CoreTests testSOEEvaluationDecodingWordTagsAndAdvice]' passed (0.001 seconds).
+Test Suite 'V16CoreTests' passed at 2026-12-29 07:30:34.177.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.023 (0.024) seconds
+Test Suite 'WorkbenchTests' started at 2026-12-29 07:30:34.177.
+Test Case '-[ShadowCoreTests.WorkbenchTests testAttemptLogPerSentenceBestAndCap]' started.
+Test Case '-[ShadowCoreTests.WorkbenchTests testAttemptLogPerSentenceBestAndCap]' passed (0.001 seconds).
+Test Case '-[ShadowCoreTests.WorkbenchTests testExportEncoderBOMAndQuoting]' started.
+Test Case '-[ShadowCoreTests.WorkbenchTests testExportEncoderBOMAndQuoting]' passed (0.000 seconds).
+Test Case '-[ShadowCoreTests.WorkbenchTests testGrowthXPLevelsAndAchievements]' started.
+Test Case '-[ShadowCoreTests.WorkbenchTests testGrowthXPLevelsAndAchievements]' passed (0.001 seconds).
+Test Case '-[ShadowCoreTests.WorkbenchTests testLocalThreeCardLessonAndLLMParsers]' started.
+Test Case '-[ShadowCoreTests.WorkbenchTests testLocalThreeCardLessonAndLLMParsers]' passed (0.011 seconds).
+Test Case '-[ShadowCoreTests.WorkbenchTests testPhraseBookReviewCycleAndPersistence]' started.
+Test Case '-[ShadowCoreTests.WorkbenchTests testPhraseBookReviewCycleAndPersistence]' passed (0.008 seconds).
+Test Suite 'WorkbenchTests' passed at 2026-12-29 07:30:34.199.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.021 (0.022) seconds
+Test Suite 'ShadowCoreTests.xctest' passed at 2026-12-29 07:30:34.199.
+	 Executed 49 tests, with 0 failures (0 unexpected) in 0.198 (0.211) seconds
+Test Suite 'All tests' passed at 2026-12-29 07:30:34.199.
+	 Executed 49 tests, with 0 failures (0 unexpected) in 0.198 (0.213) seconds
+◇ Test run started.
+↳ Testing Library Version: 2503
+↳ Target Platform: arm64e-apple-macos14.0
+✔ Test run with 0 tests in 0 suites passed after 0.001 seconds.
+[2/6] 编译 Release 原生二进制
+Building for production...
+[2 / 5] ShadowCore
+[3 / 11] ShadowCore
+[5 / 12] ShadowCore
+[8 / 10] ShadowMac-product
+[9 / 11] ShadowMac-product
+[12 / 14] ShadowMac-product
+[13 / 14] ShadowMac-product
+Build complete! (45.05秒)
+[3/6] 准备内嵌本机独立引擎运行时（Python 3.12 + yt-dlp + deno + 语料）
+licenses staged at /Users/kael/WorkBuddy/2026-12-20-19-34-38/shadowing_tv/mac/.cache/local-engine/engine_out/licenses
+staged at /Users/kael/WorkBuddy/2026-12-20-19-34-38/shadowing_tv/mac/.cache/local-engine/engine_out
+python OK
+2026.12.12
+[engine] 本机引擎运行时准备完成：144M
+[4/6] 组装 .app Bundle 并对所有内嵌 Mach-O 签名
+signing 10 bundled Mach-O binaries…
+dist/ParrotShadowingMac.app: replacing existing signature
+dist/ParrotShadowingMac.app: valid on disk
+dist/ParrotShadowingMac.app: satisfies its Designated Requirement
+[5/6] 生成 zip 与 DMG
+hdiutil: WARNING: 'hdiutil create -size -volname ...' is deprecated. Please use 'diskutil image create from/blank -size --volumeName ...' instead.
+hdiutil: WARNING: 'hdiutil convert -format ...' is deprecated. Please use 'diskutil image create from --format ...' instead.
+creating zip via python zipfile…
+creating DMG via blank image + python copy…
+packaging done: /Users/kael/WorkBuddy/2026-12-20-19-34-38/shadowing_tv/mac/dist/ParrotShadowingMac-v1.6.1-macOS-arm64.zip /Users/kael/WorkBuddy/2026-12-20-19-34-38/shadowing_tv/mac/dist/ParrotShadowingMac-v1.6.1-macOS-arm64.dmg
+[6/6] 产物信息
+-rw-r--r-- 1 kael staff 65M 2026-12-29 07:32 dist/ParrotShadowingMac-v1.6.1-macOS-arm64.dmg
+-rw-r--r-- 1 kael staff 60M 2026-12-29 07:31 dist/ParrotShadowingMac-v1.6.1-macOS-arm64.zip
+-rwxr-xr-x 1 kael staff 16M 2026-12-29 07:31 dist/ParrotShadowingMac.app/Contents/MacOS/ParrotShadowingMac
+1a46ea4a6f52c383c96cb99bcd01c458ed86bafe79780723c507a0023318ee7a  dist/ParrotShadowingMac-v1.6.1-macOS-arm64.zip
+f6123e2ab44987e0bca2a9d71deecaf65fdca1cb93b46c38f9dcf35309ce4007  dist/ParrotShadowingMac-v1.6.1-macOS-arm64.dmg
