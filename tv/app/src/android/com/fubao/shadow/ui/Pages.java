@@ -388,7 +388,10 @@ public final class Pages {
             float cx = 960;
             spinner(cx, 420, 34, Theme.ORANGE);
             k.textC("正在连接在线数据服务…", cx, 512, 30, Theme.INK, true);
-            k.textEll("GET " + ui.api.base() + "/api/catalog · 首次抓取字幕需要一些时间", cx - 760, 560, 20, Theme.MUTED, false, 1520);
+            String loadingDetail = ui.api.base().isEmpty()
+                    ? "自动发现同网段在线服务（UDP 8766）…"
+                    : "GET " + ui.api.base() + "/api/catalog · 首次抓取字幕需要一些时间";
+            k.textEll(loadingDetail, cx - 760, 560, 20, Theme.MUTED, false, 1520);
             k.textC("客户端不保存任何视频 / 音频 / 字幕文件，全部运行期在线获取", cx, 600, 18, Theme.MUTED, false);
         }
     }

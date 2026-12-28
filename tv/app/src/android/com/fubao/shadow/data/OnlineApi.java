@@ -110,6 +110,9 @@ public final class OnlineApi {
                 try {
                     String saved = base();
                     if (!saved.isEmpty() && healthOk(saved)) { postOk(cb, saved); return; }
+                    // 旧地址（换网段 / 电脑 IP 变化 / 服务未启动）已失效：立即清除，
+                    // 避免失败页继续显示打不开的旧 IP，也让下次重试从干净的自动发现开始。
+                    if (!saved.isEmpty()) clearBase();
                     String found = discoverSync();
                     if (found != null) { setBase(found); postOk(cb, found); return; }
                     if (healthOk(LEGACY_BASE)) { setBase(LEGACY_BASE); postOk(cb, LEGACY_BASE); return; }
