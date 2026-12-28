@@ -1,6 +1,7 @@
 package com.fubao.shadow.core;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
@@ -106,5 +107,13 @@ public class VoiceCommandsTest {
         assertEquals("help", act("你能做什么"));
         assertEquals("record", act("开始录音"));
         assertEquals("unknown", act("今天天气怎么样"));
+    }
+
+    @Test public void allExampleButtonsParseToActionableCommands() {
+        for (String ex : VoiceCommands.EXAMPLES) {
+            VoiceCommands.Cmd c = VoiceCommands.parse(ex);
+            assertTrue("example should parse to actionable command: " + ex + " -> " + c.action,
+                    c.action != null && !"unknown".equals(c.action));
+        }
     }
 }

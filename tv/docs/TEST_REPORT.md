@@ -25,6 +25,25 @@
 
 > 说明：本节如实区分「已在本轮跑通」与「待设备恢复后补跑」，未以旧版 v1.3.0 的 171/171 结果冒充本轮实机结论。下方第 1–7 节为 v1.3.0 实机基线报告，保留作回归参照。
 
+## 0A. 结构拆分与五向遥控器迭代验证（2026-12-28）
+
+被测包：`tv/dist/shadowing-tv.apk`（**266,851 字节**，versionCode 5 / versionName 1.4.0，minSdk 21 / targetSdk 35，自签名；SHA-256 `e66e81d074cb6fe0e62080edcc064d73833b2a8a17e183a05d7cace839528402`）
+
+| 验证项 | 本轮结果 |
+|---|---|
+| 核心库单元测试 `./tools/run_unit_tests.sh` | **66 / 66 通过**（新增 `ServerIpTest` 4 项、`SpatialFocusTest` 8 项、`VoiceCommandsTest` 示例按钮全可解析 1 项） |
+| 构建 `tv/tools/build_apk.sh` | 通过（aapt2 → javac → d8 → zipalign → apksigner） |
+| `Ui` 拆分完整性核对 | 拆分前 3,082 行 → 1,005 行门面 + 8 个独立领域控制器；165 个原方法名与 `public` 可见性零丢失 |
+| `Pages` 拆分完整性核对 | 拆分前 2,504 行 → 175 行协调器 + `PageBase` + 14 个独立页面类 + 6 个独立浮层类（平级继承 `PageBase`） |
+| 五向遥控器代码路径核对 | `T/M/V`、媒体键、快进快退从 `mapKey` 与 `onKey` 移除；非键盘页数字键一律忽略；`↑` 不再隐式进选词；服务地址 16 节点屏幕键盘与语音 12 条 `voiceExample` 按钮接入 |
+| `tools/e2e_tv.py` 脚本同步 | 已更新 `na` 断言、移除数字/V 键跳页依赖、新增五向键与服务键盘断言；`python3 -m py_compile` 通过 |
+| 实机 e2e（新版） | **未执行（设备离线）**：`192.168.31.149:5555` 与 `192.168.1.6:5555` adb 均 `offline`、ping 不通；未伪造实机通过结果，待电视回网后运行 `python3 -u tools/e2e_tv.py` |
+| 云端在线服务（`152.136.109.23:8765`） | 本轮未改服务端代码、未重启；`/api/health` 实测 `ok=true, videosReady=764, biliMapped=64, audioPlayableCount=64` |
+
+> 下方第 1–7 节及第 0 节为此前 v1.3.0 / v1.4.0 历史测试基线，保留作回归参照，不代表本轮新 APK 已在实机跑通。
+
+---
+
 ## 1. 结果总览
 
 | 测试层级 | 用例数 | 结果 |

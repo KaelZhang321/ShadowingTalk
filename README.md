@@ -54,8 +54,8 @@ More captures (59 screenshots in total) are in [`tv/docs/screenshots/`](tv/docs/
 ```
 Android TV (Java, custom Canvas UI, no WebView)      Online service (Python stdlib HTTP)
 ┌──────────────────────────────────────────┐        ┌──────────────────────────────────┐
-│ MainActivity → Ui (input/state/audio)    │  HTTP  │ server/app.py                    │
-│  ├─ Pages / Kit / Theme (10-foot drawing)│◄──────►│  ├─ /api/catalog  /api/video      │
+│ MainActivity → Ui facade + 8 controllers │  HTTP  │ server/app.py                    │
+│  ├─ Pages → 14 screen + 6 modal classes │◄──────►│  ├─ /api/catalog  /api/video      │
 │  ├─ OnlineApi (JSON) / StreamPlayer      │        │  ├─ /api/stream   /api/audio      │
 │  ├─ Shelf / Model / Progress / Review    │        │  ├─ /api/ai       /api/health     │
 │  └─ Voice (speech) + Microphone (record) │        │  ├─ bili_audio_map + CDN Range proxy│
@@ -141,14 +141,15 @@ belong to their respective creators and platforms; this project does not redistr
 - **七步跟读法**：盲听 → 小声跟读 → 同步跟读 → 弄懂原文 → 不看原文跟读 → 录音对比 → 总结，支持 A/B 对比与单句复读。
 - **大屏布局**：左侧筛选栏（来源/分级/时长/主题）+ 右侧 3 列 16:9 封面网格，屏外卡片虚拟化，764 门课程不卡顿。
 - **自测定级**：3 句听力测试设定 CEFR 档位，自动隐藏过难课程；可一键「显示全部难度」。
+- **五向遥控器基线**：适配仅「↑↓←→ / OK / 返回 / 设置 / Home」的遥控器——所有功能均可由屏幕可见可聚焦控件完成（含服务地址全屏幕键盘 IP 输入与可点选语音指令示例），不依赖数字键跳页或语音键。代码结构上 `Ui` 拆为门面 + 8 个领域控制器，`Pages` 拆为 14 个页面 + 6 个浮层独立文件。
 - **语音与 AI**：语音识别对比跟读；LLM 辅导走服务端代理，Key 不落地到电视端。
 
 **快速启动**
 
 ```bash
 ./tools/start_server.sh                   # 一键启动在线服务（随包语料，UDP 8766 + 内置云端地址）
-adb install -r tv/dist/shadowing-tv.apk   # 电视开机自动连云端；设置页选中「服务地址与连接」按钮（或按 8）可切换/自定义服务地址
-(cd tv && ./tools/run_unit_tests.sh)      # 50 项单元测试
+adb install -r tv/dist/shadowing-tv.apk   # 电视开机自动连云端；设置页选中「服务地址与连接」按钮（或按遥控器「设置」键）可切换云端 / 扫局域网 / 用屏幕键盘输入 IP
+(cd tv && ./tools/run_unit_tests.sh)      # 66 项单元测试（含五向键空间寻焦与屏幕键盘 IP 输入）
 ```
 
 详细构建、API 与测试说明见 [`tv/docs/`](tv/docs/README.md)。源码采用 MIT 协议；课程名称、封面、字幕与音频归原作者及平台所有，本项目不分发这些内容。

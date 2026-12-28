@@ -36,7 +36,7 @@ public final class OnlineApi {
     /**
      * v1.4.1+：运行时只有云服务器与 Android TV，不再依赖任何本地电脑。
      * 内置云端默认地址；启动顺序：手动保存地址 → UDP 8766 局域网发现 → 内置云端地址。
-     * 也可通过 TV 设置页（按 8）或 Intent extra "base_url" 手动指定。
+     * 也可通过 TV 设置页「服务地址与连接」（或遥控器设置键）与 Intent extra "base_url" 手动指定。
      */
     public static final String DEFAULT_BASE = "";
     public static final String CLOUD_BASE = "http://152.136.109.23:8765";
@@ -130,7 +130,7 @@ public final class OnlineApi {
      * 1) 已保存地址（手动设置或上次局域网发现）健康检查通过 → 复用；
      * 2) UDP 广播发现同网段 server/app.py（端口 8766）→ 验证 /api/health → 保存；
      * 3) 内置云端地址 CLOUD_BASE → 验证 /api/health → 使用（无需电脑、无需 adb）；
-     * 全部失败返回明确错误，由界面提示检查服务器或按 8 配置地址。
+     * 全部失败返回明确错误，由界面引导用户进入设置页配置服务地址。
      */
     public void ensureBase(final Cb<String> cb) {
         pool.execute(new Runnable() {
@@ -151,7 +151,7 @@ public final class OnlineApi {
                     if (healthOk(CLOUD_BASE)) { postOk(cb, CLOUD_BASE); return; }
                     postFail(cb, "云端服务 " + CLOUD_BASE + " 不可达，且 UDP " + DISCOVERY_PORT
                             + " 无应答。请确认云服务器 shadowing-tv.service 已运行、TCP 8765 已放行，"
-                            + "或在设置页按 8 配置服务地址");
+                            + "或在首页/设置页点「设置与诊断 → 服务地址与连接」配置服务地址");
                 } catch (Exception e) { postFail(cb, msg(e)); }
             }
         });

@@ -3,6 +3,7 @@
 > 评估日期：2026-12-28 · 基线版本：v1.4.0（提交 `6c3b2ab` 之后）
 > 结论先行：当前客户端功能完整、纯 Java 核心层（core）边界清晰可单测，但 UI 状态机（`Ui.java` 近 3000 行）和绘制层（`Pages.java` 近 2500 行）已形成明显的「上帝类 + 补丁叠补丁」结构。多处交互按「原型网页 / 键盘调试」逻辑设计（数字键全局跳页、返回写死路由表、设置页靠隐藏数字键 8、覆盖海外图床封面），不是按 3 米距离 + 遥控器方向键的习惯设计。
 > 本次已完成一批高价值、可验证的去补丁与体验优化（详见第 4 节），纯 Java 单测 **53/53 通过**，APK 构建通过。电视当前 adb 离线，实机 e2e 未执行；`e2e_tv.py` 已同步更新断言并补充新用例，待电视回网后补跑。
+> **第二轮更新（同日后续）**：第 6 节原留作「下一迭代」的 `Ui` 拆分、`Pages` 按屏拆分**已全部落地完成**；并按用户实际硬件遥控器（**仅 ↑↓←→ / OK / 返回 / 设置 / Home**）完成了五向键全面适配，删除全部隐藏快捷键依赖。详见文末 **第 7 节**。
 
 ---
 
@@ -125,12 +126,50 @@
 
 以下是更深层的结构问题，因改动面大、当前无实机回归环境，本轮**不做盲目大拆**：
 
-1. **拆分 `Ui.java` 为按域控制器（预计可减少约 45–55% 的主类体量）**
+1. **拆分 `Ui.java` 为按域控制器（✅ 已在第二轮落地，见第 7 节）**
    - 抽出 `PracticeSession`（播放状态、7 步推进、`startStreamOpen`/`handleStreamError`、与 `StreamPlayer`/`Recorder` 交互），`Ui` 只持有引用并转发事件。
    - 抽出 `ModalManager`（把 6 个布尔彻底替换为单一 `enum Modal { NONE, SERVER, VOICE, MENU, AI, WORD, LOOP }` + `Stack<Modal> modalStack` 天然支持「单词卡 → AI 解析 → 提示词」的父子层叠，不再需要 `wordOpen && aiOpen` 布尔组合魔法）。
    - 抽出 `VoiceAssistantController`（`voice*` 的 10 个字段 + `executeVoice`/`onVoiceResult` 约 400 行逻辑）。
    - 前置条件：电视在线后先跑一次完整 e2e 建立基线（171+ 断言），每抽一个模块跑一次实机回归。
-2. **拆分 `Pages.java`（2,480 行）**：按页面拆为 `ShelfPage`、`PracticePage`、`SettingsPage` 等包内类，共享 `PageCtx`（Kit、reg、chip、card 工具）。当前 `pagePractice` 194 行、`pageShelf` 176 行、`modWord` 145 行单文件内联，阅读与改动冲突成本高。
+2. **拆分 `Pages.java`（✅ 已在第二轮落地为 175 行协调器 + `PageBase` + 20 个独立页面/浮层文件，见第 7 节）**：原问题描述：按页面拆为 `ShelfPage`、`PracticePage`、`SettingsPage` 等包内类，共享 `PageCtx`（Kit、reg、chip、card 工具）。当前 `pagePractice` 194 行、`pageShelf` 176 行、`modWord` 145 行单文件内联，阅读与改动冲突成本高。
 3. **完整导航栈（Back Stack）替代剩余写死路由**：本轮先解决了跟读来源与语料册位置恢复两个最痛点；`words/stats/settings/review` 从非首页跳入时的返回目标仍是写死回首页，可后续用轻量栈（存页面 + 滚动 + 焦点 action/data）统一。
 4. **封面图国内可达性根本方案**：熔断与本地占位只解决了「不卡」，未让非 B 站课显示真封面。可选：① 对映射了 B 站音频的课程，在采集 `bili_audio_map.json` / `bili_catalog_seed.json` 时把 B 站封面地址（`i0.hdslb.com`，国内 CDN 电视直连可达）一并存下并下发；② 或云端若后续具备合规海外出口，在服务端增加 `/api/thumb/<vid>` 代理并做 7 天磁盘缓存。
 5. **`TraceState` 调试通道与生产解耦**：目前大量 `traceState()` 与 `Log.i` 常驻主线程。建议后续加 `DEBUG_TRACE` 开关或仅在有 adb 连接/测试 Intent 开启时输出完整 `na/nac`，生产环境只记关键事件。
+
+---
+
+## 7. 第二轮落地：Ui / Pages 真拆分与五向遥控器适配（2026-12-28）
+
+### 7.1 拆分前后结构对比（不是继承叠代码）
+
+采用**组合模式 + 平级页面对象**，未采用「`Ui` 继承 `UiPart1` 继承 `UiPart2`」或「`Pages` 多层子类互相继承」这种换汤不换药的多层叠代码做法：
+
+| 模块 | 拆分前 | 拆分后 |
+|---|---|---|
+| `Ui.java` | **3,082 行**（`Ui` 上帝类） | **1,005 行 `public final class Ui` 门面**：保留字段、常量、`Host`/`HardItem`、构造函数、薄委托方法与少量自包含持久化/互斥方法；165 个原方法名零丢失、`public` 可见性零丢失 |
+| 业务控制器（8 个独立包级 `final class`，各持 `private final Ui ui`） | 全部塞在 `Ui` 中 | `UiInputController`(583，按键/寻焦/dispatch/traceState) · `PlaybackController`(730，取流/步骤机/播放/泛听/录音评分) · `WordAiController`(393，选词/生词/AI/复读/更多菜单) · `SessionController`(349，页面切换/返回来源/恢复上次/音频横幅) · `VoiceController`(330，语音识别与指令执行/深链) · `StudyController`(322，复习队列/档位自测/词库缓存) · `CatalogController`(171，目录/语料/健康检查加载) · `ServerSetupController`(103，服务地址浮层/扫描/IP 提交) |
+| 控制器间依赖方向 | — | 控制器**互不直接持有引用**，统一经 `ui` 门面调用其公开/包级转发方法，依赖方向清晰无环状互持 |
+| `Pages.java` | **2,504 行**（14 个屏 + 6 个浮层绘制内联） | **175 行协调器**（持有实例 Map/字段、逐帧分发、toast/busy/焦点钳制与 trace 触发）+ **`PageBase`(371 行)** + **14 个独立 `*Page.java`** + **6 个独立 `*Modal.java`**（共 20 个平级文件，均直接 `extends PageBase`） |
+| 绘制节点隔离 | 靠手动开关判断 | `PageBase.prepare(regOn)` 统一复位节点对象池与 `regEnabled`；浮层打开时底层页 `regEnabled=false`（只画背景不进节点），浮层页独立注册自己的节点（服务键盘浮层因此稳定为 `n=16`） |
+| 纯 Java 可测核心 | 寻焦、无点小数解析混在 `Ui` | `core/SpatialFocus`（空间寻焦算法）与 `core/ServerIp`（屏幕键盘按键编辑与 IPv4 校验）进入纯 Java `core` 包，单测直接覆盖 |
+
+### 7.2 针对用户真实遥控器（仅 五向 + 返回 + 设置 + Home）的优化清单
+
+| 场景 | 原行为（依赖其他按键/隐藏快捷键） | 本轮落地行为 |
+|---|---|---|
+| 数字键 | `1/2/5/9/0` 全局跳页；设置页 `8` 开服务地址（旧版 `8` 跳小结曾污染完成记录） | `MainActivity` 仍接收数字仅作键盘补充，但 `UiInputController.onKey` **在非服务键盘编辑态一律忽略数字键**，绝不跳页或改数据 |
+| 媒体键 / T / M / V / 搜索 / 助手键 | 播放/暂停、快进快退、T 复读、M 录音、V 语音等依赖实体键 | 从 `mapKey` 与 `onKey` **全部移除必需映射**；屏幕胶囊、「更多」菜单与可见按钮完整覆盖 |
+| 进跟读选词 | 跟读页按 `↑` 隐式进 `wordMode`（导致想向上移焦点却进了选词） | `↑↓` 一律纯空间寻焦；通过**跟读页可见「选词查词」按钮**（队列标题旁，`foc=6`，action `enterWord`）或「更多」菜单进入；选词中 `←→` 移词光标，`OK` 查词，`返回`/`↑↓` 退出并回到 `primary`（`foc=1`） |
+| 首页找设置与语音 | 底部只有 3 个按钮，与上方 4 张快捷卡不对齐；语音只能靠 `V` 或菜单 | 底部改为 **4 个按钮**（生词本 / 学习记录 / 语音助手（可选） / 设置与诊断），与上方 4 张快捷卡同宽（393）同 x 逐列对齐；纯方向键 `↓` 可直达正下方按钮 |
+| 改服务地址 | 服务地址浮层靠 `1/2/3` 数字键，手动输入要求盲输无点小数数字串 | 主浮层 3 个可聚焦按钮（`baseCloud / baseScan / baseEdit`）；`baseEdit` 打开 **3×4 屏幕键盘（含 `.` 与 `⌫`）+ 右侧 4 个动作按钮**（填入示例 / 保存并校验 / 清空 / 取消），共 16 节点，预填当前 IP、端口默认 8765、OK 保存调 `/api/health` 校验；返回键分级退回且焦点准确恢复 `baseEdit` |
+| 语音无麦克风 | 语音浮层只有 3 个底部按钮，没识别到语音时示例指令只是文本不能点 | 语音浮层新增 **12 个 `voiceExample` 可聚焦按钮**（示例文本点选即执行）；底部原 3 按钮仍为节点 0/1/2 且默认焦点 `foc=0`；点选示例时先 `stopVoiceRecognition()` 防止迟到识别结果二次触发 |
+| 浮层寻焦 | 旧 `nearest` 只按简单几何距离，AI 浮层两个并排底部按钮按上下总被按钮互跳吃掉 | 抽出 `SpatialFocus`：左右 `scanRow` 同行优先（容差 `max(24, 0.5h)`），半平面按 `|主轴| + 1.6~1.8|副轴|` 加权；AI 浮层上下无邻居时滚动 `aiScroll` 并立即 `invalidate()` |
+| 设置键与 Home 键 | 无应用内兜底，用户找不到设置 | `KEYCODE_SETTINGS`（若系统下发）映射 `settingsKey` 进应用设置页（设置页再按打开服务地址浮层）；`Home` 不拦截交还系统回桌面，后台自动暂停与停麦 |
+
+### 7.3 验证状态（严格区分已验证与未验证）
+
+- **纯 Java 单测**：`./tools/run_unit_tests.sh` → **66 / 66 通过**（原 53 + 本轮新增 13：`ServerIpTest` 4 项、`SpatialFocusTest` 8 项（含与 `ServerSetupModal`/`PracticePage`/`VoiceModal` 完全一致的 1920×1080 坐标寻焦路径）、`VoiceCommandsTest` 1 项全示例指令可解析断言）。
+- **APK 构建与签名**：`./tools/build_apk.sh` 全链路通过；产物 `tv/dist/shadowing-tv.apk` **266,851 字节**，SHA-256 **`e66e81d074cb6fe0e62080edcc064d73833b2a8a17e183a05d7cace839528402`**（上一轮为 254,563 字节 / `36511ce3…`；类文件增多使 DEX 体积略增）。
+- **实机 e2e 脚本同步（未实跑）**：`tools/e2e_tv.py` 已完成适配并通过 `python3 -m py_compile`：首页 `na` 增加 `voiceOpen`；跟读 `na` 改为前 6 项不变 + 第 7 项 `enterWord`；语音浮层 `na` 改为前 3 按钮前缀 + 包含 `voiceExample`；删除全部 `KEYCODE_V` 与数字跳页快捷键（测试脚本快速跳页改用应用自带 `shadowingtv://` 深链辅助函数 `go_page`），新增首页纯五向键到语料册、非键盘页数字键 5/8 忽略、小节清单页按 8/5 不误标完成、跟读页 ↓ 不进选词与 `enterWord` 按钮闭环、语音浮层 ↑ 达示例指令、服务地址 16 节点屏幕键盘完整输入 `6.7` 与返回分级退回（且不改动真实 `base`）等断言。
+- **实机 e2e 仍未执行（电视离线）**：截至 2026-12-28 16:48，`adb devices` 中 `192.168.31.149:5555` 与 `192.168.1.6:5555` 均为 `offline`，ping `192.168.31.149` 100% 丢包。未伪造任何实机帧率、节点或截图通过结论；电视回网后先 `adb connect <TV_IP>:5555`、启动云端/Mock LLM 后执行 `python3 -u tools/e2e_tv.py` 即可验证上述新断言。
+- **云端服务端**：本轮无服务端代码改动、未重启 `shadowing-tv.service`。实测 `http://152.136.109.23:8765/api/health` 返回 `ok=true, version=1.4.0, videosReady=764, biliMapped=64, audioPlayableCount=64`。

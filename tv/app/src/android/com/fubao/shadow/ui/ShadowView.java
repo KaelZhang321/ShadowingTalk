@@ -32,7 +32,7 @@ public final class ShadowView extends View {
     public Pages pages() { return pages; }
 
     /**
-     * 按键全部交给 Activity.onKeyDown 统一映射（方向 / OK / 返回 / 语音键 / 数字键）。
+     * 按键全部交给 Activity.onKeyDown 统一映射（方向 / OK / 返回 / 设置键；数字键仅用于服务地址键盘编辑）。
      * 本 View 虽可点击（支持空鼠 / 触摸命中节点），但绝不能消费 DPAD_CENTER / ENTER，
      * 否则 View 会把它当 click 吃掉，Activity.onKeyDown 收不到，表现为「按 OK 没反应」。
      */

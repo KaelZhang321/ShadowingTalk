@@ -17,4 +17,5 @@ java -cp "$OUT/classes:$OUT/test-classes:$CP" org.junit.runner.JUnitCore \
   com.fubao.shadow.core.DataTest com.fubao.shadow.core.PracticeTest \
   com.fubao.shadow.core.ShadowScoreTest com.fubao.shadow.core.VoiceCommandsTest \
   com.fubao.shadow.core.ReviewQueueTest com.fubao.shadow.core.PlanTest \
-  com.fubao.shadow.core.TvNavTest
+  com.fubao.shadow.core.TvNavTest com.fubao.shadow.core.ServerIpTest \
+  com.fubao.shadow.core.SpatialFocusTest

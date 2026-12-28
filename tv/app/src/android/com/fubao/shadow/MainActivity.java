@@ -267,19 +267,10 @@ public final class MainActivity extends Activity implements Ui.Host {
             case KeyEvent.KEYCODE_SPACE:
             case KeyEvent.KEYCODE_BUTTON_A: return "ok";
             case KeyEvent.KEYCODE_BACK: return "back";
-            case KeyEvent.KEYCODE_T: return "t";
-            case KeyEvent.KEYCODE_M: return "m";
-            case KeyEvent.KEYCODE_V: return "v";        // 语音指令浮层（应用内快捷键，避免系统拦截 231）
-            case KeyEvent.KEYCODE_MENU: return "menu";  // 跟读主屏「更多」二级菜单
-            case KeyEvent.KEYCODE_SEARCH: return "v";
-            // 电视遥控器原生媒体键：跟读与泛听时直接可用，无需先找到屏幕胶囊
-            case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE: return "playpause";
-            case KeyEvent.KEYCODE_MEDIA_PLAY: return "play";
-            case KeyEvent.KEYCODE_MEDIA_PAUSE: return "pause";
-            case KeyEvent.KEYCODE_MEDIA_FAST_FORWARD: return "ff";
-            case KeyEvent.KEYCODE_MEDIA_REWIND: return "rewind";
-            case 231: /* KEYCODE_VOICE_ASSIST / 遥控器麦克风键（部分机型系统会拦截为 assist） */
-            case KeyEvent.KEYCODE_ASSIST: return "voice";
+            // 遥控器「设置」键（若系统未拦截而传给应用）：打开应用内设置页；Home 键由 Android 系统接管回桌面
+            case KeyEvent.KEYCODE_SETTINGS: return "settingsKey";
+            case KeyEvent.KEYCODE_MENU: return "menu"; // 可选「更多/菜单」键；跟读主屏始终有可见「更多」胶囊兜底
+            // 实体数字键仅作为服务地址键盘编辑时的可选输入补充，不再全局跳页
             case KeyEvent.KEYCODE_0: case KeyEvent.KEYCODE_NUMPAD_0: return "0";
             case KeyEvent.KEYCODE_1: case KeyEvent.KEYCODE_NUMPAD_1: return "1";
             case KeyEvent.KEYCODE_2: case KeyEvent.KEYCODE_NUMPAD_2: return "2";
@@ -298,9 +289,7 @@ public final class MainActivity extends Activity implements Ui.Host {
     public boolean onKeyDown(int keyCode, KeyEvent event) {
         String k = mapKey(keyCode);
         if (k == null) return super.onKeyDown(keyCode, event);
-        boolean oneShot = "ok".equals(k) || "back".equals(k) || "t".equals(k) || "m".equals(k) || "voice".equals(k)
-                || "v".equals(k) || "menu".equals(k) || "playpause".equals(k) || "play".equals(k) || "pause".equals(k)
-                || "ff".equals(k) || "rewind".equals(k)
+        boolean oneShot = "ok".equals(k) || "back".equals(k) || "menu".equals(k) || "settingsKey".equals(k)
                 || (k.length() == 1 && Character.isDigit(k.charAt(0)));
         if (oneShot && event.getRepeatCount() > 0) return true;
         if (ui != null) ui.onKey(k);

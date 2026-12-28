@@ -10,12 +10,13 @@ v1.3.0：仅重做绘制层（Theme/Kit/Pages 的配色、图标、焦点环、�
 覆盖：
   0 安装 / 清数据 / 冷启动（全量在线目录 + 健康检查 LLM 代理状态）
   1 在线语料册：全量视频、单行筛选条、16:9 完整封面、滚动
-  2 跟读主屏：4 个常用胶囊（重听 / 播放 / 跟读评分 / 更多）+ 上下句，自动 7 步推进
+  2 跟读主屏：4 个常用胶囊（重听 / 播放 / 跟读评分 / 更多）+ 上下句 + 可见「选词查词」按钮，自动 7 步推进
+  2.5 遥控器基线：仅 ↑↓←→ / OK / 返回 / 设置 / Home；无数字跳页、无 ↑ 隐式选词；服务地址全屏幕键盘与语音示例点选可达
   3 更多菜单（二级功能）：字幕 / 语速 / 选词查词(+单词卡+生词本+LLM 单词解析) / AI 讲整句 / 复读次数 / 快练 3 步 / 语音助手
   4 难点屏 → 第 5 步（新预设 3 遍）→ 第 7 步确认
   5 跟读评分：一听一录 → OK 结束 → 本地信号评分 → 评分页（总分 / 等级 / 5 分项 / 对照 / 建议 / 包络）→ 再读一次 → 小结
   6 小结词块复习 → 下一节（易/难交替）
-  7 语音打通：V 键打开语音浮层（电视系统 RecognitionService）、交给电视助手（ACTION_ASSIST）、
+  7 语音打通：可见「语音助手」按钮打开语音浮层（系统 RecognitionService + 可点选示例指令）、交给电视助手（ACTION_ASSIST）、
     MEDIA_PLAY_FROM_SEARCH 意图执行「跟读评分 / 查词 abandon / 打开电视助手」、未匹配指令提示
   8 设置 / 学习记录 / 生词本 / shadowingtv:// 深链 / 重启持久化 / 设置页 LLM 连接测试
   9 PRD v1.2.0：听力自测定级 + 语料册按档位隐藏/显示全部、泛听连续播放与专注计时、快练 3 步、
@@ -233,6 +234,14 @@ def key_to(log, target_fa, keyname='KEYCODE_DPAD_RIGHT', tries=8, wait=0.26):
     raise AssertionError('方向键无法到达按钮：%s · last fl=%s fa=%s' % (target_fa, last.get('fl') if last else '', last.get('fa') if last else ''))
 
 
+def go_page(log, page, timeout=8.0):
+    """测试脚本跳页辅助：走应用自带的 shadowingtv:// 深链（调用 navigate(page)，与旧数字键路径一致）。
+    普通用户遥控器无数字键，页面切换应通过可见按钮/返回栈；此处仅为测试脚本快速复位到指定页面上下文。"""
+    adb('shell', 'am', 'start', '-n', 'com.fubao.shadow/.MainActivity',
+        '-a', 'android.intent.action.VIEW', '-d', 'shadowingtv://' + page)
+    return cur(log, lambda o: o.get('page') == page and o.get('modal') == '', timeout, 0.25, '跳转到页面 ' + page)
+
+
 def open_menu_to(log, item_idx, item_name):
     """从主按钮打开「更多」菜单并移动到第 item_idx 项（0..6：字幕/语速/选词/AI/复读/快练/语音）。"""
     st = ensure_practice_primary(log)
@@ -280,8 +289,8 @@ def main():
     check(f'首页加载完成（在线目录 {N} 视频，全部抓取语料入库）', f'videos={N}' in st.get('info', ''), st.get('info'))
     check('版本号 / 页面信息', '1.4.0' in open(os.path.join(ROOT, 'app', 'AndroidManifest.xml'), encoding='utf-8').read(), 'versionName=1.4.0')
     check('首页默认焦点 = 继续上次', st.get('fa') == 'resume' and '继续上次' in st.get('fl', ''), st.get('fl'))
-    check('首页导航节点齐全（新增 泛听 / 今日复习 / 听力自测定级 与 生词本 / 学习记录 / 设置）',
-          st.get('na') == ['resume', 'today', 'shelf', 'shelf', 'listen', 'reviewOpen', 'levelTest', 'words', 'stats', 'settings'], st.get('na'))
+    check('首页导航节点齐全（含可见 语音助手 与 设置与诊断 入口，不依赖隐藏快捷键）',
+          st.get('na') == ['resume', 'today', 'shelf', 'shelf', 'listen', 'reviewOpen', 'levelTest', 'words', 'stats', 'voiceOpen', 'settings'], st.get('na'))
     check('首页展示 8 周计划进度（第 1 周 · 本周 0/4 · 档位未测 · LLM 状态）',
           'wk=0/4' in st.get('info', '') and 'planWeek=1' in st.get('info', '') and 'level=0' in st.get('info', ''), st.get('info'))
     st = cur(log, lambda o: o.get('page') == 'home' and o.get('llm') is True and o.get('llmModel') == 'mock-shadow-tutor', 8, 0.25, '健康检查：LLM 已配置')
@@ -292,9 +301,29 @@ def main():
     time.sleep(0.5)
 
     # ================================================================ 1. 在线语料册
-    step(f'1. 在线语料册：{N} 视频 / {CAT_CH} 频道 / 单行筛选 / 16:9 完整封面')
+    step(f'1. 在线语料册（纯五向键进入）：{N} 视频 / {CAT_CH} 频道 / 单行筛选 / 16:9 完整封面')
+    # 纯方向键验证首页布局：resume(foc=0) ↓↓ → words(foc=7) →→→ settings(foc=10)
+    key('KEYCODE_DPAD_DOWN', wait=0.25)
+    cur(log, lambda o: o.get('page') == 'home' and o.get('foc') == 3 and o.get('fa') == 'shelf', 3, 0.2, '↓ 到语料册快捷卡')
+    key('KEYCODE_DPAD_DOWN', wait=0.25)
+    cur(log, lambda o: o.get('page') == 'home' and o.get('foc') == 7 and o.get('fa') == 'words', 3, 0.2, '↓ 到生词本按钮')
+    st_nav = key_to(log, 'settings', 'KEYCODE_DPAD_RIGHT', 4)
+    check('首页底部 4 按钮与快捷卡逐列对齐（纯方向键直达「设置与诊断」foc=10）', st_nav.get('foc') == 10,
+          'foc=%s fa=%s' % (st_nav.get('foc'), st_nav.get('fa')))
+    key('KEYCODE_5', wait=0.2)
+    key('KEYCODE_8', wait=0.25)
+    st_digit = log.last_state()
+    check('五向遥控器无数字键：非键盘页按 5 / 8 不跳页、不开浮层、不改焦点',
+          st_digit.get('page') == 'home' and st_digit.get('modal') == '' and st_digit.get('foc') == 10,
+          'page=%s modal=%s foc=%s' % (st_digit.get('page'), st_digit.get('modal'), st_digit.get('foc')))
+    # 继续纯方向键：↑ 回快捷卡 foc=6，←×3 回「在线语料册」快捷卡 foc=3，OK 进入语料册
+    key('KEYCODE_DPAD_UP', wait=0.25)
+    cur(log, lambda o: o.get('page') == 'home' and o.get('foc') == 6, 3, 0.2, '↑ 到自测快捷卡 foc=6')
+    for _ in range(3):
+        key('KEYCODE_DPAD_LEFT', wait=0.2)
+    cur(log, lambda o: o.get('page') == 'home' and o.get('foc') == 3 and o.get('fa') == 'shelf', 3, 0.2, '← 到语料册快捷卡 foc=3')
     n0 = log.mark()
-    key('KEYCODE_2')
+    key('KEYCODE_DPAD_CENTER')
     st = wait_state(log, n0, lambda o: o.get('page') == 'shelf' and f'count={N}' in o.get('info', ''), 6, f'语料册 {N} 视频')
     na = st.get('na', [])
     nac = st.get('nac', {})
@@ -400,13 +429,13 @@ def main():
     # ================================================================ 2. 跟读主屏 + 自动 7 步
     step('2. 跟读主屏：4 常用胶囊（重听/播放/跟读评分/更多）+ 上下句；在线取流与 7 步自动推进')
     n0 = log.mark()
-    key('KEYCODE_1')
+    go_page(log, 'home')
     st = wait_state(log, n0, lambda o: o.get('page') == 'home' and o.get('n', 0) >= 7, 5, '回首页')
     n0 = log.mark()
     key('KEYCODE_DPAD_CENTER')
     st = wait_state(log, n0, lambda o: o.get('page') == 'practice' and o.get('n', 0) >= 6 and 'streamErr=' in o.get('info', ''), 8, '进入跟读主屏')
-    check('跟读主屏胶囊精简为 4 个 + 上下句（replay / primary / shadow / menuOpen / prev / next）',
-          st.get('na') == ['replay', 'primary', 'shadow', 'menuOpen', 'prev', 'next'], st.get('na'))
+    check('跟读主屏前 6 个节点保持 4 胶囊 + 上下句，第 7 个为可见「选词查词」按钮（enterWord）',
+          st.get('na')[:6] == ['replay', 'primary', 'shadow', 'menuOpen', 'prev', 'next'] and st.get('na')[6] == 'enterWord', st.get('na'))
     check('跟读主屏默认焦点 = 主操作（播放）', st.get('fa') == 'primary' and st.get('foc') == 1, '%s / foc=%s' % (st.get('fl'), st.get('foc')))
     shots.append(shot('08_practice_main.png'))
     st2 = wait_state(log, n0, lambda o: o.get('page') == 'practice' and o.get('stream') == 'ready' and 'firstAudioMs=' in o.get('info', '')
@@ -525,7 +554,22 @@ def main():
     n0 = log.mark()
     key('KEYCODE_DPAD_UP')
     st = wait_state(log, n0, lambda o: o.get('wordMode') is False and o.get('fa') == 'primary', 4, '↑ 退出选词')
-    check('↑ 退出选词模式回到主按钮', st.get('wordMode') is False and st.get('fa') == 'primary', 'fa=%s' % st.get('fa'))
+    check('选词中按 ↑ 退出选词并回到主按钮（返回键同样可退出）', st.get('wordMode') is False and st.get('fa') == 'primary', 'fa=%s' % st.get('fa'))
+
+    # 纯五向键验证：↓ 不再隐式进入选词；可见「选词查词」按钮方向键可达并可用返回退出
+    ensure_practice_primary(log)
+    key('KEYCODE_DPAD_DOWN', wait=0.25)
+    st_down = log.last_state()
+    check('跟读页按 ↓ 只移动空间焦点、不再隐式进入选词模式', st_down.get('wordMode') is False and st_down.get('fa') == 'prev',
+          'fa=%s wordMode=%s' % (st_down.get('fa'), st_down.get('wordMode')))
+    key('KEYCODE_DPAD_LEFT', wait=0.25)
+    st_ew = cur(log, lambda o: o.get('fa') == 'enterWord' and o.get('foc') == 6, 3, 0.2, '← 到可见「选词查词」按钮')
+    key('KEYCODE_DPAD_CENTER', wait=0.3)
+    st_in = cur(log, lambda o: o.get('wordMode') is True and o.get('modal') == '', 3, 0.2, 'OK 通过可见按钮进入选词')
+    key('KEYCODE_BACK', wait=0.3)
+    st_out = cur(log, lambda o: o.get('wordMode') is False and o.get('fa') == 'primary', 3, 0.2, '返回退出选词回主按钮')
+    check('可见「选词查词」按钮：← 可达 → OK 进入选词 → 返回退出回主按钮',
+          st_in.get('wordMode') is True and st_out.get('wordMode') is False, 'ok')
 
     # AI 讲整句
     ensure_practice_primary(log)
@@ -586,9 +630,13 @@ def main():
     n0 = log.mark()
     key('KEYCODE_DPAD_CENTER')
     st = wait_state(log, n0, lambda o: o.get('modal') == 'voice' and o.get('voice') is True and o.get('listening') is True, 5, '菜单打开语音浮层')
-    check('菜单「语音助手」打开语音浮层并开始听写（3 个按钮）',
-          st.get('na') == ['voiceRetry', 'voiceSystem', 'voiceClose'] and st.get('fa') == 'voiceRetry', st.get('na'))
+    check('菜单「语音助手」打开语音浮层并开始听写（底部 3 按钮在前 + 可点选示例指令按钮）',
+          st.get('na')[:3] == ['voiceRetry', 'voiceSystem', 'voiceClose'] and 'voiceExample' in st.get('na') and st.get('fa') == 'voiceRetry',
+          st.get('na'))
     shots.append(shot('17_voice_menu.png'))
+    key('KEYCODE_DPAD_UP', wait=0.25)
+    st_ex = cur(log, lambda o: o.get('modal') == 'voice' and o.get('fa') == 'voiceExample', 3, 0.2, '↑ 到示例指令按钮')
+    check('无麦克风也可操作：↑ 方向键可达「示例指令」按钮（fa=voiceExample）', st_ex.get('fa') == 'voiceExample', st_ex.get('fl'))
     n0 = log.mark()
     key('KEYCODE_BACK')
     st = wait_state(log, n0, lambda o: o.get('modal') == '' and o.get('fa') == 'primary', 4, '关闭语音浮层')
@@ -765,13 +813,29 @@ def main():
     check('返回 → 小节句子清单显示当前为小节 2', 'sec=1' in st.get('info', ''), st.get('info'))
     shots.append(shot('26_section.png'))
 
-    # ================================================================ 7. 语音打通（V 键 / 系统语音服务 / 电视助手 / 系统意图）
-    step('7. 语音打通：V 键 → 电视系统 RecognitionService；交给电视助手（ACTION_ASSIST）；MEDIA_PLAY_FROM_SEARCH 指令')
+    # ================================================================ 7. 语音打通（可见按钮 / 系统语音服务 / 电视助手 / 系统意图）
+    step('7. 语音打通：可见「语音助手」按钮 → 系统 RecognitionService；示例指令可达；交给电视助手；MEDIA_PLAY_FROM_SEARCH 指令')
+    # 小节清单页按数字键 8/5 不再触发跳页/小结误完成（旧版按 8 会跳小结并标完成）
+    st_sec0 = log.last_state()
+    key('KEYCODE_8', wait=0.2)
+    key('KEYCODE_5', wait=0.25)
+    st_sec1 = log.last_state()
+    check('小节清单页按数字键 8/5 不跳小结、不误改完成状态',
+          st_sec1.get('page') == 'section' and st_sec1.get('modal') == '' and st_sec1.get('foc') == st_sec0.get('foc'),
+          'page=%s modal=%s foc=%s' % (st_sec1.get('page'), st_sec1.get('modal'), st_sec1.get('foc')))
+    # 无语音键遥控器路径：回首页 → 纯方向键移动到可见底部「语音助手（可选）」按钮 → OK
+    go_page(log, 'home')
+    key('KEYCODE_DPAD_DOWN', wait=0.22)
+    key('KEYCODE_DPAD_DOWN', wait=0.22)
+    st_vb = key_to(log, 'voiceOpen', 'KEYCODE_DPAD_RIGHT', 4)
+    check('首页可见「语音助手（可选）」按钮纯方向键可达（fa=voiceOpen）', st_vb.get('fa') == 'voiceOpen' and st_vb.get('foc') == 9,
+          'fa=%s foc=%s' % (st_vb.get('fa'), st_vb.get('foc')))
     n0 = log.mark()
-    key('KEYCODE_V')
-    st = wait_state(log, n0, lambda o: o.get('modal') == 'voice' and o.get('voice') is True and o.get('listening') is True, 5, 'V 键打开语音浮层')
-    check('V 键打开语音指令浮层（modal=voice，listening=true，焦点 = 重新听 / 交给电视助手 / 关闭）',
-          st.get('na') == ['voiceRetry', 'voiceSystem', 'voiceClose'] and st.get('fl') == '重新听', 'na=%s fl=%s' % (st.get('na'), st.get('fl')))
+    key('KEYCODE_DPAD_CENTER')
+    st = wait_state(log, n0, lambda o: o.get('modal') == 'voice' and o.get('voice') is True and o.get('listening') is True, 5, '可见按钮打开语音浮层')
+    check('首页「语音助手」按钮打开语音浮层（前 3 节点为 重新听/交给电视助手/关闭，含示例指令按钮，默认焦点=重新听）',
+          st.get('na')[:3] == ['voiceRetry', 'voiceSystem', 'voiceClose'] and 'voiceExample' in st.get('na') and st.get('fl') == '重新听',
+          'na=%s fl=%s' % (st.get('na'), st.get('fl')))
     shots.append(shot('27_voice_modal.png'))
     sr_start = wait_evt(log, n0, lambda o: o.get('voice_sr') == 'start', 6, 'SpeechRecognizer.startListening')
     sr_ready = wait_evt(log, n0, lambda o: o.get('voice_sr') == 'ready', 8, '电视系统语音识别服务就绪 voice_sr=ready')
@@ -804,12 +868,12 @@ def main():
     shots.append(shot('29_system_assistant.png'))
     # 回到应用
     adb('shell', 'am', 'start', '-n', 'com.fubao.shadow/.MainActivity')
-    st = cur(log, lambda o: o.get('modal') == '' and o.get('page') == 'section', 6, 0.35, '回到应用（语音浮层已随 onPause 关闭）')
-    check('从系统助手返回应用，语音浮层已自动收起', st.get('modal') == '' and st.get('page') == 'section', 'page=%s modal=%s' % (st.get('page'), st.get('modal')))
+    st = cur(log, lambda o: o.get('modal') == '' and o.get('page') == 'home', 6, 0.35, '回到应用（语音浮层已随 onPause 关闭）')
+    check('从系统助手返回应用，语音浮层已自动收起', st.get('modal') == '' and st.get('page') == 'home', 'page=%s modal=%s' % (st.get('page'), st.get('modal')))
 
     # 系统语音意图（电视语音搜索 / 助手把识别文本交给本应用）：跟读评分
     n0 = log.mark()
-    key('KEYCODE_1')
+    go_page(log, 'home')
     wait_state(log, n0, lambda o: o.get('page') == 'home' and o.get('n', 0) >= 7, 6, '回首页')
     n0 = log.mark()
     adb('shell', 'am', 'start', '-n', 'com.fubao.shadow/.MainActivity', '-a', 'android.media.action.MEDIA_PLAY_FROM_SEARCH', '--es', 'query', '跟读评分')
@@ -833,7 +897,7 @@ def main():
 
     # 意图：查词 abandon（从首页直接打开单词卡）
     n0 = log.mark()
-    key('KEYCODE_1')
+    go_page(log, 'home')
     wait_state(log, n0, lambda o: o.get('page') == 'home', 6, '回首页')
     n0 = log.mark()
     adb('shell', 'am', 'start', '-n', 'com.fubao.shadow/.MainActivity', '-a', 'android.media.action.MEDIA_PLAY_FROM_SEARCH', '--es', 'query', "'查词 abandon'")
@@ -860,7 +924,7 @@ def main():
 
     # 意图：打开电视助手
     n0 = log.mark()
-    key('KEYCODE_1')
+    go_page(log, 'home')
     wait_state(log, n0, lambda o: o.get('page') == 'home', 6, '回首页')
     n0 = log.mark()
     adb('shell', 'am', 'start', '-n', 'com.fubao.shadow/.MainActivity', '-a', 'android.media.action.MEDIA_PLAY_FROM_SEARCH', '--es', 'query', '打开电视助手')
@@ -880,7 +944,7 @@ def main():
     # ================================================================ 8. 其它页面 / 深链 / 持久化
     step('8. 设置与诊断 / 学习记录 / 生词本 / shadowingtv:// 深链 / 重启持久化')
     n0 = log.mark()
-    key('KEYCODE_0')
+    go_page(log, 'settings')
     st = wait_state(log, n0, lambda o: o.get('page') == 'settings' and 'voice=' in o.get('info', ''), 5, '设置与诊断页')
     info = st.get('info', '')
     m = re.search(r'voice=(\d+)/(\d+) base=(\S+)', info)
@@ -907,19 +971,63 @@ def main():
           ev.get('ok') is True and ev.get('model') == 'mock-shadow-tutor' and ev.get('chars', 0) > 0, ev)
     shots.append(shot('34_settings.png'))
 
-    # 设置页可见按钮「服务地址与连接」：方向键可达（不再只能靠隐藏数字键 8），OK 打开浮层、返回关闭
+    # 设置页可见按钮「服务地址与连接」：方向键可达（不再靠数字键 8）；全屏幕键盘纯五向键可编辑，返回分级退回且不改动线上 base
     st = key_to(log, 'serverSetup', 'KEYCODE_DPAD_LEFT', 6)
+    orig_base = re.search(r'base=(\S+)', st.get('info', '')).group(1)
     n0 = log.mark()
     key('KEYCODE_DPAD_CENTER')
     st = wait_state(log, n0, lambda o: o.get('modal') == 'server' and o.get('page') == 'settings', 4, '服务地址浮层打开')
-    check('服务地址浮层打开（modal=server）', st.get('modal') == 'server', 'modal=%s' % st.get('modal'))
+    check('服务地址浮层打开：3 个可见可聚焦选项（云端 / 局域网扫描 / 手动输入），无 1/2/3 暗键提示',
+          st.get('modal') == 'server' and st.get('n') == 3 and st.get('na') == ['baseCloud', 'baseScan', 'baseEdit'] and st.get('fa') == 'baseCloud',
+          'na=%s fa=%s' % (st.get('na'), st.get('fa')))
+    key('KEYCODE_DPAD_DOWN', wait=0.22)
+    key('KEYCODE_DPAD_DOWN', wait=0.22)
+    st_be = cur(log, lambda o: o.get('modal') == 'server' and o.get('fa') == 'baseEdit' and o.get('foc') == 2, 3, 0.2, '↓ 到手动输入按钮')
+    key('KEYCODE_DPAD_CENTER')
+    st_kb = cur(log, lambda o: o.get('serverEdit') is True and o.get('n') == 16, 4, 0.2, 'OK 进入屏幕键盘编辑')
+    check('进入全屏幕键盘：16 个节点（12 键 + 4 动作），预填当前 IP，默认焦点在「保存并校验连接」(foc=13)',
+          st_kb.get('serverInput') == '152.136.109.23' and st_kb.get('fa') == 'baseCommit' and st_kb.get('foc') == 13,
+          'serverInput=%s fa=%s foc=%s' % (st_kb.get('serverInput'), st_kb.get('fa'), st_kb.get('foc')))
+    # 纯方向键路径：↓ 清空 → ← 到 9 → ↑ 到 6 → OK 输入 6 → ←← 到 4 → ↓↓ 到 . → OK 输入小数点 → 实体数字键 7 可选补充
+    key('KEYCODE_DPAD_DOWN', wait=0.2)
+    cur(log, lambda o: o.get('foc') == 14, 2, 0.15, '焦点 → 清空')
+    key('KEYCODE_DPAD_CENTER', wait=0.2)
+    cur(log, lambda o: o.get('serverInput') == '', 2, 0.15, '清空后输入为空')
+    key('KEYCODE_DPAD_LEFT', wait=0.2)
+    cur(log, lambda o: o.get('foc') == 8, 2, 0.15, '焦点 → 9')
+    key('KEYCODE_DPAD_UP', wait=0.2)
+    cur(log, lambda o: o.get('foc') == 5, 2, 0.15, '焦点 → 6')
+    key('KEYCODE_DPAD_CENTER', wait=0.2)
+    key('KEYCODE_DPAD_LEFT', wait=0.18)
+    key('KEYCODE_DPAD_LEFT', wait=0.18)
+    key('KEYCODE_DPAD_DOWN', wait=0.18)
+    key('KEYCODE_DPAD_DOWN', wait=0.18)
+    cur(log, lambda o: o.get('foc') == 9, 2, 0.15, '焦点 → . 小数点')
+    key('KEYCODE_DPAD_CENTER', wait=0.2)
+    key('KEYCODE_7', wait=0.2)  # 键盘编辑态允许实体数字键补充，但不跳页
+    st_typed = cur(log, lambda o: o.get('serverInput') == '6.7' and o.get('serverEdit') is True, 3, 0.15, '屏幕键盘输入 6.7')
+    shots.append(shot('34b_server_keypad.png'))
+    check('屏幕键盘纯方向键可输入数字与小数点（输入过程不跳页、不发起保存）', st_typed.get('modal') == 'server' and st_typed.get('page') == 'settings', st_typed.get('serverInput'))
     n0 = log.mark()
     key('KEYCODE_BACK')
-    st = wait_state(log, n0, lambda o: o.get('modal') == '' and o.get('page') == 'settings', 4, '返回关闭服务地址浮层')
-    check('返回键关闭服务地址浮层回到设置页', st.get('modal') == '' and st.get('page') == 'settings', st.get('page'))
+    st_back1 = wait_state(log, n0, lambda o: o.get('serverEdit') is False and o.get('modal') == 'server', 4, '返回退出键盘编辑')
+    check('键盘编辑态按 1 次返回：退回主浮层且焦点恢复到「手动输入」baseEdit', st_back1.get('n') == 3 and st_back1.get('fa') == 'baseEdit', 'n=%s fa=%s' % (st_back1.get('n'), st_back1.get('fa')))
+    # 再次进入验证预填与返回分级，不点保存、不改真实服务器地址
+    key('KEYCODE_DPAD_CENTER')
+    st_kb2 = cur(log, lambda o: o.get('serverEdit') is True and o.get('serverInput') == '152.136.109.23', 3, 0.2, '再次进入键盘预填当前 IP')
+    n0 = log.mark()
+    key('KEYCODE_BACK')
+    st_b2 = wait_state(log, n0, lambda o: o.get('serverEdit') is False and o.get('modal') == 'server', 4, '再退出键盘')
+    n0 = log.mark()
+    key('KEYCODE_BACK')
+    st_b3 = wait_state(log, n0, lambda o: o.get('modal') == '' and o.get('page') == 'settings', 4, '返回关闭服务地址浮层')
+    mb_after = re.search(r'base=(\S+)', st_b3.get('info', ''))
+    check('返回键分级退回（编辑态→主浮层→设置页），全程未改动实际服务地址',
+          st_b3.get('modal') == '' and st_b3.get('page') == 'settings' and mb_after is not None and mb_after.group(1) == orig_base,
+          'base=%s orig=%s' % (mb_after.group(1) if mb_after else '', orig_base))
 
     n0 = log.mark()
-    key('KEYCODE_9')
+    go_page(log, 'stats')
     st = wait_state(log, n0, lambda o: o.get('page') == 'stats' and 'doneSecs=' in o.get('info', ''), 5, '学习记录页')
     check('学习记录页可进入（8 周计划 / 本周目标 / 今日专注 / 复习入口；完成 1 节 · 连续 1 天 · 1 项待复习）',
           st.get('page') == 'stats' and 'doneSecs=1' in st.get('info', '') and 'streak=1' in st.get('info', '')
@@ -974,7 +1082,7 @@ def main():
     st = wait_state(log, n0, lambda o: o.get('page') == 'level' and o.get('userLevel') == 2 and o.get('shelfAll') is False, 4, '档位 → 精练档')
     check('选「精练档（70–90%）」：level_pick=2 即时生效，userLevel 0→2', ev.get('level') == 2 and st.get('userLevel') == 2 and 'userLevel=2' in st.get('info', ''), '%s / ev=%s' % (st.get('info'), ev))
     n0 = log.mark()
-    key('KEYCODE_2')
+    go_page(log, 'shelf')
     st = wait_state(log, n0, lambda o: o.get('page') == 'shelf' and 'count=' in o.get('info', '') and o.get('userLevel') == 2, 6, '语料册（精练档）')
     m = re.search(r'count=(\d+) hidden=(\d+) userLevel=(\d+) shelfAll=(\w+)', st.get('info', ''))
     check(f'精练档语料册自动隐藏 B2：显示 {REFINED_N} / 隐藏 {REFINED_H}（总 {N}）',
@@ -1009,7 +1117,7 @@ def main():
     st = wait_state(log, n0, lambda o: o.get('page') == 'level' and o.get('userLevel') == 3, 4, '档位 → 暂缓档')
     check('选「暂缓档（<70%）」：userLevel 2→3', ev.get('level') == 3 and st.get('userLevel') == 3, st.get('info'))
     n0 = log.mark()
-    key('KEYCODE_2')
+    go_page(log, 'shelf')
     st = wait_state(log, n0, lambda o: o.get('page') == 'shelf' and o.get('userLevel') == 3 and f'hidden={EASE_H}' in o.get('info', ''), 6, '语料册（暂缓档）')
     check(f'暂缓档语料册只显示 A2：显示 {EASE_N} / 隐藏 {EASE_H}（B1+B2+C1）', f'count={EASE_N} hidden={EASE_H}' in st.get('info', ''), st.get('info'))
     shots.append(shot('41_shelf_level3.png'))
@@ -1035,13 +1143,13 @@ def main():
 
     # ---------- 9.2 泛听模式：连续播放 + 只计专注时间（暂停期间不计时） ----------
     n0 = log.mark()
-    key('KEYCODE_9')
+    go_page(log, 'stats')
     st = wait_state(log, n0, lambda o: o.get('page') == 'stats' and 'focusSec=' in o.get('info', ''), 5, '学习记录页（泛听前基线）')
     m = re.search(r'focusSec=(\d+)', st.get('info', ''))
     F0 = int(m.group(1)) if m else 0
     check('学习记录页可进入（8 周计划 / 复习队列 / 基线卡；记录泛听前专注秒数）', st.get('na') == ['reviewOpen'] and 'planWeek=1' in st.get('info', ''), st.get('info'))
     n0 = log.mark()
-    key('KEYCODE_1')
+    go_page(log, 'home')
     wait_state(log, n0, lambda o: o.get('page') == 'home' and o.get('fa') == 'resume', 4, '回首页')
     key('KEYCODE_DPAD_DOWN', wait=0.3)
     st = key_to(log, 'listen', 'KEYCODE_DPAD_RIGHT', 5)
@@ -1082,7 +1190,7 @@ def main():
           st.get('page') == 'home' and st.get('quick') is False and st.get('stepTotal') == 7,
           'page=%s quick=%s stepTotal=%s' % (st.get('page'), st.get('quick'), st.get('stepTotal')))
     n0 = log.mark()
-    key('KEYCODE_9')
+    go_page(log, 'stats')
     st = wait_state(log, n0, lambda o: o.get('page') == 'stats' and 'focusSec=' in o.get('info', ''), 5, '学习记录页（泛听后）')
     m = re.search(r'focusSec=(\d+)', st.get('info', ''))
     F1 = int(m.group(1)) if m else 0
@@ -1095,12 +1203,12 @@ def main():
           and 'reviewN=1' in st.get('info', ''), st.get('info'))
     shots.append(shot('43_stats_after_listen.png'))
     n0 = log.mark()
-    key('KEYCODE_1')
+    go_page(log, 'home')
     wait_state(log, n0, lambda o: o.get('page') == 'home' and o.get('fa') == 'resume', 4, '回首页')
 
     # ---------- 9.3 快练 3 步：盲听 → 同步朗读 → 录音对比 ----------
     n0 = log.mark()
-    key('KEYCODE_5')
+    go_page(log, 'practice')
     st = wait_state(log, n0, lambda o: o.get('page') == 'practice' and 'quick=' in o.get('info', '') and 'streamErr=' in o.get('info', ''), 8, '进入跟读主屏')
     baseN_before = st.get('baseN')
     check('跟读主屏默认七步法（quick=false · stepTotal=7）', st.get('quick') is False and st.get('stepTotal') == 7 and 'quick=0' in st.get('info', ''),
@@ -1223,7 +1331,7 @@ def main():
 
     # ---------- 9.5 快练后切回完整七步法 ----------
     n0 = log.mark()
-    key('KEYCODE_5')
+    go_page(log, 'practice')
     st = wait_state(log, n0, lambda o: o.get('page') == 'practice' and o.get('quick') is True and o.get('stepTotal') == 3
                     and o.get('step') == 6 and 'streamErr=' in o.get('info', ''), 8, '再进跟读主屏（快练状态保留）')
     check('离开小结再进跟读主屏：快练状态保留（quick=true · 第 3/3 步 录音对比）', 'stepNo=3/3 stepName=录音对比' in st.get('info', ''), st.get('info'))
@@ -1239,7 +1347,7 @@ def main():
     key('KEYCODE_BACK')
     st = wait_state(log, n0, lambda o: o.get('page') == 'section' and o.get('n', 0) >= 6, 4, '返回小节句子清单')
     n0 = log.mark()
-    key('KEYCODE_1')
+    go_page(log, 'home')
     st = wait_state(log, n0, lambda o: o.get('page') == 'home' and o.get('fa') == 'resume', 4, '回首页')
 
     # ---------- 9.6 语音新指令（MEDIA_PLAY_FROM_SEARCH 系统意图） ----------
@@ -1273,7 +1381,7 @@ def main():
     key('KEYCODE_BACK')
     wait_state(log, n0, lambda o: o.get('page') == 'section' and o.get('n', 0) >= 6, 4, '返回句子清单')
     n0 = log.mark()
-    key('KEYCODE_1')
+    go_page(log, 'home')
     wait_state(log, n0, lambda o: o.get('page') == 'home' and o.get('fa') == 'resume', 4, '回首页')
 
     n0 = log.mark()
@@ -1343,14 +1451,14 @@ def main():
 
     # 重启持久化
     n0 = log.mark()
-    key('KEYCODE_9')
+    go_page(log, 'stats')
     st = wait_state(log, n0, lambda o: o.get('page') == 'stats' and 'focusSec=' in o.get('info', ''), 5, '重启前学习记录')
     mb = re.search(r'focusSec=(\d+)', st.get('info', ''))
     F_pre = int(mb.group(1)) if mb else 0
     mb2 = re.search(r'baseN=(\d+)', st.get('info', ''))
     baseN_pre = int(mb2.group(1)) if mb2 else 0
     n0 = log.mark()
-    key('KEYCODE_1')
+    go_page(log, 'home')
     wait_state(log, n0, lambda o: o.get('page') == 'home' and o.get('fa') == 'resume', 4, '重启前回首页')
     adb('shell', 'am', 'force-stop', 'com.fubao.shadow')
     time.sleep(0.6)
@@ -1367,18 +1475,18 @@ def main():
     check('重启后重新拉取 /api/health：LLM 已配置（mock-shadow-tutor）', st.get('llm') is True and st.get('llmModel') == 'mock-shadow-tutor', 'llm=%s model=%s' % (st.get('llm'), st.get('llmModel')))
     shots.append(shot('51_restart_home.png'))
     n0 = log.mark()
-    key('KEYCODE_2')
+    go_page(log, 'shelf')
     st = wait_state(log, n0, lambda o: o.get('page') == 'shelf' and f'count={REFINED_N} hidden={REFINED_H}' in o.get('info', ''), 6, '重启后语料册档位过滤')
     check(f'重启后语料册按精练档隐藏 B2（显示 {REFINED_N} / 隐藏 {REFINED_H} · shelfAll=false）', f'count={REFINED_N} hidden={REFINED_H}' in st.get('info', '') and st.get('shelfAll') is False, st.get('info'))
     n0 = log.mark()
-    key('KEYCODE_9')
+    go_page(log, 'stats')
     st = wait_state(log, n0, lambda o: o.get('page') == 'stats' and 'focusSec=' in o.get('info', ''), 5, '重启后学习记录')
     m = re.search(r'focusSec=(\d+)', st.get('info', ''))
     F_post = int(m.group(1)) if m else -1
     check('重启后学习记录保留：专注秒数 %d → %d · 完成 2 节 · 复习 0 项' % (F_pre, F_post),
           F_post == F_pre and 'doneSecs=2' in st.get('info', '') and 'reviewN=0' in st.get('info', ''), st.get('info'))
     n0 = log.mark()
-    key('KEYCODE_1')
+    go_page(log, 'home')
     wait_state(log, n0, lambda o: o.get('page') == 'home', 4, '回首页')
 
     # ================================================================ 汇总
