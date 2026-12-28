@@ -403,7 +403,7 @@ public final class Pages {
         Model.Video v = ui.curVideo;
         if (v == null && !c.videos.isEmpty()) v = c.videos.get(0);
         header("PARROT SHADOWING TV · C 在线形态 · V" + Ui.VERSION + " 原生客户端", "鹦鹉跟读 TV",
-                "真实 YouTube 语料在线获取 · " + c.videos.size() + " 个视频 · 人工 CC / 自动字幕 · 七步法", null);
+                "在线语料库（YouTube 字幕 / 哔哩哔哩音频）· " + c.videos.size() + " 个视频 · 人工 CC / 自动字幕 · 七步法", null);
 
         float hx = 144, hy = 192, hw = 984, hh = 376;
         k.shadowDown(hx, hy, hw, hh, 26);
@@ -613,7 +613,7 @@ public final class Pages {
         int hidden = ui.shelfHiddenCount();
         List<Model.Video> list = ui.shelfVideos();
         header("在线语料册", "在线语料册",
-                "真实 YouTube 视频 · 目录 / 字幕 / 音频流均向在线服务请求 · 档位「" + ui.levelName() + "」",
+                "在线课程 · 目录 / 字幕 / 音频流均向在线服务请求（哔哩哔哩 / YouTube）· 档位「" + ui.levelName() + "」",
                 "显示 " + list.size() + " 个" + (hidden > 0 ? " · 按档位隐藏 " + hidden + " 个" : ""));
 
         // ---------------- 左侧筛选栏（x 144–496）：档位卡 + 来源 / 分级 / 时长 / 主题 + 结果摘要
@@ -1608,7 +1608,7 @@ public final class Pages {
                 {"语音指令", "电视 SpeechRecognizer 听写 · 调用 " + ui.voiceTries + " 次 / 成功 " + ui.voiceOks + " 次"},
                 {"AI 解析（LLM）", llmSummary},
                 {"使用者档位", "「" + ui.levelName() + "」· 语料册隐藏 " + ui.shelfHiddenCount() + " 个" + (ui.shelfShowAll ? " · 已选显示全部" : "")},
-                {"字幕与音频", "不落地本地文件；服务端实时抓取 / yt-dlp 解析直链"}
+                {"字幕与音频", "不落地本地文件；服务端实时解析哔哩哔哩 / YouTube 音频直链"}
         };
         float ry = ly + 160;
         for (String[] r : rows) {

@@ -84,6 +84,16 @@
 - 服务端旧版「urllib 直连透传」：上游吞吐仅 ~32 KB/s，8 分钟才发出 8 MB，播放器 `start()` 阻塞；
 - 改为「yt-dlp 管道 → 内存缓冲 → 本地代理」后：冷态首次拉流 7–10 s（受 YouTube 链路波动），热态 `prepareMs ≈ 100 ms`、`firstAudioMs ≈ 160–230 ms`、`streamErrCnt=0`。
 
+### 5.1 哔哩哔哩音频源（国内服务器优先）
+
+`data/bili_audio_map.json` 把 TED / TEDx / TED-Ed 等同内容课程映射到 B 站 `(bvid, cid)`（由 `tools/match_bili_audio.py` 按标题与时长匹配生成）。命中映射时：
+
+- `/api/stream/<id>` 立即返回 `source: "bilibili"`、`bvid`、`cached: false`、`bufferKB: 0`，**不启动 yt-dlp 预缓冲**；
+- `/api/audio/<id>` 调用 `api.bilibili.com/x/player/playurl?bvid=&cid=&qn=16&fnval=16` 取 DASH 音频直链，内存缓存并在到期前刷新，然后按客户端 `Range` 直连 B 站 CDN 透传（206 / `audio/mp4`，上游返回 `application/octet-stream` 时规范化为 `audio/mp4`）；403/401/404 时自动刷新直链重试一次；
+- 未映射课程仍走上述 YouTube 内存缓冲；启动与每 5 分钟探测 `youtubeReachable`，不可达时未映射课程在 1 ms 内返回 `502 {"error":"audio_unavailable"}`，避免 45 s 卡顿；
+- `/api/health` 新增 `biliMapped`、`youtubeReachable`、`audioMode`；`/api/catalog` 与 `/api/video/<id>` 新增 `audioSource`（`bilibili` / `youtube`）；
+- 环境变量：`BILI_MAP_JSON` 自定义映射路径，`BILI_DISABLED=1` 强制仅 YouTube。
+
 ## 6. `POST /api/ai`（v1.2.0 新增 · LLM 解析代理）
 
 客户端点击单词卡 / 句子卡的「AI 解析」时调用；服务端以 OpenAI 兼容的 `/chat/completions` 转发，Key 只存在服务端。客户端若拿不到结果（未配置、上游不可达、超时）**自动回退本地模板**并在卡片上标注来源（`LLM 生成` / `本地模板`）。

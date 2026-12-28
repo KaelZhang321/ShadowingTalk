@@ -181,6 +181,113 @@ def load_prebuilt_corpus():
         return False
 
 
+# ---------------------------------------------------------------- 哔哩哔哩音频源
+# 国内云服务器通常无法访问 YouTube，但可直连 B 站 playurl API 与音频 CDN。
+# TED / TEDx / TED-Ed 等在 B 站有同内容搬运，音频与本地逐词字幕时间轴一致，
+# 由 data/bili_audio_map.json 提供 YouTube ID → (bvid, cid) 映射；
+# 服务端运行时仅需调用 playurl 取签名音频直链并按 Range 透传，无需 yt-dlp、无全量内存缓冲。
+
+BILI_MAP_JSON = os.environ.get('BILI_MAP_JSON', os.path.join(TV_ROOT, 'data', 'bili_audio_map.json'))
+BILI_DISABLED = os.environ.get('BILI_DISABLED', '').strip().lower() in ('1', 'true', 'yes')
+BILI_API = 'https://api.bilibili.com/x/player/playurl'
+BILI_UA = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+           '(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36')
+BILI_REFERER = 'https://www.bilibili.com/'
+BILI_MAP = {}
+BILI_URLS = {}
+BILI_LOCK = threading.Lock()
+YOUTUBE_REACHABLE = True
+YOUTUBE_CHECK_AT = 0.0
+
+
+def check_youtube(force=False):
+    """轻量探测 YouTube 出站可达性，避免在国内服务器上对未映射课程长时间等待 yt-dlp 重试。"""
+    global YOUTUBE_REACHABLE, YOUTUBE_CHECK_AT
+    import urllib.request
+    now = time.time()
+    if not force and now - YOUTUBE_CHECK_AT < 300:
+        return YOUTUBE_REACHABLE
+    YOUTUBE_CHECK_AT = now
+    try:
+        req = urllib.request.Request('https://www.youtube.com/', headers={'User-Agent': BILI_UA})
+        with urllib.request.urlopen(req, timeout=4) as r:
+            YOUTUBE_REACHABLE = r.status < 500
+    except Exception:  # noqa
+        YOUTUBE_REACHABLE = False
+    log('YouTube 出站探测：%s' % ('可达' if YOUTUBE_REACHABLE else '不可达（未映射课程将快速返回明确错误）'))
+    return YOUTUBE_REACHABLE
+
+
+def load_bili_map():
+    """载入 B 站音频映射；文件不存在或 BILI_DISABLED=1 时静默保持 YouTube 模式。"""
+    if BILI_DISABLED:
+        return
+    try:
+        if os.path.exists(BILI_MAP_JSON):
+            with open(BILI_MAP_JSON, 'r', encoding='utf-8') as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                BILI_MAP.clear()
+                BILI_MAP.update({k: v for k, v in data.items()
+                                 if isinstance(v, dict) and v.get('bvid') and v.get('cid')})
+                log('哔哩哔哩音频映射已加载：%d 门（优先走 B 站音频代理）' % len(BILI_MAP))
+    except Exception as e:  # noqa
+        log('哔哩哔哩音频映射加载失败：', e)
+
+
+def bili_audio_url(bvid, cid, refresh=False):
+    """解析 B 站 DASH 音频直链，内存缓存并在到期前自动刷新。"""
+    import urllib.request
+    key = '%s|%s' % (bvid, cid)
+    now = time.time()
+    with BILI_LOCK:
+        cached = BILI_URLS.get(key)
+    if not refresh and cached and cached['expires'] - 90 > now:
+        return cached
+    url = (BILI_API + '?bvid=' + urllib.parse.quote(str(bvid))
+           + '&cid=' + urllib.parse.quote(str(cid)) + '&qn=16&fnval=16&fourk=0')
+    req = urllib.request.Request(url, headers={'User-Agent': BILI_UA, 'Referer': BILI_REFERER})
+    with urllib.request.urlopen(req, timeout=12) as r:
+        d = json.loads(r.read().decode('utf-8', 'replace'))
+    if d.get('code') != 0:
+        raise RuntimeError('bili playurl code=%s' % d.get('code'))
+    data = d.get('data') or {}
+    dash = (data.get('dash') or {}).get('audio') or []
+    chosen = None
+    for a in dash:
+        u = a.get('baseUrl') or a.get('base_url')
+        if u and ('audio/mp4' in (a.get('mimeType') or '') or '.m4s' in u):
+            chosen = (u, a.get('mimeType') or 'audio/mp4')
+            break
+    if not chosen and dash:
+        for a in dash:
+            u = a.get('baseUrl') or a.get('base_url')
+            if u:
+                chosen = (u, a.get('mimeType') or 'audio/mp4')
+                break
+    if not chosen:
+        for a in data.get('durl') or []:
+            if a.get('url'):
+                chosen = (a['url'], 'audio/mp4')
+                break
+    if not chosen:
+        raise RuntimeError('bili no audio stream')
+    expires = int(now + 1800)
+    try:
+        q = urllib.parse.parse_qs(urllib.parse.urlparse(chosen[0]).query)
+        if q.get('deadline'):
+            expires = min(expires, int(q['deadline'][0]) - 60)
+    except Exception:  # noqa
+        pass
+    cached = {'url': chosen[0], 'mime': chosen[1], 'expires': expires}
+    with BILI_LOCK:
+        BILI_URLS[key] = cached
+    return cached
+
+
+load_bili_map()
+
+
 # ---------------------------------------------------------------- 局域网服务发现
 
 DISCOVERY_PORT = 8766
@@ -375,17 +482,55 @@ def _download_media(vid, sess):
 
 
 def stream_info(vid):
-    """在线取流入口：不解析直链给客户端，而是触发/复用服务端内存缓冲并返回代理地址。"""
+    """在线取流入口：已映射 B 站音频的课程直接返回代理地址（按需解析，无需预缓冲）；其余走 YouTube 内存缓冲。"""
+    now = time.time()
+    if vid in BILI_MAP:
+        m = BILI_MAP[vid]
+        return {
+            'videoId': vid,
+            'url': '/api/audio/' + vid,
+            'proxy': '/api/audio/' + vid,
+            'mime': 'audio/mp4',
+            'format': 'm4a',
+            'source': 'bilibili',
+            'bvid': m.get('bvid', ''),
+            'resolveMs': 0,
+            'requestMs': 0,
+            'resolvedAt': now,
+            'expiresAt': int(now + 1800),
+            'expiresInSec': 1800,
+            'cached': False,
+            'bufferKB': 0,
+        }
+    if not check_youtube():
+        return {
+            'videoId': vid,
+            'url': '/api/audio/' + vid,
+            'proxy': '/api/audio/' + vid,
+            'mime': 'audio/mp4',
+            'format': 'm4a',
+            'source': 'unavailable',
+            'available': False,
+            'error': 'youtube_unreachable',
+            'resolveMs': 0,
+            'requestMs': 0,
+            'resolvedAt': now,
+            'expiresAt': int(now + 1200),
+            'expiresInSec': 1200,
+            'cached': False,
+            'bufferKB': 0,
+        }
     t0 = time.time()
     s = ensure_media(vid)
     ms = int((time.time() - t0) * 1000)
-    now = time.time()
     return {
         'videoId': vid,
         'url': '/api/audio/' + vid,
         'proxy': '/api/audio/' + vid,
         'mime': 'audio/mp4',
         'format': 'm4a',
+        'source': 'youtube',
+        'available': True,
         'resolveMs': ms,
         'requestMs': ms,
         'resolvedAt': now,
@@ -403,6 +548,7 @@ def lite_video(v):
     lite = {k: v[k] for k in v if k not in ('sections', 'chapters', 'restSections')}
     lite['sections'] = [{k: s[k] for k in s if k != 'sentences'} for s in v['sections']]
     lite['restSections'] = [{k: s[k] for k in s if k != 'sentences'} for s in v.get('restSections', [])]
+    lite['audioSource'] = 'bilibili' if v.get('id') in BILI_MAP else 'youtube'
     return lite
 
 
@@ -426,10 +572,85 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             pass
 
+    def _serve_bili_audio(self, vid):
+        """B 站音频 CDN 透传代理：按 Range 直连签名直链，首包快、不占服务端内存。"""
+        import urllib.request
+        m = BILI_MAP[vid]
+        rng = self.headers.get('Range') or 'bytes=0-'
+        t0 = time.time()
+        last_err = None
+        for attempt in range(2):
+            try:
+                c = bili_audio_url(m['bvid'], m['cid'], refresh=(attempt > 0))
+                req = urllib.request.Request(c['url'], headers={
+                    'User-Agent': BILI_UA,
+                    'Referer': BILI_REFERER,
+                    'Range': rng,
+                })
+                with urllib.request.urlopen(req, timeout=25) as r:
+                    status = r.status
+                    ctype = r.headers.get('Content-Type') or c['mime']
+                    if not ctype or 'octet-stream' in ctype or ctype.startswith('video/'):
+                        ctype = 'audio/mp4'
+                    crange = r.headers.get('Content-Range')
+                    clen = r.headers.get('Content-Length')
+                    self.send_response(status)
+                    self.send_header('Content-Type', ctype)
+                    if clen:
+                        self.send_header('Content-Length', clen)
+                    self.send_header('Accept-Ranges', 'bytes')
+                    if crange:
+                        self.send_header('Content-Range', crange)
+                    self.send_header('Cache-Control', 'no-store')
+                    self.send_header('Access-Control-Allow-Origin', '*')
+                    self.end_headers()
+                    sent = 0
+                    while True:
+                        chunk = r.read(65536)
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+                        sent += len(chunk)
+                    try:
+                        self.wfile.flush()
+                    except Exception:  # noqa
+                        pass
+                    log('[bili] %s %s/%s range=%s → %d %dKB %dms' % (
+                        vid, m['bvid'], m['cid'], rng[:24], status, sent // 1024,
+                        int((time.time() - t0) * 1000)))
+                    self.close_connection = True
+                    return status
+            except urllib.error.HTTPError as e:
+                last_err = 'HTTP %s' % e.code
+                if e.code in (403, 401, 404) and attempt == 0:
+                    continue
+                if e.code == 416:
+                    self.send_response(416)
+                    self.send_header('Content-Range', e.headers.get('Content-Range', 'bytes */0'))
+                    self.send_header('Content-Length', '0')
+                    self.end_headers()
+                    self.close_connection = True
+                    return 416
+                break
+            except Exception as e:  # noqa
+                last_err = repr(e)[:180]
+                break
+        log('[bili] %s 音频代理失败：%s' % (vid, last_err))
+        self._send(502, {'error': 'bili audio unavailable', 'detail': last_err})
+        self.close_connection = True
+        return 502
+
     def _serve_audio(self, vid):
-        """音频流代理：等待内存缓冲就绪后按 Range 从内存发送（不落地文件、不再直连 googlevideo）。"""
+        """音频流代理：B 站映射走 CDN Range 透传；其余等待 YouTube 内存缓冲后按 Range 发送。"""
         if vid not in VIDEO_IDS:
             self._send(404, {'error': 'unknown video', 'videoId': vid}); return 404
+        if vid in BILI_MAP:
+            return self._serve_bili_audio(vid)
+        if not check_youtube():
+            self._send(502, {'error': 'audio_unavailable',
+                             'detail': 'YouTube 不可达且该课程尚未映射哔哩哔哩音频源'})
+            self.close_connection = True
+            return 502
         rng = self.headers.get('Range')
         t0 = time.time()
         s = ensure_media(vid)
@@ -519,6 +740,9 @@ class Handler(BaseHTTPRequestHandler):
                     'serverTime': datetime.now(TZ_CN).isoformat(timespec='seconds'),
                     'discoveryPort': DISCOVERY_PORT,
                     'corpusMode': STATE.get('corpusMode', 'online'),
+                    'biliMapped': len(BILI_MAP),
+                    'youtubeReachable': check_youtube(),
+                    'audioMode': 'bilibili-first' if BILI_MAP else 'youtube',
                     'lanIps': lan_ips(),
                     'llm': llm_status(),
                 })
@@ -533,7 +757,10 @@ class Handler(BaseHTTPRequestHandler):
                     meta = {
                         'source': 'parroto.app 全站课程同步（25 主题 / 1712 门）· 可播课程取 YouTube 人工 CC 英文字幕；在线服务实时装配',
                         'fetchedAt': datetime.now(TZ_CN).isoformat(timespec='seconds'),
-                        'tool': 'server/app.py + yt-dlp + tools/fetch_youtube_corpus.py + tools/sync_parroto_corpus.py',
+                        'tool': 'server/app.py + yt-dlp + tools/fetch_youtube_corpus.py + tools/sync_parroto_corpus.py'
+                                ' + tools/match_bili_audio.py',
+                        'audioSource': '哔哩哔哩音频 CDN（已映射课程，Range 实时透传）+ YouTube 音频（其余课程）',
+                        'biliMapped': len(BILI_MAP),
                         'videoCount': len(vids),
                         'totalSentences': sum(v['totalSentences'] for v in vids),
                         'totalDurationSec': sum(v['durationSec'] for v in vids),
@@ -556,6 +783,7 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     v = dict(STATE['videos'][vid])
                     v['servedAt'] = datetime.now(TZ_CN).isoformat(timespec='seconds')
+                    v['audioSource'] = 'bilibili' if vid in BILI_MAP else 'youtube'
                     self._send(200, v)
             elif path.startswith('/api/stream/'):
                 vid = path[len('/api/stream/'):]
@@ -659,6 +887,7 @@ def main():
     ap.add_argument('--llm-model', default=None, help='LLM 模型名（默认取环境变量 LLM_MODEL）')
     args = ap.parse_args()
     STATE['cache'] = args.cache
+    check_youtube(force=True)
     if args.llm_base is not None: LLM['base'] = args.llm_base.strip().rstrip('/')
     if args.llm_key is not None: LLM['key'] = args.llm_key.strip()
     if args.llm_model is not None: LLM['model'] = args.llm_model.strip() or LLM['model']
