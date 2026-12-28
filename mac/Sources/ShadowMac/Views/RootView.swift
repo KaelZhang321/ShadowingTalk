@@ -125,9 +125,10 @@ struct RootView: View {
             .help("设置")
         }
         .frame(width: 216)
-        .background(Color.white.opacity(0.92))
-        .clipShape(RoundedRectangle(cornerRadius: 34, style: .continuous))
-        .shadow(color: Color.black.opacity(0.08), radius: 18, x: 0, y: 8)
+        .background(Color.white.opacity(0.95))
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Theme.stroke, lineWidth: 1))
+        .shadow(color: Color.black.opacity(0.04), radius: 10, x: 0, y: 3)
         .padding(.leading, 14)
         .padding(.top, 12)
         .padding(.bottom, 14)
@@ -173,19 +174,11 @@ struct RootView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 11)
             .background(
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .fill(selected ? Theme.brandGreen : Color.clear)
             )
-            .background(
-                Group {
-                    if selected {
-                        RoundedRectangle(cornerRadius: 24, style: .continuous)
-                            .fill(Theme.brandGreenDark)
-                            .offset(y: 4)
-                    }
-                }
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .shadow(color: selected ? Theme.brandGreen.opacity(0.2) : .clear, radius: 5, x: 0, y: 2)
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(.plain)
     }
@@ -290,16 +283,14 @@ struct RootView: View {
             case 124: // Right
                 s.nextSentence(); return nil
             case 33: // [
-                if s.mode == .freeListen { s.markPlayheadAsA(); return nil }
-                return event
+                s.markPlayheadAsA(); return nil
             case 30: // ]
-                if s.mode == .freeListen { s.markPlayheadAsB(); return nil }
-                return event
+                s.markPlayheadAsB(); return nil
             case 43: // ,
-                if s.mode == .freeListen { s.fineSeek(byDeltaMs: -3000); return nil }
+                if s.mode == .freeListen || s.abLoopOn || s.mode == .sevenStep { s.fineSeek(byDeltaMs: -3000); return nil }
                 return event
             case 47: // .
-                if s.mode == .freeListen { s.fineSeek(byDeltaMs: 3000); return nil }
+                if s.mode == .freeListen || s.abLoopOn || s.mode == .sevenStep { s.fineSeek(byDeltaMs: 3000); return nil }
                 return event
             default:
                 if chars == "r" { s.replay(); return nil }
@@ -309,7 +300,9 @@ struct RootView: View {
                 if chars == "a" { s.toggleABLoop(); return nil }
                 if chars == "p" { s.openLessonForCurrent(); s.rightTab = 2; return nil }
                 if chars == "l" {
-                    if s.mode == .freeListen {
+                    if s.mode == .ls100 {
+                        s.app.showToast("100LS 片段循环与盲跟目标遍数请在控制面板下拉菜单调整")
+                    } else if s.mode == .freeListen || s.abLoopOn {
                         s.loopCurrentSentence.toggle()
                         if s.loopCurrentSentence { s.playFreeCurrent() } else { s.player.stopRepeat() }
                         s.app.showToast(s.loopCurrentSentence ? "单句循环已开启" : "单句循环已关闭")

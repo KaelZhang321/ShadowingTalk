@@ -25,13 +25,14 @@ public enum PracticeMode: String, Codable, CaseIterable, Identifiable {
 }
 
 public enum SubtitleDisplayMode: String, Codable, CaseIterable, Identifiable {
-    case english, gloss, hidden
+    case english, gloss, hidden, chinese
     public var id: String { rawValue }
     public var title: String {
         switch self {
         case .english: return "英文原文"
         case .gloss: return "词下释义"
         case .hidden: return "隐藏字幕"
+        case .chinese: return "中文字幕"
         }
     }
     public var icon: String {
@@ -39,7 +40,26 @@ public enum SubtitleDisplayMode: String, Codable, CaseIterable, Identifiable {
         case .english: return "captions.bubble.fill"
         case .gloss: return "character.book.closed.fill"
         case .hidden: return "eye.slash"
+        case .chinese: return "globe"
         }
+    }
+}
+
+/// 全局唯一学习路线：首页右上角选定后全站只呈现该模式的内容与页面结构（互斥，不在练习页中途切另一种方法）。
+public enum LearningTrack: String, Codable, CaseIterable, Identifiable {
+    case sevenStep, ls100
+    public var id: String { rawValue }
+    public var title: String { self == .sevenStep ? "七步跟读" : "100LS" }
+    public var fullTitle: String { self == .sevenStep ? "七步跟读法" : "100LS 百遍听说" }
+    public var practiceMode: PracticeMode { self == .sevenStep ? .sevenStep : .ls100 }
+    public var badge: String { self == .sevenStep ? "小段精磨 · 录音对照" : "一部百遍 · 听说内化" }
+    public var tagline: String {
+        self == .sevenStep
+            ? "小段盲听 → 看稿拆解 → 七步脱稿跟读 → 录音比对评分，把每句话磨准。"
+            : "无字幕第1遍 → 中文字幕第2遍 → 英文字幕第3遍 → 片段循环听说 → 关字幕复诵剩余97遍。"
+    }
+    public static func from(storageRaw: String) -> LearningTrack {
+        LearningTrack(rawValue: storageRaw) ?? .sevenStep
     }
 }
 

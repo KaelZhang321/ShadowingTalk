@@ -2,51 +2,70 @@ import XCTest
 @testable import ShadowCore
 
 final class LS100Tests: XCTestCase {
-    func testPracticeModeIncludesLS100WithTitle() {
-        XCTAssertEqual(PracticeMode.allCases.count, 3)
-        XCTAssertEqual(PracticeMode.ls100.title, "100LS 听说")
-        let data = try? JSONEncoder().encode(PracticeMode.ls100)
-        XCTAssertEqual(try? JSONDecoder().decode(PracticeMode.self, from: data ?? Data()), .ls100)
+    func testFiveStagesMatchOriginalBookSubtitleTheory() {
+        XCTAssertEqual(LS100Stage.allCases.count, 5)
+        XCTAssertEqual(LS100Stage.blindPass.defaultSubtitleMode, .hidden)
+        XCTAssertEqual(LS100Stage.zhSubtitle.defaultSubtitleMode, .chinese)
+        XCTAssertEqual(LS100Stage.enSubtitle.defaultSubtitleMode, .english)
+        XCTAssertEqual(LS100Stage.segmentDrill.defaultSubtitleMode, .english)
+        XCTAssertEqual(LS100Stage.blindHundred.defaultSubtitleMode, .hidden)
+        XCTAssertTrue(LS100Stage.blindPass.defaultSubtitleHidden)
+        XCTAssertTrue(LS100Stage.blindHundred.defaultSubtitleHidden)
+        XCTAssertFalse(LS100Stage.zhSubtitle.defaultSubtitleHidden)
+        // 第2遍只给中文字幕，不允许默认露出英文
+        XCTAssertEqual(LS100Stage.zhSubtitle.defaultSubtitleMode.title, "中文字幕")
+    }
+
+    func testLearningTrackMutuallyExclusivePracticeMode() {
+        XCTAssertEqual(LearningTrack.sevenStep.practiceMode, .sevenStep)
+        XCTAssertEqual(LearningTrack.ls100.practiceMode, .ls100)
+        XCTAssertNotEqual(LearningTrack.ls100.practiceMode, .sevenStep)
+        XCTAssertEqual(LearningTrack.from(storageRaw: "ls100"), .ls100)
+        XCTAssertEqual(LearningTrack.from(storageRaw: "unknown"), .sevenStep)
     }
 
     func testOnePassRequiresBothListenAndSpeak() {
         var p = LS100SentenceProgress()
         for _ in 0..<5 { p.creditListen() }
-        XCTAssertEqual(p.completedPasses, 0) // 只听不说不算完成 LS 遍
+        XCTAssertEqual(p.completedPasses, 0)
         p.creditSpeak()
         XCTAssertEqual(p.completedPasses, 1)
-        p.creditSpeak(by: 4) // speak=5, listen=5
+        p.creditSpeak(by: 4)
         XCTAssertEqual(p.completedPasses, 5)
-        p.creditSpeak(by: 2) // speak=7 超过 listen=5 时仍由听数封顶，需再补听
+        p.creditSpeak(by: 2)
         XCTAssertEqual(p.completedPasses, 5)
     }
 
-    func testSpeakCycleTargetAndContinueLogic() {
-        var sec = LS100SectionProgress(stage: LS100Stage.sentenceLoop.rawValue, sentenceIndex: 2, targetPasses: 20)
-        // 先完成第 1 遍的听
-        sec.recordListen(si: 2)
-        for _ in 1..<20 {
-            let outcome = sec.creditSpeakAndAdvance(si: 2, sentenceDurMs: 3000, speed: 1.0)
-            if case .continueLoop = outcome {
-                sec.recordListen(si: 2)
-            } else {
-                XCTFail("未到 20 遍不应达标")
-            }
+    func testSegmentDrillCycleTargetAndAdvance() {
+        var sec = LS100SectionProgress(stage: LS100Stage.segmentDrill.rawValue, sentenceIndex: 2, segmentTarget: 10)
+        for i in 1...9 {
+            let outcome = sec.creditDrillAndAdvance(si: 2)
+            XCTAssertEqual(outcome, .continueLoop(nextPassNumber: i + 1))
+            XCTAssertFalse(sec.isDrillTargetMet(si: 2))
         }
-        // 第 20 次说
-        let last = sec.creditSpeakAndAdvance(si: 2, sentenceDurMs: 3000, speed: 1.0)
-        XCTAssertEqual(last, .reachedTarget)
-        XCTAssertEqual(sec.progress(forSentence: 2).completedPasses, 20)
-        // 其它句进度互不影响
-        XCTAssertEqual(sec.progress(forSentence: 3).completedPasses, 0)
+        XCTAssertEqual(sec.creditDrillAndAdvance(si: 2), .reachedTarget)
+        XCTAssertTrue(sec.isDrillTargetMet(si: 2))
+        XCTAssertEqual(sec.drillPasses(si: 3), 0) // 其它句互不影响
         sec.resetSentence(2)
-        XCTAssertEqual(sec.progress(forSentence: 2).completedPasses, 0)
+        XCTAssertEqual(sec.drillPasses(si: 2), 0)
+    }
+
+    func testBlindHundred97RoundsCompletes100LS() {
+        var sec = LS100SectionProgress(stage: LS100Stage.blindHundred.rawValue)
+        XCTAssertEqual(sec.targetPasses, 97)
+        for _ in 0..<96 { sec.creditBlindRound() }
+        XCTAssertFalse(sec.isBlindTargetMet)
+        XCTAssertEqual(sec.overallHundredCount, 99)
+        sec.creditBlindRound()
+        XCTAssertTrue(sec.isBlindTargetMet)
+        XCTAssertEqual(sec.overallHundredCount, 100)
     }
 
     func testTargetClampAndSpeakWindowBounds() {
         XCTAssertEqual(LS100SectionProgress.clampTarget(1), 10)
-        XCTAssertEqual(LS100SectionProgress.clampTarget(1000), 500)
-        XCTAssertEqual(LS100SectionProgress.clampTarget(100), 100)
+        XCTAssertEqual(LS100SectionProgress.clampTarget(1000), 300)
+        XCTAssertEqual(LS100SectionProgress.clampSegmentTarget(0), 1)
+        XCTAssertEqual(LS100SectionProgress.clampSegmentTarget(500), 100)
         let w1 = LS100SectionProgress.speakWindowSeconds(sentenceDurMs: 4000, speed: 1.0)
         XCTAssertEqual(w1, 5.4, accuracy: 0.01)
         let wSlow = LS100SectionProgress.speakWindowSeconds(sentenceDurMs: 4000, speed: 0.6)
@@ -55,19 +74,22 @@ final class LS100Tests: XCTestCase {
         XCTAssertEqual(LS100SectionProgress.speakWindowSeconds(sentenceDurMs: 90_000, speed: 1.0), 30.0)
     }
 
-    func testStageMetadataAndArchiveRoundTrip() throws {
-        XCTAssertTrue(LS100Stage.blindOverview.defaultSubtitleHidden)
-        XCTAssertFalse(LS100Stage.transcriptStudy.defaultSubtitleHidden)
+    func testLegacyArchiveDecodesWith97DefaultAndStageClamped() throws {
         var archive = LS100Archive()
         let k = LS100Archive.key(vid: "imp_BV1", sec: 1)
         var sec = LS100SectionProgress()
-        sec.stage = LS100Stage.sentenceLoop.rawValue
+        sec.stage = LS100Stage.segmentDrill.rawValue
         sec.sentenceIndex = 4
-        sec.recordListen(si: 4)
-        sec.recordSpeak(si: 4, by: 3)
+        sec.creditDrill(si: 4, by: 3)
         archive.sections[k] = sec
         let decoded = LS100Archive.decodeOrEmpty(archive.encodedData())
         XCTAssertEqual(decoded, archive)
         XCTAssertEqual(LS100Archive.decodeOrEmpty(nil), LS100Archive())
+
+        // 旧 v1.5 存档默认 targetPasses=100 映射到第 5 步 97 遍
+        let legacyJSON = Data("{\"sections\":{\"a#1\":{\"stage\":2,\"sentenceIndex\":0,\"bySentence\":{},\"targetPasses\":100,\"autoSpeakWindow\":true,\"showSubtitleOnSpeak\":true}}}".utf8)
+        let legacy = LS100Archive.decodeOrEmpty(legacyJSON)
+        XCTAssertEqual(legacy.sections["a#1"]?.targetPasses, 97)
+        XCTAssertEqual(legacy.sections["a#1"]?.segmentTarget, 10)
     }
 }

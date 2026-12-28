@@ -21,13 +21,18 @@ struct FullTranscriptPanel: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                Toggle("释义", isOn: $showGloss)
-                    .font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textSecondary)
-                    .toggleStyle(.switch)
-                    .tint(Theme.brandGreen)
-                .onChange(of: showGloss) { v in
-                    app.prefs.readerShowGloss = v
-                    app.savePrefs()
+                if session.subMode != .chinese && session.subMode != .hidden {
+                    Toggle("释义", isOn: $showGloss)
+                        .font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textSecondary)
+                        .toggleStyle(.switch)
+                        .tint(Theme.brandGreen)
+                        .onChange(of: showGloss) { v in
+                            app.prefs.readerShowGloss = v
+                            app.savePrefs()
+                        }
+                } else {
+                    Text(session.subMode == .chinese ? "仅显示中文字幕（第2遍核对）" : "当前阶段字幕已隐藏")
+                        .font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textSecondary)
                 }
 
                 Spacer()
@@ -120,6 +125,17 @@ struct FullTranscriptPanel: View {
                     .buttonStyle(.plain).font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.violet)
             }
 
+            if session.subMode == .hidden {
+                HStack(spacing: 8) {
+                    Image(systemName: "eye.slash").foregroundStyle(.secondary)
+                    Text("字幕已隐藏 · 先听声音抓大意").font(.callout).foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 6)
+            } else if session.subMode == .chinese {
+                Text(s.zh.isEmpty ? "（中文字幕生成中…）" : s.zh)
+                    .font(.system(size: wordFont)).foregroundStyle(Theme.heading)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
             FlowLayout(spacing: 20, rowSpacing: 12) {
                 ForEach(Array(s.words.enumerated()), id: \.offset) { wi, w in
                     let gloss = LessonBuilder.wordGloss(deck: app.deck, token: w.w)
@@ -151,6 +167,7 @@ struct FullTranscriptPanel: View {
                     .buttonStyle(.plain)
                     .help("点击查看「\(w.w)」词卡")
                 }
+            }
             }
         }
         .padding(.horizontal, 12)

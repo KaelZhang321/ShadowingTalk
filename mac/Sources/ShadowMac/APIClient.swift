@@ -37,7 +37,7 @@ actor APIClient {
         req.cachePolicy = .reloadIgnoringLocalCacheData
         let (data, resp): (Data, URLResponse)
         do {
-            (data, resp) = try await URLSession.shared.data(for: req)
+            (data, resp) = try await sessionForURL(url).data(for: req)
         } catch {
             throw APIError.network("无法连接服务器 \(b)：\(error.localizedDescription)")
         }
@@ -115,11 +115,13 @@ actor APIClient {
     func ai(_ base: String, kind: String, prompt: String) async throws -> AIResponse {
         let b = normalizeBase(base)
         guard let url = URL(string: b + "/api/ai") else { throw APIError.badURL }
-        var req = URLRequest(url: url, timeoutInterval: 32)
+        // 本地 Ollama 14B 深解冷启动/生成实测可达 50s+，deep 超时放宽到 170s
+        let timeout: TimeInterval = kind == "deep" ? 170 : 65
+        var req = URLRequest(url: url, timeoutInterval: timeout)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSONSerialization.data(withJSONObject: ["kind": kind, "prompt": prompt])
-        let (data, resp) = try await URLSession.shared.data(for: req)
+        let (data, resp) = try await sessionForURL(url).data(for: req)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         let r = try JSONDecoder().decode(AIResponse.self, from: data)
         if code != 200 || !r.ok {
@@ -200,6 +202,143 @@ actor APIClient {
         if code == 200, (obj["ok"] as? Bool) == true, let u = obj["url"] as? String, !u.isEmpty { return u }
         throw APIError.http(code, (obj["detail"] as? String) ?? "本机原视频准备失败")
     }
+
+    // MARK: - v1.6.0 本机引擎增强：LLM 配置测试 / SOE 评分 / 字幕重校 / 中文字幕
+
+    private func getLocalJSON(_ base: String, path: String, timeout: TimeInterval = 20) async throws -> (Int, Data, [String: Any]) {
+        let b = normalizeBase(base)
+        guard let url = URL(string: b + path) else { throw APIError.badURL }
+        var req = URLRequest(url: url, timeoutInterval: timeout)
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        let (data, resp) = try await sessionForURL(url).data(for: req)
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        return (code, data, obj)
+    }
+
+    private func decodeOrThrow<T: Decodable>(_ type: T.Type, code: Int, data: Data, obj: [String: Any]) throws -> T {
+        guard (200..<300).contains(code) else {
+            throw APIError.http(code, (obj["detail"] as? String) ?? (obj["error"] as? String) ?? "请求失败")
+        }
+        do { return try JSONDecoder().decode(T.self, from: data) }
+        catch { throw APIError.network("返回数据解析失败：\(error.localizedDescription)") }
+    }
+
+    func fetchCapabilities(_ base: String) async throws -> LocalCapabilities {
+        let (code, data, obj) = try await getLocalJSON(base, path: "/api/local/capabilities", timeout: 20)
+        struct Env: Decodable { var version: String?; var ollamaModels: [String]?; var llm: LLMStatusInfo?; var soe: SOEPublicConfig? }
+        let env: Env = try decodeOrThrow(Env.self, code: code, data: data, obj: obj)
+        return LocalCapabilities(version: env.version ?? "", ollamaModels: env.ollamaModels ?? [], llm: env.llm, soe: env.soe)
+    }
+
+    func fetchLLMStatus(_ base: String) async throws -> LLMStatusInfo {
+        let (code, _, obj) = try await getLocalJSON(base, path: "/api/local/llm_config")
+        guard code == 200, let raw = obj["llm"] as? [String: Any],
+              let d = try? JSONSerialization.data(withJSONObject: raw),
+              let info = try? JSONDecoder().decode(LLMStatusInfo.self, from: d) else {
+            throw APIError.http(code, "读取 LLM 状态失败")
+        }
+        return info
+    }
+
+    func testLLM(_ base: String, llmBase: String, key: String, model: String) async throws -> LLMTestResult {
+        var body: [String: Any] = ["base": llmBase, "model": model]
+        if !key.isEmpty && !key.contains("*") { body["key"] = key }
+        let (code, data, obj) = try await postJSONObject(base, path: "/api/local/llm_test", body: body, timeout: 75)
+        return try decodeOrThrow(LLMTestResult.self, code: code, data: data, obj: obj)
+    }
+
+    func fetchSOEConfig(_ base: String) async throws -> SOEPublicConfig {
+        let (code, data, obj) = try await getLocalJSON(base, path: "/api/local/soe_config")
+        struct Env: Decodable { var config: SOEPublicConfig }
+        let env: Env = try decodeOrThrow(Env.self, code: code, data: data, obj: obj)
+        return env.config
+    }
+
+    func configureSOE(_ base: String, appId: String, secretId: String, secretKey: String, enabled: Bool) async throws -> SOEPublicConfig {
+        var body: [String: Any] = ["appId": appId.trimmingCharacters(in: .whitespacesAndNewlines), "enabled": enabled]
+        let sid = secretId.trimmingCharacters(in: .whitespacesAndNewlines)
+        let sk = secretKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !sid.isEmpty && !sid.contains("*") { body["secretId"] = sid }
+        if !sk.isEmpty && !sk.contains("*") { body["secretKey"] = sk }
+        let (code, data, obj) = try await postJSONObject(base, path: "/api/local/soe_config", body: body, timeout: 20)
+        struct Env: Decodable { var config: SOEPublicConfig }
+        let env: Env = try decodeOrThrow(Env.self, code: code, data: data, obj: obj)
+        return env.config
+    }
+
+    func evaluateSOE(_ base: String, refText: String, audioPath: String) async throws -> SOEEvaluation {
+        let (code, data, obj) = try await postJSONObject(base, path: "/api/local/soe_evaluate",
+                                                        body: ["refText": refText, "audioPath": audioPath], timeout: 65)
+        return try decodeOrThrow(SOEEvaluation.self, code: code, data: data, obj: obj)
+    }
+
+    func repairCaptions(_ base: String, videoId: String) async throws -> String {
+        let (code, _, obj) = try await postJSONObject(base, path: "/api/local/repair_captions",
+                                                     body: ["id": videoId], timeout: 30)
+        if code == 200, let jid = obj["jobId"] as? String, !jid.isEmpty { return jid }
+        throw APIError.http(code, (obj["detail"] as? String) ?? "字幕重校启动失败")
+    }
+
+    @discardableResult
+    func translateZh(_ base: String, videoId: String, model: String = "") async throws -> ZhProgress {
+        var body: [String: Any] = ["id": videoId]
+        if !model.isEmpty { body["model"] = model }
+        let (code, data, obj) = try await postJSONObject(base, path: "/api/local/translate_zh", body: body, timeout: 30)
+        struct Env: Decodable { var progress: ZhProgress? }
+        let env: Env? = try? JSONDecoder().decode(Env.self, from: data)
+        if code == 200, let p = env?.progress { return p }
+        throw APIError.http(code, (obj["detail"] as? String) ?? "中文字幕翻译启动失败")
+    }
+
+    func fetchZhProgress(_ base: String, videoId: String) async throws -> ZhProgress {
+        let enc = videoId.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? videoId
+        let (code, data, obj) = try await getLocalJSON(base, path: "/api/local/zh_status?id=\(enc)")
+        struct Env: Decodable { var progress: ZhProgress }
+        let env: Env = try decodeOrThrow(Env.self, code: code, data: data, obj: obj)
+        return env.progress
+    }
+}
+
+struct LocalCapabilities {
+    var version: String
+    var ollamaModels: [String]
+    var llm: LLMStatusInfo?
+    var soe: SOEPublicConfig?
+}
+
+struct LLMStatusInfo: Codable {
+    var configured: Bool
+    var model: String
+    var base: String
+    var hasKey: Bool
+    var keyMask: String
+    var isLocal: Bool
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        configured = (try? c.decode(Bool.self, forKey: .configured)) ?? false
+        model = (try? c.decode(String.self, forKey: .model)) ?? ""
+        base = (try? c.decode(String.self, forKey: .base)) ?? ""
+        hasKey = (try? c.decode(Bool.self, forKey: .hasKey)) ?? false
+        keyMask = (try? c.decode(String.self, forKey: .keyMask)) ?? ""
+        isLocal = (try? c.decode(Bool.self, forKey: .isLocal)) ?? false
+    }
+}
+
+struct LLMTestResult: Decodable {
+    var ok: Bool
+    var ms: Int
+    var model: String
+    var text: String
+}
+
+struct ZhProgress: Decodable, Equatable {
+    var total: Int
+    var done: Int
+    var running: Bool
+    var model: String
+    var error: String
 }
 
 struct ImportJob: Decodable {

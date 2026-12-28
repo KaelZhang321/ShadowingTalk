@@ -102,11 +102,13 @@ public enum SentenceBoundaryRefiner {
         }()
         let na = nextApproxStartMs ?? 0
 
-        // 3. 端点选择
-        let minEnd = max(safeA + 380, safeA + Int(Double(min(wc, 22)) * 135.0))
-        let expEnd = safeA + Int(min(wc, 24) * 195)
-        let maxT = min(safeB + 850, naValid ? na + 250 : safeB + 850)
-        let candEnd = minima.filter { $0.t >= minEnd && $0.t <= maxT && $0.t + 10 <= w1 }
+        // 3. 端点选择：终点上限严格在下一句起点之前（绝不使用 na+250 这类把下一句首词包进来的容差）
+        let minEnd = max(safeA + 300, safeA + Int(Double(min(wc, 24)) * 115.0))
+        let expEnd = min(safeB + 60, safeA + Int(Double(min(wc, 24)) * 165.0))
+        let hardMaxT = naValid ? max(safeA + 220, na - 60) : safeB + 360
+        let maxT = min(safeB + 360, hardMaxT)
+        let effMinEnd = min(minEnd, max(safeA + 220, maxT - 30))
+        let candEnd = minima.filter { $0.t >= effMinEnd && $0.t <= maxT && $0.t + 10 <= w1 }
 
         var cutB: Int
         var refined = false
@@ -118,15 +120,16 @@ public enum SentenceBoundaryRefiner {
                 let t = c.t, v = c.v
                 let dist = Double(abs(t - safeB)) * (t < safeB ? 1.12 : 1.0)
                 let depthPen = max(0.0, v - noise) * 16.0
-                let shortPen = t < expEnd ? Double(expEnd - t) * 1.1 : 0.0
+                let shortPen = t < expEnd ? Double(expEnd - t) * 0.45 : 0.0
                 let sc = dist + depthPen + shortPen
                 if sc < bestScore { bestScore = sc; best = c }
             }
             cutB = best.t + 10
         } else {
-            cutB = min(safeB + 30, naValid ? na - 30 : safeB + 30)
-            cutB = max(cutB, safeA + 300)
+            cutB = min(safeB + 20, naValid ? na - 50 : safeB + 20)
+            cutB = max(cutB, min(safeA + 300, naValid ? na - 50 : safeA + 300))
         }
+        if naValid { cutB = min(cutB, na - 35) }
         cutB = min(cutB, windowEndMs)
 
         // 4. 起点选择（在句首附近静音谷底起播，排除前一句尾音，同时保留句首辅音）
@@ -149,7 +152,9 @@ public enum SentenceBoundaryRefiner {
         }
         cutA = max(windowStartMs, min(cutA, cutB - 240))
         if cutB - cutA < 240 {
-            cutB = min(windowEndMs, cutA + 240)
+            let roomCap = naValid ? min(windowEndMs, na - 30) : windowEndMs
+            cutB = min(roomCap, cutA + 240)
+            cutA = min(cutA, max(windowStartMs, cutB - 200))
         }
         guard cutB > cutA else {
             return fallbackBounds(windowStartMs: windowStartMs, windowEndMs: windowEndMs,
@@ -162,8 +167,8 @@ public enum SentenceBoundaryRefiner {
                                        a: Int, b: Int, na: Int?) -> SentenceBounds {
         let s0 = max(windowStartMs, a - 15)
         var e0 = b + 20
-        if let n = na, n > a + 300 { e0 = min(e0, n - 25) }
-        e0 = max(e0, s0 + 240)
+        if let n = na, n > a + 300 { e0 = min(e0, n - 40) }
+        e0 = max(e0, min(s0 + 240, (na ?? windowEndMs) - 25))
         e0 = min(e0, windowEndMs)
         let s1 = min(s0, max(windowStartMs, e0 - 240))
         return SentenceBounds(startMs: s1, endMs: e0, isRefined: false)

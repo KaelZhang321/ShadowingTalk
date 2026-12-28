@@ -1,48 +1,67 @@
 import Foundation
 
 // MARK: - 100LS（100遍 Listening & Speaking）纯逻辑模型
-// 复用现有播放、字幕、词卡、语速、循环与录音评分功能，仅调整学习推进逻辑。
+// 严格对应张同完《我在100天内自学英文翻转人生》原书前五步字幕顺序与训练重心：
+//   第1遍 关字幕完整看/听 → 第2遍 开中文字幕核对意思 → 第3遍 开英文字幕抄词查句
+//   → 第4步 看英文字幕反复练没听清的片段/单句直到不卡词跟上原速 → 第5步 关字幕复诵剩余97遍凑满100遍。
+// 与「七步跟读」互不混排：全局模式选定后，练习页只呈现当前学习路线的控件与字幕状态。
 
 public enum LS100Phase: String, Codable {
     case idle, listen, speak, done
 }
 
 public enum LS100Stage: Int, Codable, CaseIterable, Identifiable {
-    case blindOverview = 0     // ① 无字幕盲听本节一遍，理解大意
-    case transcriptStudy = 1   // ② 看字幕逐句精解、查生词与 AI 讲句
-    case sentenceLoop = 2      // ③ 单句「盲听 → 开口跟读」循环至目标遍数（默认 100）
-    case sectionShadowing = 3  // ④ 整节无字幕影子跟读验收
+    case blindPass = 0         // 第 1 遍：关掉所有字幕完整观看/收听，不暂停、不查词
+    case zhSubtitle = 1        // 第 2 遍：打开中文字幕，确认上一遍没听懂的部分（隐藏英文）
+    case enSubtitle = 2        // 第 3 遍：切换成英文字幕，查生词、抄句、AI 深解语法与连读
+    case segmentDrill = 3      // 第 4 步：开英文字幕逐句/逐片段反复听说，直到不结巴卡词、跟上原速
+    case blindHundred = 4      // 第 5 步：关掉所有字幕复诵剩余 97 遍（第 4–100 遍），完成 100LS
 
     public var id: Int { rawValue }
+    public var stepNumber: Int { rawValue + 1 }
     public var title: String {
         switch self {
-        case .blindOverview: return "① 盲听通览"
-        case .transcriptStudy: return "② 字幕精解"
-        case .sentenceLoop: return "③ 单句 100LS 循环"
-        case .sectionShadowing: return "④ 整节盲跟验收"
+        case .blindPass: return "第1遍 · 无字幕盲听"
+        case .zhSubtitle: return "第2遍 · 中文字幕核对"
+        case .enSubtitle: return "第3遍 · 英文字幕精学"
+        case .segmentDrill: return "第4步 · 片段听说循环"
+        case .blindHundred: return "第5步 · 关字幕97遍"
         }
     }
     public var shortTitle: String {
         switch self {
-        case .blindOverview: return "盲听通览"
-        case .transcriptStudy: return "字幕精解"
-        case .sentenceLoop: return "单句循环"
-        case .sectionShadowing: return "整节盲跟"
+        case .blindPass: return "无字幕第1遍"
+        case .zhSubtitle: return "中文字幕"
+        case .enSubtitle: return "英文字幕"
+        case .segmentDrill: return "片段循环"
+        case .blindHundred: return "97遍盲跟"
         }
     }
     public var desc: String {
         switch self {
-        case .blindOverview:
-            return "不看字幕完整听一遍本节，抓剧情与整体节奏。字幕卡默认隐藏，听完点「下一步」或空格进入字幕精解。"
-        case .transcriptStudy:
-            return "打开字幕逐句听清意思：点字幕或右侧句子定位播放，点单词查词、看词下释义或 AI 讲句。理解后点「开始单句循环」。"
-        case .sentenceLoop:
-            return "每遍先盲听原声（字幕隐藏），再在跟读留白窗大声复述（也可点麦克风录音评分）。听与说各累计满目标遍数即过关。"
-        case .sectionShadowing:
-            return "字幕隐藏，从头连续盲听本节并影子跟读，检验能否脱稿脱口而出。完成后自动标记本节完成。"
+        case .blindPass:
+            return "关掉所有字幕一口气看完本节（第 1 遍）。听不懂也坚持到最后，不暂停、不查词，先用画面与声音抓剧情大意。"
+        case .zhSubtitle:
+            return "打开中文字幕观看第 2 遍，核对刚才没听懂的部分（英文隐藏，避免依赖文字）。中文字幕由本机模型离线翻译生成。"
+        case .enSubtitle:
+            return "切换成英文字幕精学第 3 遍：点单词查义、点「AI 解析」拆解语法结构、连读弱读与吞音未发音词，把没听懂的表达记下来。"
+        case .segmentDrill:
+            return "对照英文字幕逐句反复练习（可选 1/3/5/10/30 遍，吃力时先调 0.75× 语速再回原速），练到不结巴卡词、完全跟上演员速度。"
+        case .blindHundred:
+            return "关掉所有字幕跟读本节，每次观看影片或聆听音频二选一并大声复诵，完成剩余 97 次听说，凑满 100LS 总训练量。可点「核对一句」临时亮英文。"
         }
     }
-    public var defaultSubtitleHidden: Bool { self != .transcriptStudy }
+
+    /// 进入阶段时的默认字幕状态：无字幕步隐藏、第2遍仅中文、第3/4步仅英文
+    public var defaultSubtitleMode: SubtitleDisplayMode {
+        switch self {
+        case .blindPass, .blindHundred: return .hidden
+        case .zhSubtitle: return .chinese
+        case .enSubtitle, .segmentDrill: return .english
+        }
+    }
+    public var defaultSubtitleHidden: Bool { defaultSubtitleMode == .hidden }
+    public var needsEnglishSubsAllowed: Bool { self == .enSubtitle || self == .segmentDrill }
 }
 
 public struct LS100SentenceProgress: Codable, Equatable {
@@ -54,7 +73,6 @@ public struct LS100SentenceProgress: Codable, Equatable {
         self.speakCount = max(0, speakCount)
     }
 
-    /// 100LS 的一遍完整训练 = 1 次听 + 1 次说都完成
     public var completedPasses: Int { min(listenCount, speakCount) }
 
     public mutating func creditListen() { listenCount += 1 }
@@ -66,28 +84,61 @@ public struct LS100SentenceProgress: Codable, Equatable {
 public struct LS100SectionProgress: Codable, Equatable {
     public var stage: Int
     public var sentenceIndex: Int
-    public var bySentence: [String: LS100SentenceProgress]
-    public var targetPasses: Int
+    public var bySentence: [String: LS100SentenceProgress]   // 兼容保留：单句听/说累计统计
+    public var targetPasses: Int                             // 第 5 步剩余盲跟目标（默认 97 遍）
     public var autoSpeakWindow: Bool
     public var showSubtitleOnSpeak: Bool
+    // v1.6.0 新增（带默认回退解码，兼容 v1.5 存档）
+    public var segmentTarget: Int                            // 第 4 步单句循环目标遍数（默认 10 遍）
+    public var drillBySentence: [String: Int]                // 第 4 步各句已完成循环遍数
+    public var blindPassCount: Int                           // 第 5 步已完成盲跟复诵遍数
 
-    public init(stage: Int = LS100Stage.blindOverview.rawValue,
+    public init(stage: Int = LS100Stage.blindPass.rawValue,
                 sentenceIndex: Int = 0,
                 bySentence: [String: LS100SentenceProgress] = [:],
-                targetPasses: Int = 100,
+                targetPasses: Int = 97,
                 autoSpeakWindow: Bool = true,
-                showSubtitleOnSpeak: Bool = true) {
-        self.stage = min(LS100Stage.sectionShadowing.rawValue, max(0, stage))
+                showSubtitleOnSpeak: Bool = true,
+                segmentTarget: Int = 10,
+                drillBySentence: [String: Int] = [:],
+                blindPassCount: Int = 0) {
+        self.stage = min(LS100Stage.blindHundred.rawValue, max(0, stage))
         self.sentenceIndex = max(0, sentenceIndex)
         self.bySentence = bySentence
-        self.targetPasses = Self.clampTarget(targetPasses)
+        self.targetPasses = Self.clampBlindTarget(targetPasses)
         self.autoSpeakWindow = autoSpeakWindow
         self.showSubtitleOnSpeak = showSubtitleOnSpeak
+        self.segmentTarget = Self.clampSegmentTarget(segmentTarget)
+        self.drillBySentence = drillBySentence
+        self.blindPassCount = max(0, blindPassCount)
     }
 
-    public static func clampTarget(_ v: Int) -> Int { min(500, max(10, v)) }
+    enum CodingKeys: String, CodingKey {
+        case stage, sentenceIndex, bySentence, targetPasses, autoSpeakWindow, showSubtitleOnSpeak
+        case segmentTarget, drillBySentence, blindPassCount
+    }
 
-    public var lsStage: LS100Stage { LS100Stage(rawValue: stage) ?? .blindOverview }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        stage = min(LS100Stage.blindHundred.rawValue, max(0, (try? c.decode(Int.self, forKey: .stage)) ?? 0))
+        sentenceIndex = max(0, (try? c.decode(Int.self, forKey: .sentenceIndex)) ?? 0)
+        bySentence = (try? c.decode([String: LS100SentenceProgress].self, forKey: .bySentence)) ?? [:]
+        // v1.5 的 targetPasses 默认是 100（单句循环 100 遍），v1.6 用 targetPasses 表示第 5 步剩余 97 遍；
+        // 仅当解码到旧默认 100 时映射为 97，其余自定义值保留。
+        let rawTP = (try? c.decode(Int.self, forKey: .targetPasses)) ?? 97
+        targetPasses = Self.clampBlindTarget(rawTP == 100 ? 97 : rawTP)
+        autoSpeakWindow = (try? c.decode(Bool.self, forKey: .autoSpeakWindow)) ?? true
+        showSubtitleOnSpeak = (try? c.decode(Bool.self, forKey: .showSubtitleOnSpeak)) ?? true
+        segmentTarget = Self.clampSegmentTarget((try? c.decode(Int.self, forKey: .segmentTarget)) ?? 10)
+        drillBySentence = (try? c.decode([String: Int].self, forKey: .drillBySentence)) ?? [:]
+        blindPassCount = max(0, (try? c.decode(Int.self, forKey: .blindPassCount)) ?? 0)
+    }
+
+    public static func clampBlindTarget(_ v: Int) -> Int { min(300, max(10, v)) }
+    public static func clampSegmentTarget(_ v: Int) -> Int { min(100, max(1, v)) }
+    public static func clampTarget(_ v: Int) -> Int { clampBlindTarget(v) }
+
+    public var lsStage: LS100Stage { LS100Stage(rawValue: stage) ?? .blindPass }
 
     public func progress(forSentence si: Int) -> LS100SentenceProgress {
         bySentence[String(si)] ?? LS100SentenceProgress()
@@ -111,16 +162,47 @@ public struct LS100SectionProgress: Codable, Equatable {
 
     public mutating func resetSentence(_ si: Int) {
         bySentence.removeValue(forKey: String(si))
+        drillBySentence.removeValue(forKey: String(si))
     }
 
     public mutating func setTarget(_ newValue: Int) {
-        targetPasses = Self.clampTarget(newValue)
+        targetPasses = Self.clampBlindTarget(newValue)
     }
 
-    /// 单句循环中，完成一次「说」后的结果
+    public mutating func setSegmentTarget(_ newValue: Int) {
+        segmentTarget = Self.clampSegmentTarget(newValue)
+    }
+
+    public func drillPasses(si: Int) -> Int { max(0, drillBySentence[String(si)] ?? 0) }
+
+    public mutating func creditDrill(si: Int, by n: Int = 1) {
+        drillBySentence[String(si)] = max(0, drillPasses(si: si) + max(1, n))
+    }
+
+    public func isDrillTargetMet(si: Int) -> Bool { drillPasses(si: si) >= segmentTarget }
+
+    public mutating func creditBlindRound() {
+        blindPassCount = min(targetPasses, blindPassCount + 1)
+    }
+
+    public var isBlindTargetMet: Bool { blindPassCount >= targetPasses }
+
+    /// 本小节在 100LS 理论中的总遍数进度估算（前 3 遍 + 第 5 步盲跟遍数，用于展示 0–100）
+    public var overallHundredCount: Int { min(100, 3 + blindPassCount) }
+
     public enum SpeakOutcome: Equatable {
-        case continueLoop(nextListenNumber: Int) // 继续下一遍听
-        case reachedTarget                       // 达标，停在脱稿验收
+        case continueLoop(nextPassNumber: Int)
+        case reachedTarget
+    }
+
+    /// 第 4 步片段/单句跟读完成一次后的推进：默认下一遍继续循环，达到 segmentTarget 即达标
+    public mutating func creditDrillAndAdvance(si: Int) -> SpeakOutcome {
+        creditDrill(si: si, by: 1)
+        let done = drillPasses(si: si)
+        if done >= segmentTarget {
+            return .reachedTarget
+        }
+        return .continueLoop(nextPassNumber: done + 1)
     }
 
     public mutating func creditSpeakAndAdvance(si: Int, sentenceDurMs: Int, speed: Float, by n: Int = 1) -> SpeakOutcome {
@@ -131,10 +213,10 @@ public struct LS100SectionProgress: Codable, Equatable {
         }
         _ = sentenceDurMs
         _ = speed
-        return .continueLoop(nextListenNumber: min(targetPasses, p.listenCount + 1))
+        return .continueLoop(nextPassNumber: min(targetPasses, p.listenCount + 1))
     }
 
-    /// 100LS 留白跟读窗时长（秒）：按句长与当前倍速缩放，限制在 1.5–30 秒
+    /// 留白跟读窗时长（秒）：按句长与当前倍速缩放，限制在 1.5–30 秒
     public static func speakWindowSeconds(sentenceDurMs: Int, speed: Float, factor: Double = 1.35) -> Double {
         let base = Double(max(200, sentenceDurMs)) / 1000.0 * factor / Double(max(0.5, speed))
         return min(30.0, max(1.5, base))

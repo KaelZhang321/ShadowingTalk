@@ -75,6 +75,8 @@ final class AppState: ObservableObject {
     let attemptLog = AttemptLog()
     @Published var prefs = StudyPrefs()
     @Published var growthLedger = GrowthLedger()
+    @Published var learningTrack: LearningTrack
+    @Published var soeConfig = SOEPublicConfig()
     private var ls100Archive = LS100Archive()
     private var studyStamp = 0
 
@@ -150,6 +152,27 @@ final class AppState: ObservableObject {
             growthLedger = g
         }
         ls100Archive = LS100Archive.decodeOrEmpty(try? Data(contentsOf: dir.appendingPathComponent("ls100.json")))
+        let savedTrack = UserDefaults.standard.string(forKey: "shadow.learningTrack") ?? "sevenStep"
+        learningTrack = LearningTrack.from(storageRaw: savedTrack)
+        soeConfig.enabled = (UserDefaults.standard.object(forKey: "shadow.soeEnabled") as? Bool) ?? true
+    }
+
+    var soeUsable: Bool { soeConfig.configured && (soeConfig.enabled && ((UserDefaults.standard.object(forKey: "shadow.soeEnabled") as? Bool) ?? true)) }
+
+    func setLearningTrack(_ track: LearningTrack) {
+        guard learningTrack != track else { return }
+        learningTrack = track
+        UserDefaults.standard.set(track.rawValue, forKey: "shadow.learningTrack")
+        // 全站互斥：切换全局学习模式时结束旧模式会话，避免带着另一种模式留在工作台
+        activePractice?.stopAll()
+        activePractice = nil
+    }
+
+    func refreshSOEConfig() async {
+        guard engineMode == "local" else { return }
+        if let cfg = try? await APIClient.shared.fetchSOEConfig(baseURL) {
+            soeConfig = cfg
+        }
     }
 
     var vocabRevision: Int { studyStamp }
@@ -370,6 +393,9 @@ final class AppState: ObservableObject {
             } catch {
                 catalogError = error.localizedDescription
             }
+            if let scfg = try? await APIClient.shared.fetchSOEConfig(localBase) {
+                soeConfig = scfg
+            }
             catalogLoading = false
             return
         }
@@ -432,7 +458,7 @@ final class AppState: ObservableObject {
         let llmBase = UserDefaults.standard.string(forKey: "shadow.llmBase") ?? ""
         let llmKey = UserDefaults.standard.string(forKey: "shadow.llmKey") ?? ""
         let llmModel = UserDefaults.standard.string(forKey: "shadow.llmModel") ?? ""
-        if !llmBase.isEmpty, !llmKey.isEmpty {
+        if !llmBase.isEmpty {
             try? await APIClient.shared.configureLocalLLM(b, llmBase: llmBase, key: llmKey, model: llmModel)
         }
         await refreshHealthAndCatalog(base: b)
@@ -445,6 +471,11 @@ final class AppState: ObservableObject {
         UserDefaults.standard.set(model, forKey: "shadow.llmModel")
         let b = engineMode == "local" ? await localEngine.ensureStarted() : ""
         guard !b.isEmpty else { return false }
+        if llmBase.trimmingCharacters(in: .whitespaces).isEmpty {
+            try? await APIClient.shared.configureLocalLLM(b, llmBase: "", key: "", model: model.isEmpty ? "deepseek-chat" : model)
+            await refreshHealthAndCatalog(base: b)
+            return health != nil
+        }
         try? await APIClient.shared.configureLocalLLM(b, llmBase: llmBase, key: key, model: model)
         await refreshHealthAndCatalog(base: b)
         return health != nil
@@ -536,8 +567,10 @@ final class AppState: ObservableObject {
         }
     }
 
-    func startPractice(full: Video, section: CourseSection, resumeS: Int = 0, quick: Bool = false, mode: PracticeMode = .sevenStep) {
-        let effectiveMode: PracticeMode = section.sentences.isEmpty ? .freeListen : mode
+    func startPractice(full: Video, section: CourseSection, resumeS: Int = 0, quick: Bool = false, mode: PracticeMode? = nil) {
+        // 默认严格服从全局唯一学习路线（首页右上角选定）；显式 mode 仅供内部工具/快照测试使用
+        let baseMode = mode ?? learningTrack.practiceMode
+        let effectiveMode: PracticeMode = section.sentences.isEmpty ? .freeListen : baseMode
         let s = PracticeSession(app: self, full: full, section: section, resumeS: resumeS, quick: quick, mode: effectiveMode)
         activePractice?.stopAll()
         activePractice = s

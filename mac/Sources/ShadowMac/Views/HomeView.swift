@@ -9,24 +9,65 @@ struct HomeView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                // 顶部品牌区
-                HStack(alignment: .top) {
+                // 顶部品牌区（右上角为全站唯一学习模式选择器）
+                HStack(alignment: .top, spacing: 20) {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("鹦鹉跟读").font(.system(size: 30, weight: .bold))
-                        Text(app.engineMode == "local" ? "七步影子跟读法 · 本机独立引擎运行（无需外部服务器） · 内置 Anki 词根词库与节奏评分" : "七步影子跟读法 · 与云端语料实时同步 · 内置 Anki 词根词库与节奏评分")
+                        Text("\(app.learningTrack.fullTitle) · \(app.engineMode == "local" ? "本机独立引擎运行（无需外部服务器）" : "与云端语料实时同步") · 内置 Anki 词根词库与发音评分")
                             .font(.callout).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    VStack(alignment: .trailing, spacing: 8) {
+                    VStack(alignment: .trailing, spacing: 10) {
+                        HStack(spacing: 12) {
+                            VStack(alignment: .trailing, spacing: 2) {
+                                Text("学习模式").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.textSecondary)
+                                Text(app.learningTrack.badge).font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
+                            }
+                            Picker("学习模式", selection: Binding(
+                                get: { app.learningTrack },
+                                set: { app.setLearningTrack($0) }
+                            )) {
+                                ForEach(LearningTrack.allCases) { t in
+                                    Label(t.title, systemImage: t == .sevenStep ? "list.number" : "repeat.1.circle").tag(t)
+                                }
+                            }
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+                            .frame(width: 216)
+                            .help("全站学习模式唯一入口：选定后首页、课程详情、练习页与怎么学均围绕该模式展开")
+                        }
+                        .padding(.horizontal, 14).padding(.vertical, 10)
+                        .background(RoundedRectangle(cornerRadius: 14).fill(Color.white))
+                        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Theme.brandGreen.opacity(0.45), lineWidth: 1.2))
+                        .shadow(color: Color.black.opacity(0.04), radius: 8, x: 0, y: 3)
                         StreakTimerPill()
                         HStack(spacing: 6) {
-                        BrandBadge(text: app.health != nil ? "\(app.engineMode == "local" ? "本机引擎" : "云端在线") · 语料 \(app.meta?.videoCount ?? app.health?.videosReady ?? 0) 门" : (app.engineMode == "local" ? "本机引擎启动中…" : "云端未连接"),
-                                   color: app.health != nil ? Theme.teal : Theme.amber)
-                        BrandBadge(text: (app.health?.llm.configured ?? false) ? "LLM 已配置" : "本地词根模板讲解",
-                                   color: (app.health?.llm.configured ?? false) ? Theme.violet : .secondary)
+                            BrandBadge(text: app.health != nil ? "\(app.engineMode == "local" ? "本机引擎" : "云端在线") · 语料 \(app.meta?.videoCount ?? app.health?.videosReady ?? 0) 门" : (app.engineMode == "local" ? "本机引擎启动中…" : "云端未连接"),
+                                       color: app.health != nil ? Theme.teal : Theme.amber)
+                            BrandBadge(text: (app.health?.llm.configured ?? false) ? "LLM 已配置" : "本地词根模板讲解",
+                                       color: (app.health?.llm.configured ?? false) ? Theme.violet : .secondary)
+                            if app.soeUsable {
+                                BrandBadge(text: "SOE 口语评测已开启", color: Theme.brandGreen)
+                            }
                         }
                     }
                 }
+
+                // 当前学习路线说明横幅
+                HStack(spacing: 12) {
+                    Image(systemName: app.learningTrack == .sevenStep ? "list.number" : "repeat.1.circle")
+                        .font(.system(size: 22, weight: .semibold)).foregroundStyle(Theme.brandGreen)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("当前模式：\(app.learningTrack.fullTitle)").font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.heading)
+                        Text(app.learningTrack.tagline).font(.system(size: 12.5)).foregroundStyle(Theme.textSecondary)
+                    }
+                    Spacer()
+                    Button("查看方法详解") { app.selection = .guide }
+                        .font(.system(size: 12, weight: .semibold)).buttonStyle(.link)
+                }
+                .padding(.horizontal, 16).padding(.vertical, 11)
+                .background(RoundedRectangle(cornerRadius: 14).fill(Theme.greenTint.opacity(0.55)))
+                .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Theme.brandGreen.opacity(0.22)))
 
                 // 三张主卡
                 HStack(spacing: 16) {
@@ -101,15 +142,23 @@ struct HomeView: View {
                     }
                 }
 
-                // 七步法与 Mac 说明
+                // 当前学习路线与 Mac 操作说明（严格随全局模式切换，不出现另一种方法）
                 SurfaceCard {
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("七步影子跟读法 & Mac 版操作说明").font(.headline)
-                        Text("盲听（字幕关）→ 小声跟读 → 同步朗读 → 弄懂原文 → 不看原文跟读 → 单练难点 → 录音对比评分。每遍按「1 / 2 / 1 / 3」默认配方循环，点顶部步骤胶囊可直接跳步；快练 3 步模式适合时间紧时用。")
-                            .font(.callout).foregroundStyle(.secondary)
-                        Divider()
-                        Text("· 双模式工作台：顶部可切「自由精听 / 七步跟读」；自由精听支持 AB 循环（A）、词下释义与全文阅读（G）、三卡精讲（P）与短语一键收藏。\n· 全键盘快捷键：空格＝主按钮，R＝重听，S＝跟读录音，←/→＝上下句，C＝字幕开关，G＝字幕模式，A＝AB 循环，P＝精讲，L＝遍数/单句循环。\n· 点句子里的任意单词即可查词、听单词发音（Mac 自带语音合成）、看 6 段词根词缀卡并加入生词本；「AI 讲整句」在未配置 LLM 时自动回退本地词根模板。\n· 每门课程前几个精编小节带逐句字幕可完整七步跟读，其余时间区间小节提供「原声区间循环泛听」（不虚标字幕、完成才计入记录）。")
-                            .font(.callout).foregroundStyle(.secondary)
+                        Text("\(app.learningTrack.fullTitle) · 学习要点与操作说明").font(.headline)
+                        if app.learningTrack == .sevenStep {
+                            Text("盲听（字幕关）→ 小声跟读 → 同步朗读 → 弄懂原文 → 不看原文跟读 → 单练难点 → 录音对比评分。字幕默认只给英文原文、词下释义或隐藏（不给中文字幕，避免依赖母语）；每遍按「1 / 2 / 1 / 3」默认配方循环，点顶部步骤胶囊可直接跳步。")
+                                .font(.callout).foregroundStyle(.secondary)
+                            Divider()
+                            Text("· 练习页只呈现七步流程控件；AB 循环（A）、词下释义与全文阅读（G）、三卡精讲（P）、AI 深解与短语收藏作为学习工具随取随用。\n· 全键盘快捷键：空格＝主按钮，R＝重听，S＝跟读录音，←/→＝上下句，C＝字幕开关，G＝字幕模式，A＝AB 循环，P＝精讲，L＝遍数/单句循环。\n· 点句中任意单词即可查词、听发音、看词根词缀卡并加入生词本；跟读录音本地即时评分，开启腾讯云口语评测后自动给出音素/词级发音评分。")
+                                .font(.callout).foregroundStyle(.secondary)
+                        } else {
+                            Text("张同完原书五阶段：第1遍关所有字幕完整看/听 → 第2遍只开中文字幕核对意思 → 第3遍开英文字幕精学查词与 AI 深解 → 第4步对照英文逐句/片段循环听说至不卡词 → 第5步关字幕复诵剩余 97 遍凑满 100LS。")
+                                .font(.callout).foregroundStyle(.secondary)
+                            Divider()
+                            Text("· 练习页只呈现 100LS 五阶段面板与对应字幕规则，不混排七步步骤胶囊；字幕菜单严格按当前阶段提供（第2遍仅中文、盲听/盲跟默认无字幕）。\n· 中文字幕缺失时，本机 Ollama 翻译模型会自动离线生成并实时补齐；自定义链接优先取 YouTube 官方字幕，缺失时用本机 faster-whisper 识别。\n· 第4步支持单句目标遍数（1/3/5/10/30）与留白朗读窗，第5步支持「自动连播刷遍」统计累计听说次数。")
+                                .font(.callout).foregroundStyle(.secondary)
+                        }
                     }
                 }
             }
@@ -130,7 +179,7 @@ struct HomeView: View {
                 Label("继续上次", systemImage: "play.circle.fill").font(.headline).foregroundStyle(Theme.orange)
                 if !last.vid.isEmpty {
                     Text(title).font(.title3.weight(.semibold)).lineLimit(2)
-                    Text("第 \(last.sec) 节 · 第 \(last.s + 1) 句 · \(last.quick ? "快练 3 步" : "第 \(last.step + 1) 步")")
+                    Text("第 \(last.sec) 节 · 第 \(last.s + 1) 句 · \(app.learningTrack == .ls100 ? "100LS" : (last.quick ? "快练 3 步" : "第 \(last.step + 1) 步"))")
                         .font(.caption).foregroundStyle(.secondary)
                     Button("继续练习") { Task { await app.resumeLast() } }
                         .toyPrimary(fontSize: 13)
@@ -152,7 +201,7 @@ struct HomeView: View {
                 if let cand {
                     Text("\(cand.channel) · \(cand.level) · \(cand.wpm) wpm · 已完成 \(app.progress.doneCount(cand.id)) 节")
                         .font(.caption).foregroundStyle(.secondary)
-                    Button("开始跟读") { startCandidate(cand) }
+                    Button(app.learningTrack == .sevenStep ? "开始七步跟读" : "开始 100LS") { startCandidate(cand) }
                         .toyPrimary(Theme.brandGreen, shadow: Theme.brandGreenDark, fontSize: 13)
                 } else {
                     ProgressView()

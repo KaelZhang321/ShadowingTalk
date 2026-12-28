@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-VERSION="1.5.0"
+VERSION="1.6.0"
 
 echo "[1/6] 运行纯逻辑单元测试"
 swift test --disable-sandbox
@@ -23,7 +23,9 @@ app_dir = os.path.abspath(os.environ["APP_DIR"])
 bin_dir = os.path.abspath(os.environ["BIN_DIR"])
 assert app_dir.endswith("mac/dist/ParrotShadowingMac.app"), app_dir
 if os.path.exists(app_dir):
-    shutil.rmtree(app_dir)
+    retired = os.path.join(os.path.dirname(os.path.dirname(app_dir)), ".cache", ".retired_dist")
+    os.makedirs(retired, exist_ok=True)
+    os.rename(app_dir, os.path.join(retired, "app_%d" % int(__import__("time").time() * 1000)))
 os.makedirs(os.path.join(app_dir, "Contents/MacOS"), exist_ok=True)
 os.makedirs(os.path.join(app_dir, "Contents/Resources"), exist_ok=True)
 shutil.copy2(os.path.join(bin_dir, "ShadowMac"), os.path.join(app_dir, "Contents/MacOS/ParrotShadowingMac"))
@@ -39,11 +41,7 @@ eng_dst = os.path.join(app_dir, "Contents/Resources/local-engine")
 def _copy(src, dst):
     shutil.copyfile(src, dst)
     shutil.copymode(src, dst)
-shutil.copytree(eng_src, eng_dst, copy_function=_copy, symlinks=False)
-for root, dirs, files in os.walk(eng_dst, topdown=False):
-    for d in dirs:
-        if d == "__pycache__":
-            shutil.rmtree(os.path.join(root, d), ignore_errors=True)
+shutil.copytree(eng_src, eng_dst, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"), copy_function=_copy, symlinks=False)
 
 # 确保 deno / python / yt-dlp wrapper 有可执行权限
 for rel in ("bin/deno", "bin/yt-dlp", "python/bin/python3.12"):

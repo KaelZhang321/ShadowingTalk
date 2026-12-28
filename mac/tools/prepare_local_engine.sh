@@ -28,6 +28,9 @@ PY_SRC="$(ls -d "$CACHE/pyrt"/cpython-3.12.*-macos-aarch64-none | head -n 1)"
 # 2) 纯 Python yt-dlp + yt-dlp-ejs（--link-mode copy 避免硬链接到 ~/.cache/uv）
 mkdir -p "$CACHE/pydeps"
 "$UV_BIN" pip install --link-mode copy --no-deps --target "$CACHE/pydeps" --upgrade yt-dlp yt-dlp-ejs >/dev/null 2>&1
+# 2b) YouTube 字幕接口库 youtube-transcript-api + SOE WebSocket 依赖 websocket-client（含 requests/defusedxml 等依赖）
+"$UV_BIN" pip install --link-mode copy --target "$CACHE/pydeps" --upgrade \
+  "youtube-transcript-api==1.2.6" "websocket-client==1.9.2" >/dev/null 2>&1
 
 # 3) 单文件 deno
 if [ ! -x "$CACHE/deno_bin/deno" ]; then

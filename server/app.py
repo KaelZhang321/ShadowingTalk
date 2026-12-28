@@ -48,10 +48,10 @@ _spec = importlib.util.spec_from_file_location('fetch_youtube_corpus', FETCH_PY)
 F = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(F)
 
-SERVER_VERSION = '1.5.0'
+SERVER_VERSION = '1.6.0'
 TZ_CN = timezone(timedelta(hours=8))
 
-# LLM 代理配置（只从服务端环境变量 / 启动参数读取；API Key 绝不下发客户端、不写日志）
+# LLM 代理配置（Mac 本机模式持久化在私有目录 llm_config.json 0600；电视端仍走环境变量）
 LLM = {
     'base': os.environ.get('LLM_BASE_URL', '').strip().rstrip('/'),
     'key': os.environ.get('LLM_API_KEY', '').strip(),
@@ -59,43 +59,103 @@ LLM = {
 }
 
 
+def is_local_base(base):
+    try:
+        h = (urllib.parse.urlparse(base or '').hostname or '').lower()
+        return h in ('127.0.0.1', 'localhost', '::1')
+    except Exception:
+        return False
+
+
+def llm_ready():
+    return bool(LLM.get('base')) and (bool(LLM.get('key')) or is_local_base(LLM['base']))
+
+
+def _llm_config_path():
+    return os.path.join(LOCAL_DATA_DIR or '/tmp', 'llm_config.json')
+
+
+def load_llm_config():
+    p = _llm_config_path()
+    if not os.path.isfile(p):
+        return False
+    try:
+        with open(p, 'r', encoding='utf-8') as f:
+            obj = json.load(f)
+        LLM['base'] = str(obj.get('base') or '').strip().rstrip('/')
+        LLM['key'] = str(obj.get('key') or '').strip()
+        LLM['model'] = str(obj.get('model') or '').strip() or 'gpt-4o-mini'
+        return True
+    except Exception as e:  # noqa
+        log('[llm] 读取本地 LLM 配置失败：', e)
+        return False
+
+
+def save_llm_config():
+    p = _llm_config_path()
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    tmp = p + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump({'base': LLM['base'], 'key': LLM['key'], 'model': LLM['model']}, f, ensure_ascii=False, indent=2)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, p)
+    os.chmod(p, 0o600)
+
+
 def llm_status():
-    """健康检查里暴露的 LLM 状态：只给是否配置 / 模型 / 上游主机，不含 Key。"""
+    """健康检查里暴露的 LLM 状态：只给是否配置 / 模型 / 上游主机 / Key 掩码，不含 Key 明文。"""
     base = LLM.get('base', '')
     host = urllib.parse.urlparse(base).netloc if base else ''
+    key = LLM.get('key') or ''
     return {
-        'configured': bool(base and LLM.get('key')),
+        'configured': llm_ready(),
         'model': LLM.get('model', ''),
+        'base': base,
+        'hasKey': bool(key),
+        'keyMask': ((key[:4] + '*' * max(4, len(key) - 8) + key[-4:]) if len(key) >= 10 else ('*' * len(key) if key else '')),
         'endpointHost': host,
-        'note': 'API Key 仅保存在服务端环境变量，不下发客户端、不写日志；未配置时客户端回退本地模板',
+        'isLocal': is_local_base(base),
+        'note': '支持 Ollama（本机免 Key）与 DeepSeek 等 OpenAI 兼容接口；Key 仅存服务端私有文件（0600），不写日志',
     }
 
 
-SYSTEM_PROMPT = ('你是鹦鹉跟读 TV 的英语讲解助手。请用简体中文、口语化、克制；严格按用户要求的分点数分点回答，'
+SYSTEM_PROMPT = ('你是鹦鹉跟读的英语讲解助手。请用简体中文、口语化、清晰实用；严格按用户要求的分点数分点回答，'
                  '每点以 ①②③… 开头；不评分、不排名、不编造词源。')
 
+DEEP_SYSTEM_PROMPT = (
+    '你是资深英语发音与语法教练，面向跟读训练讲解英文句子。请用简体中文，按固定三大板块输出，每板块下用 ①②③… 列 2~5 个精炼要点：\n'
+    '【语法结构】拆解句子主干（主谓宾/从句/非谓语/时态语态），点出核心搭配与可替换句型；\n'
+    '【连读与弱读】具体标出连读（辅音+元音、连读省音）、弱读（虚词如 a/of/to/and/that 弱读为 /ə/ 等）、失去爆破（词尾爆破音不释放，如 /t/ /k/ /d/）与同化现象，并给出近似发音提示（用中文谐音或 IPA 适度辅助）；\n'
+    '【吞音与未发音词】指出字幕里写出来但口语中常被弱读吞掉、几乎听不见的词或音节（如 h 字母不发音、and→/n/、have→/əv/、of→/ə/、词尾 -ed/-s 轻音、功能词整体弱化），说明听到什么声音对应哪个词，帮助学习者对齐耳朵与文本。\n'
+    '只针对用户给出的这一句，不要泛泛而谈。'
+)
 
-def llm_complete(prompt, kind, timeout=25):
-    """调用 OpenAI 兼容的 /chat/completions；返回 (text, ms, model, usage)。异常由调用方处理。"""
+
+def llm_complete(prompt, kind, timeout=60, max_tokens=1600, system_prompt=None):
+    """调用 OpenAI 兼容的 /chat/completions；本机 Ollama 免 Key 且强制绕过代理。返回 (text, ms, model, usage)。"""
     cfg = LLM
     url = cfg['base'].rstrip('/') + '/chat/completions'
+    is_local = is_local_base(cfg['base'])
+    sys_p = system_prompt or (DEEP_SYSTEM_PROMPT if kind == 'deep' else SYSTEM_PROMPT)
     payload = {
         'model': cfg['model'],
         'messages': [
-            {'role': 'system', 'content': SYSTEM_PROMPT},
+            {'role': 'system', 'content': sys_p},
             {'role': 'user', 'content': prompt},
         ],
-        'temperature': 0.4,
-        'max_tokens': 900,
+        'temperature': 0.3 if kind == 'deep' else 0.4,
+        'max_tokens': max_tokens,
     }
+    if is_local or 'ollama' in (cfg['base'] or '').lower():
+        payload['think'] = False
     data = json.dumps(payload, ensure_ascii=False).encode('utf-8')
-    req = urllib.request.Request(url, data=data, method='POST', headers={
-        'Content-Type': 'application/json',
-        'Authorization': 'Bearer ' + cfg['key'],
-        'Accept': 'application/json',
-    })
+    headers = {'Content-Type': 'application/json', 'Accept': 'application/json'}
+    if cfg.get('key'):
+        headers['Authorization'] = 'Bearer ' + cfg['key']
+    req = urllib.request.Request(url, data=data, method='POST', headers=headers)
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({})) if is_local else urllib.request.build_opener()
     t0 = time.time()
-    with urllib.request.urlopen(req, timeout=timeout) as r:
+    with opener.open(req, timeout=timeout) as r:
         raw = r.read().decode('utf-8', 'replace')
     ms = int((time.time() - t0) * 1000)
     try:
@@ -110,6 +170,8 @@ def llm_complete(prompt, kind, timeout=25):
         raise RuntimeError('upstream response missing choices[0].message.content')
     if not isinstance(text, str):
         text = str(text)
+    # 剥离 qwen3 偶发 think 标签残留
+    text = re.sub(r'<think>[\s\S]*?</think>', '', text).strip()
     model = obj.get('model', cfg['model']) if isinstance(obj, dict) else cfg['model']
     usage = obj.get('usage') if isinstance(obj, dict) else None
     return text.strip(), ms, str(model), usage if isinstance(usage, dict) else {}
@@ -1175,6 +1237,31 @@ class Handler(BaseHTTPRequestHandler):
                     code = 404; self._send(404, {'ok': False, 'error': 'unknown_job'})
                 else:
                     self._send(200, {'ok': True, 'job': j})
+            elif path == '/api/local/capabilities' and LOCAL_MAC:
+                import whisper_local, soe_client, zh_translate
+                cfg = LLM.get('base') or 'http://127.0.0.1:11434/v1'
+                self._send(200, {
+                    'ok': True,
+                    'version': SERVER_VERSION,
+                    'llm': llm_status(),
+                    'ollamaModels': zh_translate.list_ollama_models(cfg) or zh_translate.list_ollama_models('http://127.0.0.1:11434/v1'),
+                    'whisper': whisper_local.status(),
+                    'soe': soe_client.public_config(LOCAL_DATA_DIR),
+                })
+            elif path == '/api/local/llm_config' and LOCAL_MAC:
+                self._send(200, {'ok': True, 'llm': llm_status()})
+            elif path == '/api/local/soe_config' and LOCAL_MAC:
+                import soe_client
+                self._send(200, {'ok': True, 'config': soe_client.public_config(LOCAL_DATA_DIR)})
+            elif path == '/api/local/zh_status' and LOCAL_MAC:
+                import zh_translate
+                q = urllib.parse.parse_qs(u.query or '')
+                vid = (q.get('id') or [''])[0]
+                v = STATE['videos'].get(vid)
+                if not v:
+                    code = 404; self._send(404, {'ok': False, 'error': 'unknown video'})
+                else:
+                    self._send(200, {'ok': True, 'progress': zh_translate.course_zh_progress(v)})
             elif path == '/api/catalog':
                 if not STATE['ready'].is_set():
                     STATE['ready'].wait(timeout=120)
@@ -1216,6 +1303,12 @@ class Handler(BaseHTTPRequestHandler):
                     v = dict(STATE['videos'][vid])
                     v['servedAt'] = datetime.now(TZ_CN).isoformat(timespec='seconds')
                     v['audioSource'] = 'bilibili' if vid in BILI_MAP else 'youtube'
+                    if LOCAL_MAC:
+                        try:
+                            import zh_translate
+                            v['zhStatus'] = zh_translate.course_zh_progress(v)
+                        except Exception:
+                            pass
                     if LOCAL_MAC and (v.get('customLocal') or vid.startswith('imp_')):
                         v['thumbnail'] = '/api/cover/' + vid
                         if find_local_media(vid):
@@ -1285,7 +1378,7 @@ class Handler(BaseHTTPRequestHandler):
         path = u.path.rstrip('/') or '/'
         code = 200
         try:
-            if path.startswith('/api/custom/') or path in ('/api/local/llm_config', '/api/local/prepare_video'):
+            if path.startswith('/api/custom/') or path.startswith('/api/local/'):
                 if not LOCAL_MAC:
                     code = 403; self._send(403, {'ok': False, 'detail': '仅 Mac 本机独立引擎开放此接口'})
                 elif path == '/api/custom/import':
@@ -1306,10 +1399,92 @@ class Handler(BaseHTTPRequestHandler):
                         code = 400; self._send(400, {'ok': False, 'detail': msg})
                 elif path == '/api/local/llm_config':
                     body = self._read_json(limit=16384) or {}
-                    LLM['base'] = str(body.get('base') or '').strip().rstrip('/')
-                    LLM['key'] = str(body.get('key') or '').strip()
-                    LLM['model'] = str(body.get('model') or '').strip() or 'gpt-4o-mini'
+                    if 'base' in body:
+                        LLM['base'] = str(body.get('base') or '').strip().rstrip('/')
+                    if 'key' in body:
+                        k = str(body.get('key') or '').strip()
+                        if '*' not in k or not LLM.get('key'):
+                            LLM['key'] = k
+                    if 'model' in body and str(body.get('model') or '').strip():
+                        LLM['model'] = str(body.get('model') or '').strip()
+                    try:
+                        save_llm_config()
+                    except Exception as e:  # noqa
+                        log('[llm] 保存配置失败：', e)
                     self._send(200, {'ok': True, 'llm': llm_status()})
+                elif path == '/api/local/llm_test':
+                    body = self._read_json(limit=16384) or {}
+                    # 支持传入临时配置测试连接，不写入持久化
+                    saved = dict(LLM)
+                    try:
+                        if body.get('base'):
+                            LLM['base'] = str(body['base']).strip().rstrip('/')
+                        if body.get('key') and '*' not in str(body['key']):
+                            LLM['key'] = str(body['key']).strip()
+                        if body.get('model'):
+                            LLM['model'] = str(body['model']).strip()
+                        if not llm_ready():
+                            code = 400; self._send(400, {'ok': False, 'error': 'llm_not_configured', 'detail': '请填写接口地址（本机 Ollama 地址如 http://127.0.0.1:11434/v1 免 Key）'})
+                        else:
+                            text, ms, model, usage = llm_complete('请只回复两个字：正常', 'word', timeout=60, max_tokens=30,
+                                                                  system_prompt='你是连通性测试助手，按要求简短回复。')
+                            self._send(200, {'ok': True, 'ms': ms, 'model': model, 'text': text[:120]})
+                    except Exception as e:  # noqa
+                        code = 502; self._send(502, {'ok': False, 'error': 'llm_test_failed', 'detail': str(e)[:240]})
+                    finally:
+                        LLM.update(saved)
+                elif path == '/api/local/soe_config':
+                    import soe_client
+                    body = self._read_json(limit=16384) or {}
+                    cfg_pub = soe_client.update_config(LOCAL_DATA_DIR, body)
+                    self._send(200, {'ok': True, 'config': cfg_pub})
+                elif path == '/api/local/soe_evaluate':
+                    import base64
+                    import soe_client
+                    body = self._read_json(limit=24_000_000) or {}
+                    cfg_soe = soe_client.load_config(LOCAL_DATA_DIR)
+                    if not (cfg_soe.get('appId') and cfg_soe.get('secretId') and cfg_soe.get('secretKey')):
+                        code = 503
+                        self._send(503, {'ok': False, 'error': 'soe_not_configured', 'detail': '尚未配置腾讯云口语评测密钥，请在设置页填写'})
+                    else:
+                        ref_text = str(body.get('refText') or '').strip()
+                        try:
+                            if body.get('audioPath'):
+                                pcm = soe_client.pcm_from_file(str(body['audioPath']))
+                            elif body.get('audioBase64'):
+                                pcm = soe_client.pcm_from_wav_bytes(base64.b64decode(body['audioBase64']))
+                            else:
+                                raise ValueError('请提供录音文件路径或 WAV 音频数据')
+                            res = soe_client.evaluate_pcm(pcm, ref_text, cfg_soe, timeout=45)
+                            self._send(200, res)
+                        except Exception as e:  # noqa
+                            code = 502
+                            self._send(502, {'ok': False, 'error': 'soe_eval_failed', 'detail': str(e)[:260]})
+                elif path == '/api/local/repair_captions':
+                    import local_import
+                    body = self._read_json(limit=16384) or {}
+                    vid = str(body.get('id') or '').strip()
+                    v = STATE['videos'].get(vid)
+                    if not v:
+                        code = 404; self._send(404, {'ok': False, 'detail': '课程不存在'})
+                    else:
+                        ap = find_local_media(vid) or ''
+                        url_c = v.get('customUrl') or ''
+                        is_b = (v.get('audioSource') == 'bilibili')
+                        jid = local_import.start_repair(vid, v, ap, is_b, url_c)
+                        self._send(200, {'ok': True, 'jobId': jid})
+                elif path == '/api/local/translate_zh':
+                    import zh_translate
+                    body = self._read_json(limit=16384) or {}
+                    vid = str(body.get('id') or '').strip()
+                    v = STATE['videos'].get(vid)
+                    if not v:
+                        code = 404; self._send(404, {'ok': False, 'detail': '课程不存在'})
+                    else:
+                        started = zh_translate.translate_course(
+                            v, LOCAL_DATA_DIR, persist_cb=persist_local_custom_courses,
+                            force=bool(body.get('force')), model_pref=str(body.get('model') or ''))
+                        self._send(200, {'ok': True, 'started': started, 'progress': zh_translate.course_zh_progress(v)})
                 elif path == '/api/local/prepare_video':
                     body = self._read_json(limit=16384) or {}
                     vid = str(body.get('id') or '').strip()
@@ -1328,20 +1503,22 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     kind = str(body.get('kind') or 'sent').strip().lower()
                     prompt = str(body.get('prompt') or '').strip()
-                    if kind not in ('word', 'sent'):
-                        code = 400; self._send(400, {'ok': False, 'error': 'bad_kind', 'detail': 'kind 需为 word 或 sent'})
+                    if kind not in ('word', 'sent', 'deep'):
+                        code = 400; self._send(400, {'ok': False, 'error': 'bad_kind', 'detail': 'kind 需为 word / sent / deep'})
                     elif not prompt:
                         code = 400; self._send(400, {'ok': False, 'error': 'empty_prompt', 'detail': 'prompt 不能为空'})
                     elif len(prompt) > 6000:
                         code = 413; self._send(413, {'ok': False, 'error': 'prompt_too_long', 'detail': 'prompt 超过 6000 字'})
-                    elif not (LLM.get('base') and LLM.get('key')):
+                    elif not llm_ready():
                         code = 503
                         self._send(503, {'ok': False, 'error': 'llm_not_configured',
-                                         'detail': '服务端未配置 LLM_BASE_URL / LLM_API_KEY，客户端使用本地模板',
+                                         'detail': '尚未配置大模型接口，请在设置中选择 Ollama 或 DeepSeek，或使用本地解析模板',
                                          'llm': llm_status()})
                     else:
                         try:
-                            text, ms, model, usage = llm_complete(prompt, kind)
+                            timeout_llm = 120 if kind == 'deep' else 45
+                            text, ms, model, usage = llm_complete(prompt, kind, timeout=timeout_llm,
+                                                                 max_tokens=1800 if kind == 'deep' else 900)
                             if not text:
                                 raise RuntimeError('upstream returned empty content')
                             code = 200
@@ -1424,14 +1601,20 @@ def main():
         os.environ['DENO_DIR'] = os.path.join(LOCAL_DATA_DIR, 'deno_cache')
         os.environ['DENO_NO_UPDATE_CHECK'] = '1'
         os.environ['PYTHONDONTWRITEBYTECODE'] = '1'
-        import local_import
+        import local_import, whisper_local, zh_translate
+        load_llm_config()
+        local_import.WHISPER_CFG = {'asr_runtime_dir': whisper_local.runtime_dir()}
         local_import.init({
             'F': F,
             'media_dir': os.path.join(LOCAL_DATA_DIR, 'media'),
             'subs_dir': os.path.join(LOCAL_DATA_DIR, 'subs'),
+            'asr_runtime_dir': whisper_local.runtime_dir(),
             'on_course_ready': register_local_custom_course,
+            'on_after_custom_ready': lambda v: zh_translate.translate_course(
+                v, LOCAL_DATA_DIR, persist_cb=persist_local_custom_courses),
         })
         STATE['corpusMode'] = 'local-mac'
+        threading.Thread(target=_post_start_local_enhance, daemon=True, name='local-post-start').start()
         if args.parent_pid > 1:
             threading.Thread(target=_watch_parent_process, args=(args.parent_pid,), daemon=True).start()
     STATE['cache'] = args.cache
@@ -1449,11 +1632,66 @@ def main():
     srv.daemon_threads = True
     log('shadowing-online v%s listening on http://%s:%d (cache=%s, lan=%s, llm=%s model=%s)' % (
         SERVER_VERSION, args.host, args.port, args.cache, ','.join(lan_ips()),
-        'configured' if (LLM['base'] and LLM['key']) else 'not-configured', LLM['model']))
+        'configured' if llm_ready() else 'not-configured', LLM['model']))
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
         pass
+
+
+def _post_start_local_enhance():
+    """本机引擎启动后后台增强：① 自动修复 v1.5 旧管线导入的字幕错位课程（不重下音频）；② 补齐自定义课中文字幕；③ 无配置时探测 Ollama。"""
+    import time as _t
+    STATE['ready'].wait(timeout=60)
+    _t.sleep(1.5)
+    # Ollama 默认探测（仅当用户未保存过配置且环境变量未指定 LLM 时）
+    try:
+        import zh_translate
+        if not LLM.get('base') and not os.environ.get('LLM_BASE_URL'):
+            models = zh_translate.list_ollama_models('http://127.0.0.1:11434/v1')
+            if models:
+                chats = [m for m in models if 'mt' not in m.lower() and 'embed' not in m.lower()] or list(models)
+                chosen = 'qwen2.5:14b' if 'qwen2.5:14b' in chats else (chats[0] if chats else 'qwen2.5:14b')
+                LLM['base'] = 'http://127.0.0.1:11434/v1'
+                LLM['model'] = chosen
+                log('[llm] 自动发现本机 Ollama，默认启用 %s（可在设置页修改）' % chosen)
+    except Exception as e:  # noqa
+        log('[llm] Ollama 探测跳过：', e)
+
+    import local_import, zh_translate
+    try:
+        for vid in list(CUSTOM_IDS):
+            v = STATE['videos'].get(vid)
+            if not isinstance(v, dict) or v.get('captionVersion') == 2:
+                continue
+            ap = find_local_media(vid) or ''
+            if not ap or not os.path.isfile(ap):
+                continue
+            is_b = (v.get('audioSource') == 'bilibili') or vid.startswith('imp_BV')
+            log('[local] 后台自动重校旧版字幕：%s' % vid)
+            try:
+                local_import.repair_sync(vid, v, ap, is_b, v.get('customUrl') or '')
+            except Exception as e:  # noqa
+                log('[local] 自动重校失败 %s：%s' % (vid, str(e)[:200]))
+    except Exception as e:  # noqa
+        log('[local] 字幕自动升级异常：', e)
+
+    # 依次补齐自定义课程的中文字幕（本机 Ollama，避免并发压满显存）
+    try:
+        for vid in list(CUSTOM_IDS):
+            v = STATE['videos'].get(vid)
+            if not isinstance(v, dict):
+                continue
+            prog = zh_translate.course_zh_progress(v)
+            if prog['total'] and prog['done'] >= prog['total']:
+                continue
+            zh_translate.translate_course(v, LOCAL_DATA_DIR, persist_cb=persist_local_custom_courses)
+            for _ in range(600):
+                _t.sleep(1.0)
+                if not zh_translate.course_zh_progress(v)['running']:
+                    break
+    except Exception as e:  # noqa
+        log('[zh] 后台中文字幕生成异常：', e)
 
 
 if __name__ == '__main__':

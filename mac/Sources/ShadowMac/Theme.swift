@@ -11,47 +11,47 @@ extension Color {
     }
 }
 
-/// 视觉色板对齐参考项目 shadowing-english（MIT）AppDesignTokens：
-/// 鲜草绿 #58CC02、深绿立体边 #46A302、交互蓝 #1CB0F6、暖白底 #FAFAFA、正文 #4B4B4B。
+/// 深翡翠青 × 靛蓝 × 雾灰米白 独立视觉体系（v1.6 起与参考项目拉开明显差异）：
+/// 主色翡翠青 #167D6B、深色 #0F5E50、交互靛蓝 #2B6CB0、雾灰米白底 #F3F5F4、琥珀强调 #D97706。
 enum Theme {
-    static let brandGreen = Color(hex: 0x58CC02)
-    static let brandGreenDark = Color(hex: 0x46A302)
-    static let greenTint = Color(hex: 0xECFDF5)
-    static let greenText = Color(hex: 0x047857)
-    static let primaryBlue = Color(hex: 0x1CB0F6)
-    static let primaryBlueDark = Color(hex: 0x0B8FD3)
-    static let yellow = Color(hex: 0xFFC800)
-    static let orangeAccent = Color(hex: 0xFF9600)
-    static let pinkLight = Color(hex: 0xFFD3EE)
-    static let skyLight = Color(hex: 0xDDF7FF)
-    static let purpleLight = Color(hex: 0xEFE3FF)
-    static let softGray = Color(hex: 0xF2F0F4)
-    static let borderGray = Color(hex: 0xE5E5E5)
-    static let textPrimary = Color(hex: 0x4B4B4B)
-    static let textSecondary = Color(hex: 0x777777)
-    static let heading = Color(hex: 0x172033)
-    static let warmCardBg = Color(hex: 0xFCF9EE)
-    static let warmCardStroke = Color(hex: 0xE8DFC8)
-    static let focusRed = Color(hex: 0xA8452C)
-    static let stageBg = Color(hex: 0x0F172A)
-    static let stageBg2 = Color(hex: 0x1E293B)
+    static let brandGreen = Color(hex: 0x167D6B)
+    static let brandGreenDark = Color(hex: 0x0F5E50)
+    static let greenTint = Color(hex: 0xE6F4F1)
+    static let greenText = Color(hex: 0x0F5E50)
+    static let primaryBlue = Color(hex: 0x2B6CB0)
+    static let primaryBlueDark = Color(hex: 0x1E4E8C)
+    static let yellow = Color(hex: 0xD99B26)
+    static let orangeAccent = Color(hex: 0xD97706)
+    static let pinkLight = Color(hex: 0xFBE4D8)
+    static let skyLight = Color(hex: 0xE8F1FA)
+    static let purpleLight = Color(hex: 0xECE8F7)
+    static let softGray = Color(hex: 0xEEF2F1)
+    static let borderGray = Color(hex: 0xDCE3E1)
+    static let textPrimary = Color(hex: 0x2D3A38)
+    static let textSecondary = Color(hex: 0x64736F)
+    static let heading = Color(hex: 0x102A26)
+    static let warmCardBg = Color(hex: 0xFAF7EF)
+    static let warmCardStroke = Color(hex: 0xE7DEC8)
+    static let focusRed = Color(hex: 0xB5472F)
+    static let stageBg = Color(hex: 0x0E1F1D)
+    static let stageBg2 = Color(hex: 0x18332F)
 
-    // 兼容既有视图的语义别名（全部收敛到参考项目绿蓝体系）
-    static let brandBg = Color(hex: 0x0F172A)
-    static let cardDark = Color(hex: 0x1E293B)
-    static let orange = brandGreen
-    static let orangeDeep = brandGreenDark
-    static let teal = primaryBlueDark
+    // 兼容既有视图的语义别名
+    static let brandBg = Color(hex: 0x0E1F1D)
+    static let cardDark = Color(hex: 0x18332F)
+    static let orange = Color(hex: 0xD97706)
+    static let orangeDeep = Color(hex: 0xB45309)
+    static let teal = brandGreen
     static let blue = primaryBlue
-    static let amber = Color(hex: 0xE5A000)
-    static let violet = Color(hex: 0x8B5CF6)
-    static let red = Color(hex: 0xEF5350)
+    static let amber = Color(hex: 0xC98A12)
+    static let violet = Color(hex: 0x7C5CBF)
+    static let red = Color(hex: 0xD9534F)
 
-    // 固定浅色玩具风表面（RootView 强制 light scheme，保证深色系统下对比度一致）
+    // 固定浅色纸感表面（RootView 强制 light scheme，保证深色系统下对比度一致）
     static var surface: Color { Color.white }
-    static var surface2: Color { Color(hex: 0xFAFAFA) }
-    static var raised: Color { Color(hex: 0xF2F0F4) }
-    static var stroke: Color { Color(hex: 0xE5E5E5) }
+    static var surface2: Color { Color(hex: 0xF6F8F7) }
+    static var raised: Color { Color(hex: 0xEDF2F0) }
+    static var stroke: Color { Color(hex: 0xDCE3E1) }
 
     static func levelColor(_ level: String) -> Color {
         if level.hasPrefix("A") { return brandGreen }
@@ -91,16 +91,12 @@ struct ToyButtonStyle: ButtonStyle {
             .padding(.vertical, vPad)
             .frame(maxWidth: expandWidth ? .infinity : nil)
             .background(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                RoundedRectangle(cornerRadius: min(cornerRadius, 14), style: .continuous)
                     .fill(color)
             )
-            .background(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .fill(shadowColor)
-                    .offset(y: pressed ? max(1, depth - 2) : depth)
-            )
-            .offset(y: pressed ? max(1, depth - 2) : 0)
-            .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .opacity(pressed ? 0.86 : 1.0)
+            .shadow(color: color.opacity(0.22), radius: pressed ? 1 : 5, x: 0, y: pressed ? 0.5 : 2)
+            .contentShape(RoundedRectangle(cornerRadius: min(cornerRadius, 14), style: .continuous))
     }
 }
 
@@ -124,15 +120,11 @@ struct ToyOutlineButtonStyle: ButtonStyle {
             .lineLimit(1)
             .padding(.horizontal, hPad)
             .padding(.vertical, vPad)
-            .background(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).fill(fillColor))
-            .overlay(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).strokeBorder(borderColor, lineWidth: 1.5))
-            .background(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .fill(shadowColor)
-                    .offset(y: pressed ? max(1, depth - 2) : depth)
-            )
-            .offset(y: pressed ? max(1, depth - 2) : 0)
-            .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .background(RoundedRectangle(cornerRadius: min(cornerRadius, 12), style: .continuous).fill(fillColor))
+            .overlay(RoundedRectangle(cornerRadius: min(cornerRadius, 12), style: .continuous).strokeBorder(borderColor, lineWidth: 1))
+            .opacity(pressed ? 0.85 : 1.0)
+            .shadow(color: Color.black.opacity(0.04), radius: 3, x: 0, y: 1)
+            .contentShape(RoundedRectangle(cornerRadius: min(cornerRadius, 12), style: .continuous))
     }
 }
 
@@ -185,7 +177,7 @@ struct BrandBadge: View {
 /// 白底圆角 24 玩具卡片（toyCardShadow：黑 7% 模糊 18 y 8）
 struct SurfaceCard<Content: View>: View {
     var padding: CGFloat = 20
-    var radius: CGFloat = 24
+    var radius: CGFloat = 18
     @ViewBuilder var content: Content
 
     var body: some View {
@@ -198,29 +190,18 @@ struct SurfaceCard<Content: View>: View {
             )
             .overlay(
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .strokeBorder(Color(hex: 0xE5E7EB), lineWidth: 1)
+                    .strokeBorder(Color(hex: 0xE2E8E6), lineWidth: 1)
             )
-            .shadow(color: Color.black.opacity(0.06), radius: 18, x: 0, y: 8)
+            .shadow(color: Color.black.opacity(0.035), radius: 10, x: 0, y: 3)
     }
 }
 
-/// 参考 _PadBackdrop：对角浅蓝→暖奶油→浅白渐变 + 三枚半透明彩色圆泡
+/// 雾灰米白纯色微渐变背景（无彩色圆泡装饰，贴近桌面学习工具质感）
 struct ToyBackdrop: View {
     var body: some View {
-        ZStack {
-            LinearGradient(colors: [Color(hex: 0xF9FBFF), Color(hex: 0xFFFCF5), Color(hex: 0xFAFAFA)],
-                           startPoint: .topLeading, endPoint: .bottomTrailing)
-            GeometryReader { geo in
-                Circle().fill(Theme.skyLight.opacity(0.72)).frame(width: 160, height: 160)
-                    .position(x: 36, y: min(210, geo.size.height * 0.2))
-                Circle().fill(Theme.pinkLight.opacity(0.60)).frame(width: 92, height: 92)
-                    .position(x: geo.size.width - 82, y: 130)
-                Circle().fill(Theme.purpleLight.opacity(0.42)).frame(width: 144, height: 144)
-                    .position(x: geo.size.width - 54, y: geo.size.height - 72)
-            }
-            .allowsHitTesting(false)
-        }
-        .ignoresSafeArea()
+        LinearGradient(colors: [Color(hex: 0xF3F5F4), Color(hex: 0xF7F9F8), Color(hex: 0xEFF3F1)],
+                       startPoint: .topLeading, endPoint: .bottomTrailing)
+            .ignoresSafeArea()
     }
 }
 
@@ -259,27 +240,27 @@ struct MascotParrot: View {
         ZStack {
             // 身体
             Ellipse()
-                .fill(Color(hex: 0x58CC02))
+                .fill(Theme.brandGreen)
                 .frame(width: size * 0.66, height: size * 0.66)
                 .offset(y: size * 0.14)
             // 肚皮浅绿
             Ellipse()
-                .fill(Color(hex: 0xB8F397))
+                .fill(Color(hex: 0x7FD4C3))
                 .frame(width: size * 0.42, height: size * 0.40)
                 .offset(y: size * 0.2)
             // 头顶羽毛
-            Capsule().fill(Color(hex: 0x46A302)).frame(width: size * 0.1, height: size * 0.24).rotationEffect(.degrees(-22)).offset(x: -size * 0.1, y: -size * 0.34)
-            Capsule().fill(Color(hex: 0x58CC02)).frame(width: size * 0.1, height: size * 0.26).rotationEffect(.degrees(10)).offset(x: size * 0.03, y: -size * 0.36)
+            Capsule().fill(Theme.brandGreenDark).frame(width: size * 0.1, height: size * 0.24).rotationEffect(.degrees(-22)).offset(x: -size * 0.1, y: -size * 0.34)
+            Capsule().fill(Theme.brandGreen).frame(width: size * 0.1, height: size * 0.26).rotationEffect(.degrees(10)).offset(x: size * 0.03, y: -size * 0.36)
             // 头
-            Circle().fill(Color(hex: 0x58CC02)).frame(width: size * 0.66, height: size * 0.66).offset(y: -size * 0.1)
+            Circle().fill(Theme.brandGreen).frame(width: size * 0.66, height: size * 0.66).offset(y: -size * 0.1)
             // 脸颊浅黄
-            Ellipse().fill(Color(hex: 0xD9F99D)).frame(width: size * 0.44, height: size * 0.3).offset(x: size * 0.07, y: -size * 0.04)
+            Ellipse().fill(Color(hex: 0xA7E8DA)).frame(width: size * 0.44, height: size * 0.3).offset(x: size * 0.07, y: -size * 0.04)
             // 眼睛
             Circle().fill(Color.white).frame(width: size * 0.24, height: size * 0.24).offset(x: size * 0.11, y: -size * 0.15)
             Circle().fill(Color(hex: 0x172033)).frame(width: size * 0.12, height: size * 0.12).offset(x: size * 0.14, y: -size * 0.15)
             Circle().fill(Color.white).frame(width: size * 0.04, height: size * 0.04).offset(x: size * 0.16, y: -size * 0.18)
             // 翅膀
-            Ellipse().fill(Color(hex: 0x46A302)).frame(width: size * 0.24, height: size * 0.36).rotationEffect(.degrees(24)).offset(x: -size * 0.24, y: size * 0.12)
+            Ellipse().fill(Theme.brandGreenDark).frame(width: size * 0.24, height: size * 0.36).rotationEffect(.degrees(24)).offset(x: -size * 0.24, y: size * 0.12)
             // 喙
             TriangleBeak().fill(Color(hex: 0xFFC800)).frame(width: size * 0.22, height: size * 0.2).offset(x: size * 0.29, y: -size * 0.05)
             // 脚爪

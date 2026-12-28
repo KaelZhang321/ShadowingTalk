@@ -344,6 +344,128 @@ def _download_local_audio(job_id, work, raw_vid, vid, url):
     raise RuntimeError('音频下载失败：' + last_err)
 
 
+def _whisper_build_video(job_id, vid, slim, audio_path, is_bili, url, F):
+    """用本机 faster-whisper 模型识别自然句与词级时间，再走新整句切分装配。"""
+    import whisper_local
+    import subtitle_pipeline as sp
+    _set(job_id, status='running', stage='本机 Whisper 模型转写中', progress=0.88,
+         message='正在用本机 faster-whisper 模型识别英文字幕与词级时间（全程离线，不经过云端）…')
+    evs, w_asr, info = whisper_local.transcribe_words(CFG, F, audio_path, allow_install=True)
+    sents = sp.build_sentences(evs, w_asr, F)
+    v = sp.assemble_video(F, vid, slim, sents, captions_kind='本机 Whisper 识别', caption_source='faster-whisper-medium')
+    if v:
+        v['coverRemoteUrl'] = slim.get('coverRemoteUrl') or ''
+        v['captionVersion'] = 2
+    return v
+
+
+def _youtube_captions_build_video(job_id, vid, raw_vid, slim, F):
+    """YouTube 优先取人工 CC 原声字幕 + 自动字幕词级时间轴局部对齐。"""
+    import yt_subtitles
+    import subtitle_pipeline as sp
+    work = os.path.join(CFG['subs_dir'], job_id)
+    os.makedirs(work, exist_ok=True)
+    proxy_url = os.environ.get('HTTPS_PROXY') or os.environ.get('https_proxy') or ''
+    _set(job_id, status='running', stage='获取 YouTube 原声字幕', progress=0.86,
+         message='正在通过 YouTube Transcript 接口获取人工 CC 原声字幕与词级时间轴…')
+    cap = yt_subtitles.fetch_youtube_captions(raw_vid, work, F, proxy_url=proxy_url)
+    human, asr = cap.get('human_events') or [], cap.get('asr_words') or []
+    if human and cap.get('has_human') and len(human) >= 3:
+        sents = sp.build_sentences(human, asr, F)
+        v = sp.assemble_video(F, vid, slim, sents, captions_kind='YouTube 人工 CC', caption_source=cap.get('source') or 'youtube-transcript-api')
+        if v and v.get('totalSentences', 0) >= 3:
+            v['coverRemoteUrl'] = slim.get('coverRemoteUrl') or ''
+            v['captionVersion'] = 2
+            return v, cap
+    # 有人工 CC 但条数很少时也试一次装配
+    if human and len(human) >= 1:
+        sents = sp.build_sentences(human, asr, F)
+        v = sp.assemble_video(F, vid, slim, sents, captions_kind='英文字幕对齐', caption_source=cap.get('source') or 'youtube-captions')
+        if v and v.get('totalSentences', 0) >= 3:
+            v['coverRemoteUrl'] = slim.get('coverRemoteUrl') or ''
+            v['captionVersion'] = 2
+            return v, cap
+    # 只有 YouTube 自动字幕时优先交给 Whisper 提升断句与准确率（调用方决定），此处返回 None
+    return None, cap
+
+
+def _trigger_zh_bg(v):
+    cb = CFG.get('on_after_custom_ready')
+    if cb:
+        try:
+            cb(v)
+        except Exception:
+            pass
+
+
+def start_repair(vid, v, audio_path, is_bili, url):
+    """后台重校已有自定义课程字幕：不重新下载音频，只重新拉取字幕/本地识别并重切整句。"""
+    job_id = uuid.uuid4().hex[:12]
+    with JOBS_LOCK:
+        for old in list(JOBS.keys())[:-30]:
+            JOBS.pop(old, None)
+        JOBS[job_id] = {
+            'jobId': job_id, 'status': 'running', 'stage': '重校字幕时间轴', 'progress': 0.12,
+            'message': '正在重新获取原声字幕并重新切分整句…', 'videoId': vid, 'title': v.get('title') or '',
+            'kind': 'bilibili' if is_bili else 'youtube', 'url': url or '',
+        }
+    threading.Thread(target=_run_repair, args=(job_id, vid, v, audio_path, is_bili, url),
+                     daemon=True, name='caption-repair-' + job_id).start()
+    return job_id
+
+
+def repair_sync(vid, old_v, audio_path, is_bili, url, job_id=''):
+    """同步执行字幕重校并写回课程库；返回新 course dict。"""
+    F = CFG['F']
+    slim = {k: old_v.get(k) for k in ('id', 'title', 'titleFull', 'channel', 'speaker', 'durationSec', 'chapters') if k in old_v}
+    slim['duration'] = old_v.get('durationSec') or 0
+    slim['title'] = old_v.get('titleFull') or old_v.get('title') or vid
+    slim['uploader'] = old_v.get('channel') or ''
+    slim['coverRemoteUrl'] = old_v.get('coverRemoteUrl') or ''
+    raw_id = vid[4:] if vid.startswith('imp_') else vid
+    m = re.search(r'(?:[?&]v=|youtu\.be/)([A-Za-z0-9_-]{11})', url or '')
+    if m:
+        raw_id = m.group(1)
+    new_v = None
+    if not is_bili:
+        try:
+            new_v, cap = _youtube_captions_build_video(job_id, vid, raw_id, slim, F)
+        except Exception as e:  # noqa
+            sys.stderr.write('[repair] YouTube 字幕拉取失败 %s: %s\n' % (vid, str(e)[:160]))
+    if not new_v and audio_path and os.path.isfile(audio_path):
+        new_v = _whisper_build_video(job_id or 'repair', vid, slim, audio_path, is_bili, url, F)
+    if not new_v:
+        raise RuntimeError('字幕重校失败：未能获取到可用字幕，本机 Whisper 也不可用')
+    old_zh = {}
+    for sec in (old_v.get('sections') or []):
+        for s in (sec.get('sentences') or []):
+            if s.get('zh'):
+                old_zh[re.sub(r'\s+', ' ', s['text'].strip().lower())] = s['zh']
+    for sec in new_v['sections']:
+        for s in sec['sentences']:
+            key = re.sub(r'\s+', ' ', s['text'].strip().lower())
+            if key in old_zh:
+                s['zh'] = old_zh[key]
+    new_v['customLocal'] = True
+    new_v['customUrl'] = url or old_v.get('customUrl') or ''
+    new_v['thumbnail'] = '/api/cover/' + vid
+    new_v['coverRemoteUrl'] = old_v.get('coverRemoteUrl') or ''
+    CFG['on_course_ready'](new_v, audio_path, is_bili)
+    _trigger_zh_bg(new_v)
+    return new_v
+
+
+def _run_repair(job_id, vid, old_v, audio_path, is_bili, url):
+    try:
+        _set(job_id, message='正在重新获取原声字幕并重新切分整句…')
+        new_v = repair_sync(vid, old_v, audio_path, is_bili, url, job_id=job_id)
+        _set(job_id, status='done', stage='完成', progress=1.0, videoId=vid,
+             title=new_v.get('title') or '',
+             message='字幕已重校完成：共 %d 句（原声对齐 + 整句切分）' % new_v['totalSentences'])
+    except Exception as e:  # noqa
+        _set(job_id, status='error', stage='字幕重校失败', message=str(e)[:360])
+
+
 def _run_fetch(job_id):
     F = CFG['F']
     with JOBS_LOCK:
@@ -354,13 +476,10 @@ def _run_fetch(job_id):
     work = os.path.join(CFG['subs_dir'], job_id)
     os.makedirs(work, exist_ok=True)
     try:
-        _set(job_id, stage='提取视频信息与字幕', progress=0.08, message='正在用内置 yt-dlp 解析链接与英文字幕…')
+        _set(job_id, stage='提取视频信息', progress=0.08, message='正在用内置 yt-dlp 解析视频标题与章节信息…')
         cmd = _ytdlp_cmd() + ['--retries', '2', '--extractor-retries', '2', '--socket-timeout', '20',
                               '--skip-download', '--write-info-json', '-o', '%(id)s', '--paths', work]
-        if kind == 'youtube':
-            cmd += ['--write-subs', '--write-auto-subs', '--sub-langs', 'en,en-US,en-GB,en-orig',
-                    '--sub-format', 'json3']
-        else:
+        if kind == 'bilibili':
             cmd += ['--write-subs']
         cmd.append(url)
 
@@ -376,9 +495,6 @@ def _run_fetch(job_id):
             if kind == 'youtube':
                 hint = '（YouTube 需要本机网络可访问 YouTube；若处于代理环境，可在「设置 → 本机引擎」填代理地址后重试）'
             raise RuntimeError('视频信息解析失败：' + detail + hint)
-        if rc != 0:
-            # yt-dlp 字幕部分失败但 info.json 已写出时仍可继续
-            _set(job_id, message='部分字幕轨未取到，检查可用字幕文件…')
 
         info = json.load(open(infos[0], 'r', encoding='utf-8'))
         if isinstance(info.get('entries'), list) and info['entries']:
@@ -397,49 +513,54 @@ def _run_fetch(job_id):
         _set(job_id, title=title, videoId=vid, progress=0.25, message='已获取《%s》信息' % title[:48])
 
         dest = _download_local_audio(job_id, work, raw_vid, vid, url)
-        _set(job_id, progress=0.84, stage='整理字幕与整句切分', message='正在切句、词级对齐与音变语块标注…')
+        import subtitle_pipeline as sp
 
-        human = []
-        hp = _find_human_sub(work, raw_vid, F)
-        if hp:
+        # 1) YouTube：优先 youtube-transcript-api 人工 CC 原声字幕 + 自动字幕词级时间
+        if not is_bili:
             try:
-                human = F.read_human_events(hp)
-            except Exception:
-                human = []
-        # B站若恰好有 en.json3 已由上面拿到；再兜底看有没有其它英文字幕轨
-        if not human:
-            for extra in sorted(glob.glob(os.path.join(work, '*.en*.json3'))):
-                try:
-                    ev = F.read_human_events(extra)
-                    if ev:
-                        human = ev
-                        break
-                except Exception:
-                    continue
+                v, cap = _youtube_captions_build_video(job_id, vid, raw_vid, slim, F)
+                if v:
+                    _finalize(job_id, v, dest, is_bili, url)
+                    _trigger_zh_bg(v)
+                    shutil.rmtree(work, ignore_errors=True)
+                    return
+            except Exception as e:  # noqa
+                sys.stderr.write('[import] YouTube 字幕管线异常，转本机 Whisper：%s\n' % str(e)[:180])
 
-        if human:
-            asr_path = os.path.join(work, raw_vid + '.en-orig.json3')
-            asr = F.read_asr_words(asr_path) if os.path.exists(asr_path) else []
-            # 若只有自动字幕 en.json3 而词时间也主要来自它，asr_words 为空时 global_align 会按字符位置回退
-            v = F.build_video(vid, slim, human, asr, max_preview_sections=10000)
+            # YouTube 无人工 CC：用 YouTube 自动字幕 cue 再试一次（带词级时间局部对齐）
+            if cap and cap.get('human_events') and cap.get('asr_words'):
+                sents = sp.build_sentences(cap['human_events'], cap['asr_words'], F)
+                v = sp.assemble_video(F, vid, slim, sents, captions_kind='YouTube 自动字幕对齐',
+                                      caption_source=cap.get('source') or 'youtube-auto')
+                if v and v.get('totalSentences', 0) >= 3:
+                    v['coverRemoteUrl'] = slim.get('coverRemoteUrl') or ''
+                    v['captionVersion'] = 2
+                    _finalize(job_id, v, dest, is_bili, url)
+                    _trigger_zh_bg(v)
+                    shutil.rmtree(work, ignore_errors=True)
+                    return
+
+        # 2) B 站或 YouTube 无字幕：优先本机 Whisper（faster-whisper-medium），失败再走 macOS Speech 兜底
+        try:
+            v = _whisper_build_video(job_id, vid, slim, dest, is_bili, url, F)
             if v and v.get('totalSentences', 0) >= 1:
-                v['coverRemoteUrl'] = slim.get('coverRemoteUrl') or ''
-                v['captionsKind'] = '英文字幕对齐' if kind == 'youtube' else '平台字幕'
                 _finalize(job_id, v, dest, is_bili, url)
+                _trigger_zh_bg(v)
                 shutil.rmtree(work, ignore_errors=True)
                 return
+        except Exception as e:  # noqa
+            sys.stderr.write('[import] 本机 Whisper 转写失败，回退 macOS Speech：%s\n' % str(e)[:180])
 
-        # 无可用英文字幕（常见于 B 站）→ 交给 Mac 端侧语音识别
-        audio_path = dest
+        # 无可用字幕且 Whisper 不可用 → 交给 Mac 端侧语音识别兜底
         with JOBS_LOCK:
             j = JOBS.get(job_id)
             if j is not None:
                 j['pending'] = {'vid': vid, 'slim': slim, 'is_bili': is_bili, 'url': url}
                 j['status'] = 'need_asr'
-                j['stage'] = '需要本机语音识别'
+                j['stage'] = '需要 macOS 端侧语音识别兜底'
                 j['progress'] = 0.86
-                j['audioPath'] = audio_path
-                j['message'] = '该视频没有可用英文字幕，将调用 macOS 本机语音识别生成字幕与词级时间轴（首次请在系统弹窗允许「语音识别」权限）。'
+                j['audioPath'] = dest
+                j['message'] = '将调用 macOS 端侧语音识别兜底生成字幕（首次请在系统弹窗允许「语音识别」权限）。'
     except Exception as e:  # noqa
         _set(job_id, status='error', stage='导入失败', message=str(e)[:360])
 
@@ -524,57 +645,28 @@ def _run_asr_build(job_id, tokens):
         if len(items) < 5:
             raise RuntimeError('本机语音识别未得到有效英文词序列（可能录音过轻、非英文语音或权限被拒绝）')
 
-        events, cur = [], []
-        boundary_words = {'because', 'unless', 'otherwise', 'however', 'therefore', 'so'}
+        import subtitle_pipeline as sp
+        # 按停顿/长度构造伪 cue 供新流水线局部对齐（词时间仍来自真实词戳，不做字符插值伪造）
+        pseudo, cur = [], []
         for it in items:
-            if cur:
-                gap = it['t'] - cur[-1]['end']
-                span = it['end'] - cur[0]['t']
-                lw = cur[-1]['norm']
-                should_split = (gap > 600 and len(cur) >= 4) or span >= 9500 or len(cur) >= 14 \
-                    or (lw in boundary_words and len(cur) >= 6) or lw in ('success.', 'pursue.', 'becoming.')
-                if should_split:
-                    t0 = cur[0]['t']
-                    t1 = max(t0 + 300, min(it['t'], cur[-1]['end'] + 120))
-                    txt = ' '.join(x['w'] for x in cur).strip()
-                    if txt and txt[0].isalpha():
-                        txt = txt[0].upper() + txt[1:]
-                    if txt and txt[-1] not in '.?!':
-                        txt += '.'
-                    events.append({'start': t0, 'dur': max(300, t1 - t0), 'text': txt})
-                    cur = []
+            if cur and (it['t'] - cur[-1]['end'] > 650 or len(cur) >= 16 or it['t'] - cur[0]['t'] > 11000):
+                st, en = cur[0]['t'], cur[-1]['end']
+                pseudo.append({'start': st, 'dur': max(300, en - st), 'text': ' '.join(x['w'] for x in cur)})
+                cur = []
             cur.append(it)
         if cur:
-            t0 = cur[0]['t']
-            t1 = max(t0 + 300, cur[-1]['end'])
-            txt = ' '.join(x['w'] for x in cur).strip()
-            if txt and txt[0].isalpha():
-                txt = txt[0].upper() + txt[1:]
-            if txt and txt[-1] not in '.?!':
-                txt += '.'
-            events.append({'start': t0, 'dur': max(300, t1 - t0), 'text': txt})
-        asr_words = [{'w': it['norm'], 't': it['t']} for it in items]
-
-        v = F.build_video(pend['vid'], pend['slim'], events, asr_words, max_preview_sections=10000)
+            st, en = cur[0]['t'], cur[-1]['end']
+            pseudo.append({'start': st, 'dur': max(300, en - st), 'text': ' '.join(x['w'] for x in cur)})
+        asr_words = sp.attach_asr_ends([{'w': it['w'], 'norm': it['norm'], 't': it['t']} for it in items])
+        sents = sp.build_sentences(pseudo, asr_words, F)
+        v = sp.assemble_video(F, pend['vid'], pend['slim'], sents, captions_kind='macOS 端侧语音识别',
+                              caption_source='macos-speech-ondevice') if sents else None
         if not v or v.get('totalSentences', 0) < 1:
             v = _fallback_build_from_words(F, pend['vid'], pend['slim'], items)
-        # 本机 ASR 可能不带标点/大写：做轻量排版美化（不改词数与词时间）
-        for sec in v['sections']:
-            for s in sec['sentences']:
-                txt = s['text'].strip()
-                if txt:
-                    for i, ch in enumerate(txt):
-                        if ch.isalpha():
-                            txt = txt[:i] + txt[i].upper() + txt[i + 1:]
-                            break
-                    if txt[-1] not in '.?!':
-                        txt += '.'
-                    s['text'] = txt
-        v = _polish_asr_sentences(F, v)
         v['coverRemoteUrl'] = pend['slim'].get('coverRemoteUrl') or ''
-        v['captionsKind'] = '本机语音识别'
-        v['captionSource'] = 'macos-speech-ondevice'
+        v['captionVersion'] = 2
         _finalize(job_id, v, audio_path, pend['is_bili'], pend['url'])
+        _trigger_zh_bg(v)
         subs_job_dir = os.path.join(CFG['subs_dir'], job_id)
         shutil.rmtree(subs_job_dir, ignore_errors=True)
     except Exception as e:  # noqa

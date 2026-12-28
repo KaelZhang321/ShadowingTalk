@@ -76,12 +76,12 @@ struct AISentenceSheet: View {
         VStack(spacing: 0) {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("AI 整句解析").font(.title2.weight(.bold))
+                    Text(session.aiIsDeep ? "AI 深解（语法 · 连读 · 吞音）" : "AI 整句解析").font(.title2.weight(.bold))
                     Text(session.aiTag).font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
                 if session.aiLoading { ProgressView().controlSize(.small) }
-                Button { session.aiExplainSentence() } label: { Label("重新解析", systemImage: "arrow.clockwise") }
+                Button { session.aiIsDeep ? session.aiDeepAnalysis() : session.aiExplainSentence() } label: { Label("重新解析", systemImage: "arrow.clockwise") }
                     .buttonStyle(.bordered).disabled(session.aiLoading)
                 Button("关闭") { dismiss() }.keyboardShortcut(.cancelAction)
             }
@@ -96,9 +96,14 @@ struct AISentenceSheet: View {
                             .padding(10).background(RoundedRectangle(cornerRadius: 8).fill(Theme.amber.opacity(0.12)))
                     }
                     if let s = session.curSentence {
-                        Text(s.text).font(.title3.weight(.semibold)).textSelection(.enabled)
-                            .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-                            .background(RoundedRectangle(cornerRadius: 10).fill(Theme.orange.opacity(0.1)))
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(s.text).font(.title3.weight(.semibold)).textSelection(.enabled)
+                            if !s.zh.isEmpty {
+                                Text(s.zh).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+                            }
+                        }
+                        .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 10).fill(Theme.orange.opacity(0.1)))
                     }
 
                     ForEach(session.aiSections) { sec in

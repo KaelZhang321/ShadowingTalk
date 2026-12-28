@@ -38,14 +38,16 @@ public struct Sentence: Codable, Equatable, Identifiable {
     public var words: [WordItem]
     public var changes: [ChangeItem]
     public var chunks: [String]
+    public var zh: String
 
     public init(text: String, startMs: Int, endMs: Int, durMs: Int,
-                words: [WordItem], changes: [ChangeItem], chunks: [String]) {
+                words: [WordItem], changes: [ChangeItem], chunks: [String], zh: String = "") {
         self.text = text; self.startMs = startMs; self.endMs = endMs
         self.durMs = durMs; self.words = words; self.changes = changes; self.chunks = chunks
+        self.zh = zh
     }
 
-    enum CodingKeys: String, CodingKey { case text, startMs, endMs, durMs, words, changes, chunks }
+    enum CodingKeys: String, CodingKey { case text, startMs, endMs, durMs, words, changes, chunks, zh }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         text = (try? c.decode(String.self, forKey: .text)) ?? ""
@@ -55,6 +57,7 @@ public struct Sentence: Codable, Equatable, Identifiable {
         words = (try? c.decode([WordItem].self, forKey: .words)) ?? []
         changes = (try? c.decode([ChangeItem].self, forKey: .changes)) ?? []
         chunks = (try? c.decode([String].self, forKey: .chunks)) ?? []
+        zh = (try? c.decode(String.self, forKey: .zh)) ?? ""
     }
 
     /// 返回当前时间（相对句首毫秒）已读到的词下标，未开始为 -1（与 TV Model.Sentence 一致）。
@@ -143,12 +146,15 @@ public struct Video: Codable, Identifiable, Equatable {
     public var audioPlayable: Bool
     public var sections: [CourseSection]
     public var restSections: [CourseSection]
+    public var customUrl: String
+    public var captionVersion: Int
 
     public init(id: String, videoId: String, title: String, titleFull: String, speaker: String,
                 channel: String, duration: String, durationSec: Int, viewsLabel: String, uploadDate: String,
                 category: String, level: String, wpm: Int, topic: String, topics: [String], thumbnail: String,
                 captionsKind: String, levelBasis: String, totalSentences: Int, totalSections: Int,
-                audioSource: String, audioPlayable: Bool, sections: [CourseSection], restSections: [CourseSection]) {
+                audioSource: String, audioPlayable: Bool, sections: [CourseSection], restSections: [CourseSection],
+                customUrl: String = "", captionVersion: Int = 0) {
         self.id = id; self.videoId = videoId; self.title = title; self.titleFull = titleFull
         self.speaker = speaker; self.channel = channel; self.duration = duration; self.durationSec = durationSec
         self.viewsLabel = viewsLabel; self.uploadDate = uploadDate; self.category = category
@@ -157,12 +163,14 @@ public struct Video: Codable, Identifiable, Equatable {
         self.totalSentences = totalSentences; self.totalSections = totalSections
         self.audioSource = audioSource; self.audioPlayable = audioPlayable
         self.sections = sections; self.restSections = restSections
+        self.customUrl = customUrl; self.captionVersion = captionVersion
     }
 
     enum CodingKeys: String, CodingKey {
         case id, videoId, title, titleFull, speaker, channel, duration, durationSec, viewsLabel, uploadDate
         case category, level, wpm, topic, topics, thumbnail, captionsKind, levelBasis
         case totalSentences, totalSections, audioSource, audioPlayable, sections, restSections
+        case customUrl, captionVersion
     }
 
     public init(from decoder: Decoder) throws {
@@ -192,7 +200,11 @@ public struct Video: Codable, Identifiable, Equatable {
         sections = (try? c.decode([CourseSection].self, forKey: .sections)) ?? []
         // restSections 在原始数据里可能没有 id/changes 字段，由同一 CourseSection 解码器兜底
         restSections = (try? c.decode([CourseSection].self, forKey: .restSections)) ?? []
+        customUrl = (try? c.decode(String.self, forKey: .customUrl)) ?? ""
+        captionVersion = (try? c.decode(Int.self, forKey: .captionVersion)) ?? 0
     }
+
+    public var isCustomImport: Bool { id.hasPrefix("imp_") || !customUrl.isEmpty }
 
     public var previewSentenceTotal: Int { sections.reduce(0) { $0 + $1.sentences.count } }
 }

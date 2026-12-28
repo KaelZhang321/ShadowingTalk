@@ -1,0 +1,78 @@
+[UI_STATE] 01_home sel=home detail=- practice=false windows=["AppKitWindow vis=true w=1580"]
+[UI_SHOT] 01_home.png 1580x960 sha=b077e445491d
+[UI_STATE] 02_shelf sel=shelf detail=- practice=false windows=["AppKitWindow vis=true w=1580"]
+[UI_SHOT] 02_shelf.png 1580x960 sha=e6f781cd61d5
+[UI_STATE] 03_course_detail sel=shelf detail=Do schools kill creativity? practice=false windows=["AppKitWindow vis=true w=1580"]
+[UI_SHOT] 03_course_detail.png 1580x960 sha=546e0628ab04
+[UI_PAUSE_CHECK] stayedPaused=true
+[UI_STATE] 04_practice sel=practice detail=Do schools kill creativity? practice=true windows=["AppKitWindow vis=true w=1580", "NSToolTipPanel vis=true w=99"]
+[UI_SHOT] 04_practice.png 1580x960 sha=da1343f4ddc4
+[UI_AB_CHECK] abLoopOn=true iterations=2 isPlaying=true
+[UI_FUNC_CHECK] PASS 当前模式内 AB 区间循环真实播放并重复（loopIteration>=1，模式保持七步）
+[UI_STATE] 05_free_listen_gloss sel=practice detail=Do schools kill creativity? practice=true windows=["AppKitWindow vis=true w=1580", "NSToolTipPanel vis=false w=99"]
+[UI_SHOT] 05_free_listen_gloss.png 1580x960 sha=82d0efc25938
+[UI_STATE] 06_full_transcript sel=practice detail=Do schools kill creativity? practice=true windows=["AppKitWindow vis=true w=1580", "NSToolTipPanel vis=false w=99"]
+[UI_SHOT] 06_full_transcript.png 1580x960 sha=70f3d37e501c
+[UI_FUNC_CHECK] PASS 三卡精讲 3 张卡生成与重复打开缓存幂等
+[UI_STATE] 07_inline_lesson sel=practice detail=Do schools kill creativity? practice=true windows=["AppKitWindow vis=true w=1580", "NSToolTipPanel vis=false w=99"]
+[UI_SHOT] 07_inline_lesson.png 1580x960 sha=5948caa4906d
+[UI_SHOT] 08_word_card.png 560x620 sha=2a17c4d3159f
+[UI_FUNC_CHECK] PASS 词对齐引擎检出漏读词与多读词并保留锚点
+[UI_STATE] 09_score_card sel=practice detail=Do schools kill creativity? practice=true windows=["AppKitWindow vis=true w=1580", "NSToolTipPanel vis=false w=99"]
+[UI_SHOT] 09_score_card.png 1580x960 sha=4398e72f4577
+[UI_FUNC_CHECK] PASS 学习成长 XP 汇总与等级计算有效
+[UI_FUNC_CHECK] PASS 短语库间隔复习与到期数量正确
+[UI_FUNC_CHECK] PASS 短语 CSV 导出带 UTF-8 BOM 与 8 列
+[UI_STATE] 10_review sel=review detail=Do schools kill creativity? practice=true windows=["AppKitWindow vis=true w=1580", "NSToolTipPanel vis=false w=99"]
+[UI_SHOT] 10_review.png 1580x960 sha=587ecfdb18e1
+[UI_STATE] 11_phrases sel=phrases detail=Do schools kill creativity? practice=true windows=["AppKitWindow vis=true w=1580", "NSToolTipPanel vis=false w=99"]
+[UI_SHOT] 11_phrases.png 1580x960 sha=75a400d1fc51
+[UI_STATE] 12_vocab sel=words detail=Do schools kill creativity? practice=true windows=["AppKitWindow vis=true w=1580", "NSToolTipPanel vis=false w=99"]
+[UI_SHOT] 12_vocab.png 1580x960 sha=2e830fc1afcc
+[UI_STATE] 13_lessons_library sel=lessons detail=Do schools kill creativity? practice=true windows=["AppKitWindow vis=true w=1580", "NSToolTipPanel vis=false w=99"]
+[UI_SHOT] 13_lessons_library.png 1580x960 sha=a4ef183945a5
+[UI_FUNC_CHECK] PASS 精讲库已缓存多句精讲
+[UI_STATE] 14_growth sel=stats detail=Do schools kill creativity? practice=true windows=["AppKitWindow vis=true w=1580", "NSToolTipPanel vis=false w=99"]
+[UI_SHOT] 14_growth.png 1580x960 sha=03099eb74edc
+[UI_STATE] 15_guide sel=guide detail=Do schools kill creativity? practice=true windows=["AppKitWindow vis=true w=1580", "NSToolTipPanel vis=false w=99"]
+[UI_SHOT] 15_guide.png 1580x960 sha=ceccc8284686
+[UI_STATE] 16_settings sel=settings detail=Do schools kill creativity? practice=true windows=["AppKitWindow vis=true w=1580", "NSToolTipPanel vis=false w=99"]
+[UI_SHOT] 16_settings.png 1580x960 sha=63e33e148f01
+[UI_STATE] 17_phrase_review sel=phrases detail=Do schools kill creativity? practice=true windows=["AppKitWindow vis=true w=1580", "NSToolTipPanel vis=false w=99"]
+[UI_SHOT] 17_phrase_review.png 1580x960 sha=f1d7cc09f0ae
+[UI_SHOT] 18_lesson_dialog.png 880x654 sha=80e82b8a9f71
+[UI_FUNC_CHECK] PASS 三遍法第1遍预设词下释义+连续通读
+[UI_FUNC_CHECK] PASS 三遍法第3遍预设隐藏字幕+逐句停
+[UI_FUNC_CHECK] PASS 选句循环两步乱序/顺序归一为 [lo, hi]
+[UI_STATE] 19_loop_selection sel=practice detail=Do schools kill creativity? practice=true windows=["AppKitWindow vis=true w=1580", "NSToolTipPanel vis=false w=99"]
+[UI_SHOT] 19_loop_selection.png 1580x960 sha=774fb656b54a
+[UI_FUNC_CHECK] PASS 句选确认开启多句 AB 循环且含句间停顿
+[UI_FUNC_CHECK] PASS 区间内进度条定位不篡改 A 边界
+[UI_FUNC_CHECK] PASS exitLoopAtStart 清空循环并保留 A 定位语义
+[UI_SHOT] 20_import_link.png 720x500 sha=144552408199
+[UI_FUNC_CHECK] PASS 添加链接弹窗在学习页以真实窗口呈现并绑定共享导入模型: windows=[1580x960,99x21,720x500,500x500]
+[UI_FUNC_CHECK] PASS 添加链接弹窗关闭不触发后台导入
+[UI_STATE] 21_settings_engine sel=settings detail=- practice=true windows=["AppKitWindow vis=true w=1580", "NSToolTipPanel vis=false w=99", "TUINSWindow vis=false w=500", "SPRoundedWindow vis=false w=312"]
+[UI_SHOT] 21_settings_engine.png 1580x960 sha=169cc0717cb6
+[UI_STATE] 27_settings_llm_soe sel=settings detail=- practice=true windows=["AppKitWindow vis=true w=1580", "NSToolTipPanel vis=false w=99", "TUINSWindow vis=false w=500", "SPRoundedWindow vis=false w=312"]
+[UI_SHOT] 27_settings_llm_soe.png 1580x960 sha=2c88d6cae1e1
+[UI_FUNC_CHECK] PASS 首页切换全局模式至 100LS 后清空旧七步会话（互斥）
+[UI_FUNC_CHECK] PASS 100LS 第1遍默认隐藏字幕
+[UI_FUNC_CHECK] PASS 100LS 第2遍字幕自动切为中文字幕且英文隐藏
+[UI_STATE] 23_ls100_zh_stage sel=practice detail=- practice=true windows=["AppKitWindow vis=true w=1580", "NSToolTipPanel vis=true w=99", "TUINSWindow vis=false w=500", "SPRoundedWindow vis=false w=312"]
+[UI_SHOT] 23_ls100_zh_stage.png 1580x960 sha=67ecdc61a215
+[UI_FUNC_CHECK] PASS 100LS 第4步默认英文并采用单句循环目标遍数
+[UI_STATE] 22_ls100_video_mosaic sel=practice detail=- practice=true windows=["AppKitWindow vis=true w=1580", "NSToolTipPanel vis=true w=99", "TUINSWindow vis=false w=500", "SPRoundedWindow vis=false w=312"]
+[UI_SHOT] 22_ls100_video_mosaic.png 1580x960 sha=d1417711cc52
+[UI_FUNC_CHECK] PASS 100LS 第5步字幕隐藏且目标 97 遍
+[UI_STATE] 26_ls100_blind_hundred sel=practice detail=- practice=true windows=["AppKitWindow vis=true w=1580", "NSToolTipPanel vis=true w=99", "TUINSWindow vis=false w=500", "SPRoundedWindow vis=false w=312"]
+[UI_SHOT] 26_ls100_blind_hundred.png 1580x960 sha=825022e9df80
+[UI_STATE] 28_guide_ls100_chapter sel=guide detail=- practice=true windows=["AppKitWindow vis=true w=1580", "NSToolTipPanel vis=false w=99", "TUINSWindow vis=false w=500", "SPRoundedWindow vis=false w=312"]
+[UI_SHOT] 28_guide_ls100_chapter.png 1580x960 sha=33bfcfdf6739
+[UI_FUNC_CHECK] PASS AI 深解立即生成三大板块（语法/连读/吞音）
+[UI_SHOT] 24_ai_deep_sheet.png 720x620 sha=a61eb6b6a814
+[UI_FUNC_CHECK] PASS SOE 评分结果按句存储并可在当前句读取
+[UI_STATE] 25_soe_score_card sel=practice detail=Do schools kill creativity? practice=true windows=["AppKitWindow vis=true w=1580", "NSToolTipPanel vis=false w=99", "TUINSWindow vis=false w=500", "SPRoundedWindow vis=false w=312"]
+[UI_SHOT] 25_soe_score_card.png 1580x960 sha=a79f1e14e019
+UI_SNAPSHOT_CAPTURED=28 UNIQUE_HASHES=28 PAUSE_OK=true FUNC_FAILED=
+UI_SNAPSHOT_RESULT=PASS

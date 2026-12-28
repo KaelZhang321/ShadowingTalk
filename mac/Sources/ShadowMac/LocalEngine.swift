@@ -148,10 +148,10 @@ final class LocalEngine: ObservableObject {
         let llmBase = UserDefaults.standard.string(forKey: "shadow.llmBase") ?? ""
         let llmKey = UserDefaults.standard.string(forKey: "shadow.llmKey") ?? ""
         let llmModel = UserDefaults.standard.string(forKey: "shadow.llmModel") ?? ""
-        if !llmBase.isEmpty, !llmKey.isEmpty {
+        if !llmBase.isEmpty {
             env["LLM_BASE_URL"] = llmBase
-            env["LLM_API_KEY"] = llmKey
-            env["LLM_MODEL"] = llmModel.isEmpty ? "gpt-4o-mini" : llmModel
+            env["LLM_API_KEY"] = llmKey.isEmpty ? "ollama-local-no-key" : llmKey
+            env["LLM_MODEL"] = llmModel.isEmpty ? "qwen2.5:14b" : llmModel
         }
         proc.environment = env
 

@@ -492,7 +492,17 @@ struct SettingsView: View {
     @State private var draftLLMBase = ""
     @State private var draftLLMKey = ""
     @State private var draftLLMModel = ""
-    @State private var llmMsg = "" 
+    @State private var llmMsg = ""
+    @State private var llmPreset = "ollama"
+    @State private var ollamaModels: [String] = []
+    @State private var llmTesting = false
+    @State private var llmKeyMask = ""
+    @State private var soeEnabled = true
+    @State private var soeAppId = ""
+    @State private var soeSecretId = ""
+    @State private var soeSecretKey = ""
+    @State private var soeSaving = false
+    @State private var soeMsg = ""
 
     var body: some View {
         ScrollView {
@@ -510,9 +520,9 @@ struct SettingsView: View {
                 }
 
                 settingGroup(title: "播放", icon: "play.circle.fill") {
-                    settingRow("默认字幕模式", sub: "选择新练习默认的字幕显示方式。") {
+                    settingRow("默认字幕模式", sub: "七步跟读默认字幕（英文/词下/隐藏）；100LS 字幕由当前阶段理论自动决定。") {
                         pillMenu(value: prefSubModeTitle) {
-                            ForEach(SubtitleDisplayMode.allCases) { m in
+                            ForEach([SubtitleDisplayMode.english, .gloss, .hidden]) { m in
                                 Button(m.title) { app.prefs.defaultSubtitleMode = m; app.savePrefs() }
                             }
                         }
@@ -601,31 +611,140 @@ struct SettingsView: View {
                         .padding(16)
                         dividerLine()
                         VStack(alignment: .leading, spacing: 10) {
-                            Text("可选：本机 AI 大模型配置（OpenAI 兼容接口）").font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.textPrimary)
-                            Text("不填时「AI 讲整句/单词」自动用本地模板生成。Key 仅保存在本机偏好并传给 127.0.0.1 本机引擎进程，不上传任何第三方服务器。")
+                            HStack {
+                                Text("AI 大模型配置（支持 Ollama 本机 / DeepSeek / OpenAI 兼容）").font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.textPrimary)
+                                Spacer()
+                                BrandBadge(text: app.health?.llm.configured == true ? "已启用：\(app.health?.llm.model ?? "")" : "未启用（回退本地规则）",
+                                           color: app.health?.llm.configured == true ? Theme.brandGreen : .secondary)
+                            }
+                            Text("未配置大模型时「AI 深解」使用本地离线语法与音变规则秒出三板块；配置后升级为 LLM 深度解析（Ollama 本机免 Key，DeepSeek 使用 API Key）。Key 仅存本机私有配置（0600），不打印日志。")
                                 .font(.system(size: 11.5)).foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
-                            TextField("Base URL（如 https://api.openai.com/v1）", text: $draftLLMBase)
+                            HStack(spacing: 8) {
+                                ForEach([("ollama", "Ollama 本机"), ("deepseek", "DeepSeek"), ("custom", "自定义")], id: \.0) { key, label in
+                                    Button {
+                                        llmPreset = key
+                                        if key == "ollama" {
+                                            draftLLMBase = "http://127.0.0.1:11434/v1"
+                                            let chatModels = ollamaModels.filter { !$0.localizedCaseInsensitiveContains("mt") && !$0.localizedCaseInsensitiveContains("embed") }
+                                            if draftLLMModel.isEmpty || !chatModels.contains(draftLLMModel) {
+                                                draftLLMModel = chatModels.first ?? "qwen2.5:14b"
+                                            }
+                                        } else if key == "deepseek" {
+                                            draftLLMBase = "https://api.deepseek.com/v1"
+                                            if draftLLMModel.isEmpty || draftLLMModel.contains("qwen") { draftLLMModel = "deepseek-chat" }
+                                        }
+                                    } label: {
+                                        Text(label).font(.system(size: 12, weight: .bold))
+                                            .padding(.horizontal, 12).padding(.vertical, 6)
+                                            .background(Capsule().fill(llmPreset == key ? Theme.brandGreen : Theme.raised))
+                                            .foregroundStyle(llmPreset == key ? Color.white : Theme.textPrimary)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                                Spacer()
+                            }
+                            TextField("Base URL（Ollama: http://127.0.0.1:11434/v1，DeepSeek: https://api.deepseek.com/v1）", text: $draftLLMBase)
                                 .textFieldStyle(.roundedBorder).font(.system(size: 12, design: .monospaced))
                             HStack(spacing: 10) {
-                                SecureField("API Key", text: $draftLLMKey)
+                                SecureField(llmKeyMask.isEmpty ? "API Key（Ollama 可留空）" : "API Key 已保存 \(llmKeyMask)（留空不修改）", text: $draftLLMKey)
                                     .textFieldStyle(.roundedBorder).font(.system(size: 12, design: .monospaced))
-                                TextField("模型（如 gpt-4o-mini）", text: $draftLLMModel)
-                                    .textFieldStyle(.roundedBorder).font(.system(size: 12, design: .monospaced)).frame(width: 170)
+                                if llmPreset == "ollama" && !ollamaModels.isEmpty {
+                                    Menu {
+                                        ForEach(ollamaModels, id: \.self) { m in
+                                            Button(m) { draftLLMModel = m }
+                                        }
+                                    } label: {
+                                        Label(draftLLMModel.isEmpty ? "选择模型" : draftLLMModel, systemImage: "chevron.down")
+                                            .font(.system(size: 11.5, weight: .semibold))
+                                    }
+                                    .frame(width: 210)
+                                } else {
+                                    TextField("模型（如 deepseek-chat / qwen2.5:14b）", text: $draftLLMModel)
+                                        .textFieldStyle(.roundedBorder).font(.system(size: 12, design: .monospaced)).frame(width: 210)
+                                }
+                            }
+                            if llmPreset == "ollama" && ollamaModels.isEmpty {
+                                Text("尚未探测到 Ollama 已拉取的模型。请先在本机安装并启动 Ollama，执行 ollama pull qwen2.5:14b（以及中文字幕翻译模型）。")
+                                    .font(.system(size: 11)).foregroundStyle(Theme.amber)
                             }
                             HStack(spacing: 10) {
-                                Button("保存 LLM 配置") {
+                                Button("保存并应用") {
                                     Task {
-                                        let ok = await app.applyLocalLLMConfig(llmBase: draftLLMBase, key: draftLLMKey, model: draftLLMModel)
-                                        llmMsg = ok ? "已保存并推送给本机引擎（当前 LLM：\(app.health?.llm.configured == true ? "已启用" : "未启用，回退本地模板")）" : "保存失败：本机引擎未运行"
+                                        let keyToSend = draftLLMKey.contains("*") ? "" : draftLLMKey
+                                        let ok = await app.applyLocalLLMConfig(llmBase: draftLLMBase, key: keyToSend, model: draftLLMModel)
+                                        await refreshLLMState()
+                                        llmMsg = ok ? "已保存并推送给本机引擎（当前：\(app.health?.llm.configured == true ? app.health?.llm.model ?? "已启用" : "未启用，回退本地规则")）" : "保存失败：本机引擎未运行"
                                     }
-                                }.toyOutline(fontSize: 12)
-                                Button("清空（用本地模板）") {
-                                    draftLLMBase = ""; draftLLMKey = ""; draftLLMModel = "gpt-4o-mini"
-                                    Task { _ = await app.applyLocalLLMConfig(llmBase: "", key: "", model: "gpt-4o-mini"); llmMsg = "已清空，恢复本地模板讲解" }
+                                }.toyPrimary(fontSize: 12)
+                                Button(llmTesting ? "测试中…" : "测试连接") {
+                                    llmTesting = true
+                                    llmMsg = "正在连接 \(draftLLMBase) 发送测试提示（本地模型冷启动可能需要 10–25 秒）…"
+                                    Task {
+                                        do {
+                                            let keyToSend = draftLLMKey.contains("*") ? "" : draftLLMKey
+                                            let r = try await APIClient.shared.testLLM(app.baseURL, llmBase: draftLLMBase, key: keyToSend, model: draftLLMModel)
+                                            let snippet = r.text.replacingOccurrences(of: "\n", with: " ").prefix(90)
+                                            llmMsg = r.ok ? "连接成功（\(r.ms) ms · \(r.model)）：\(snippet)" : "连接返回异常：\(snippet)"
+                                        } catch {
+                                            llmMsg = "连接失败：\(error.localizedDescription)"
+                                        }
+                                        llmTesting = false
+                                    }
+                                }.toyOutline(fontSize: 12).disabled(llmTesting || draftLLMBase.trimmingCharacters(in: .whitespaces).isEmpty)
+                                Button("清空（用本地规则）") {
+                                    draftLLMBase = ""; draftLLMKey = ""; draftLLMModel = "deepseek-chat"; llmKeyMask = ""
+                                    Task { _ = await app.applyLocalLLMConfig(llmBase: "", key: "", model: "deepseek-chat"); await refreshLLMState(); llmMsg = "已清空，AI 解析使用本地离线规则" }
                                 }.buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
                                 Spacer()
                             }
-                            if !llmMsg.isEmpty { Text(llmMsg).font(.system(size: 11.5)).foregroundStyle(Theme.brandGreenDark) }
+                            if !llmMsg.isEmpty { Text(llmMsg).font(.system(size: 11.5)).foregroundStyle(Theme.brandGreenDark).fixedSize(horizontal: false, vertical: true) }
+                        }
+                        .padding(16)
+                        dividerLine()
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack {
+                                Text("腾讯云口语评测（SOE）跟读评分").font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.textPrimary)
+                                Spacer()
+                                BrandBadge(text: app.soeConfig.configured ? (app.soeUsable ? "已开启 · 录音后自动评分" : "已配置 · 当前停用") : "未配置",
+                                           color: app.soeUsable ? Theme.brandGreen : Theme.amber)
+                                Toggle("", isOn: Binding(
+                                    get: { soeEnabled },
+                                    set: { v in
+                                        soeEnabled = v
+                                        UserDefaults.standard.set(v, forKey: "shadow.soeEnabled")
+                                        app.soeConfig.enabled = v
+                                        Task { _ = try? await APIClient.shared.configureSOE(app.baseURL, appId: soeAppId, secretId: "", secretKey: "", enabled: v) }
+                                    }
+                                )).labelsHidden().toggleStyle(.switch).tint(Theme.brandGreen)
+                            }
+                            Text("开启后，练习页每次跟读录音结束会自动上传本句录音到腾讯云 SOE-N 评测，给出总分与准确度/流利度/完整度、逐词红黄绿标记与漏读/错读诊断。密钥仅存本机私有 soe_config.json（0600 权限），界面只显示掩码。")
+                                .font(.system(size: 11.5)).foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+                            HStack(spacing: 10) {
+                                TextField("AppID（如 158xxxxxxx）", text: $soeAppId)
+                                    .textFieldStyle(.roundedBorder).font(.system(size: 12, design: .monospaced))
+                                TextField("SecretId\(app.soeConfig.secretIdMask.isEmpty ? "" : "（已存 \(app.soeConfig.secretIdMask)，留空不改）")", text: $soeSecretId)
+                                    .textFieldStyle(.roundedBorder).font(.system(size: 12, design: .monospaced))
+                            }
+                            HStack(spacing: 10) {
+                                SecureField(app.soeConfig.configured ? "SecretKey（已保存，留空不覆盖）" : "SecretKey", text: $soeSecretKey)
+                                    .textFieldStyle(.roundedBorder).font(.system(size: 12, design: .monospaced))
+                                Button(soeSaving ? "保存中…" : "保存 SOE 配置") {
+                                    soeSaving = true
+                                    Task {
+                                        do {
+                                            let cfg = try await APIClient.shared.configureSOE(app.baseURL, appId: soeAppId, secretId: soeSecretId, secretKey: soeSecretKey, enabled: soeEnabled)
+                                            app.soeConfig = cfg
+                                            UserDefaults.standard.set(soeEnabled, forKey: "shadow.soeEnabled")
+                                            soeSecretId = ""; soeSecretKey = ""
+                                            soeMsg = cfg.configured ? "已保存！跟读录音后会自动出腾讯云 SOE 评分卡。" : "已保存基础项，仍需完整填写 SecretId 与 SecretKey。"
+                                        } catch {
+                                            soeMsg = "保存失败：\(error.localizedDescription)"
+                                        }
+                                        soeSaving = false
+                                    }
+                                }.toyPrimary(fontSize: 12).disabled(soeSaving)
+                            }
+                            if !soeMsg.isEmpty { Text(soeMsg).font(.system(size: 11.5)).foregroundStyle(Theme.brandGreenDark) }
                         }
                         .padding(16)
                         dividerLine()
@@ -750,7 +869,7 @@ struct SettingsView: View {
                     .padding(16)
                 }
 
-                Text("鹦鹉跟读 Mac v1.5.0 · 内置本机独立引擎（原视频马赛克 / 100LS / 链接导入）· SwiftUI / AVFoundation 原生实现")
+                Text("鹦鹉跟读 Mac v1.6.0 · 本机独立引擎 · 100LS 原书五阶段 / 七步跟读互斥双模式 · AI 深解 · 腾讯云 SOE 评分")
                     .font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
                     .frame(maxWidth: .infinity, alignment: .center).padding(.top, 4)
             }
@@ -762,8 +881,11 @@ struct SettingsView: View {
             draftProxy = UserDefaults.standard.string(forKey: "shadow.localProxy") ?? ""
             draftLLMBase = UserDefaults.standard.string(forKey: "shadow.llmBase") ?? ""
             draftLLMKey = UserDefaults.standard.string(forKey: "shadow.llmKey") ?? ""
-            draftLLMModel = UserDefaults.standard.string(forKey: "shadow.llmModel") ?? "gpt-4o-mini"
+            draftLLMModel = UserDefaults.standard.string(forKey: "shadow.llmModel") ?? ""
+            soeAppId = app.soeConfig.appId
+            soeEnabled = (UserDefaults.standard.object(forKey: "shadow.soeEnabled") as? Bool) ?? true
             micStatusText = currentMicText()
+            Task { await refreshLLMState() }
         }
         .confirmationDialog("确定重置全部学习进度、短语、精讲与词库？此操作不可撤销。", isPresented: $confirmReset, titleVisibility: .visible) {
             Button("确认重置", role: .destructive) {
@@ -872,6 +994,41 @@ struct SettingsView: View {
             ? "连接成功！服务地址已保存为 \(b)。"
             : (app.catalogError.map { "已保存地址，但连接失败：\($0)" } ?? "连接失败，请检查服务器地址或网络。")
         saving = false
+    }
+
+    private func refreshLLMState() async {
+        guard app.engineMode == "local", !app.baseURL.isEmpty else { return }
+        if let caps = try? await APIClient.shared.fetchCapabilities(app.baseURL) {
+            ollamaModels = caps.ollamaModels
+            if let soe = caps.soe {
+                app.soeConfig = soe
+                if !soe.appId.isEmpty { soeAppId = soe.appId }
+            }
+            if let st = caps.llm {
+                applyServerLLMStatus(st)
+                return
+            }
+        }
+        if let st = try? await APIClient.shared.fetchLLMStatus(app.baseURL) {
+            applyServerLLMStatus(st)
+        }
+        if let soe = try? await APIClient.shared.fetchSOEConfig(app.baseURL) {
+            app.soeConfig = soe
+            if !soe.appId.isEmpty { soeAppId = soe.appId }
+        }
+    }
+
+    private func applyServerLLMStatus(_ st: LLMStatusInfo) {
+        llmKeyMask = st.keyMask
+        let savedBase = UserDefaults.standard.string(forKey: "shadow.llmBase") ?? ""
+        if !st.base.isEmpty && (savedBase.isEmpty || st.base == draftLLMBase || draftLLMBase.isEmpty) {
+            draftLLMBase = st.base
+            if !st.model.isEmpty { draftLLMModel = st.model }
+        }
+        if draftLLMBase.contains("deepseek.com") { llmPreset = "deepseek" }
+        else if draftLLMBase.contains("11434") || st.isLocal { llmPreset = "ollama" }
+        else if !draftLLMBase.isEmpty { llmPreset = "custom" }
+        if draftLLMModel.isEmpty { draftLLMModel = llmPreset == "deepseek" ? "deepseek-chat" : "qwen2.5:14b" }
     }
 
     private func testOnly() async {

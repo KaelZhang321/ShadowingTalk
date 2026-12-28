@@ -19,9 +19,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.5.0</string>
+	<string>1.6.0</string>
 	<key>CFBundleVersion</key>
-	<string>7</string>
+	<string>8</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.education</string>
 	<key>LSMinimumSystemVersion</key>
@@ -36,6 +36,6 @@
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>用于在本机识别你的跟读录音中的英文单词，帮助发现可能漏读或读偏的词并支持点词回听；优先使用设备端离线识别。</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>需要访问麦克风以录制你的跟读声音，并在本机进行节奏、完整度与音量对比评分；录音不会上传到服务器。</string>
+	<string>用于录制你的跟读声音以进行本地节奏与发音评分；开启腾讯云口语评测后，跟读录音会加密传输至腾讯云用于发音评测。</string>
 </dict>
 </plist>

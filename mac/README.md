@@ -2,7 +2,7 @@
 
 与「鹦鹉跟读 TV」同源的 **macOS 原生桌面客户端**：界面、播放、录音与评分用 **Swift + SwiftUI / AppKit + AVFoundation** 原生编写，不使用 Electron 或 WebView 网页套壳；自 v1.4.0 起在 App 资源目录内**内置本机独立引擎运行时**（完整服务端逻辑随包分发，仅监听本机回环地址）。
 
-- 当前版本：**`1.5.0`**（`CFBundleVersion = 7`，`CFBundleIdentifier = com.fubao.shadow.mac`）
+- 当前版本：**`1.6.0`**（`CFBundleVersion = 8`，`CFBundleIdentifier = com.fubao.shadow.mac`）
 - 系统要求：**macOS 13.0+**，**Apple Silicon（arm64）**
 - 默认数据来源：**本机独立引擎**（内置在 App 内的 Python 3.12 + yt-dlp + deno + 语料/字幕/切句/导入服务端代码，只在 `127.0.0.1` 回环地址运行，**不依赖任何外部服务器**，也不要求用户另装 Python/Homebrew/ffmpeg/Node/Deno）
 - 远程服务端：仅作可选模式（例如 Android 电视仍在使用的 `http://152.136.109.23:8765`，或自建服务器）；可在「设置 → 数据来源与本机独立引擎」一键切换。
@@ -10,12 +10,14 @@
 
 ## 下载与安装
 
-最新版 v1.5.0 发布在独立 GitHub Release **`mac-v1.5.0`**（与历史 TV 包、Mac 1.0.0 / 1.1.0 / 1.2.0 / 1.3.0 / 1.3.1 / 1.4.0 分开，互不覆盖）：
+最新版 v1.6.0 发布在独立 GitHub Release **`mac-v1.6.0`**（与历史 TV 包、Mac 1.0.0 / 1.1.0 / 1.2.0 / 1.3.0 / 1.3.1 / 1.4.0 / 1.5.0 分开，永久保留不覆盖）：
 
-- `ParrotShadowingMac-v1.5.0-macOS-arm64.dmg`（推荐，约 63 MB）：打开后把 `ParrotShadowingMac.app` 拖入 `Applications`（镜像内已带 `/Applications` 快捷方式）。
-  - SHA-256：`236f6f3db78eb5b3e15e242081500bc8cc135a36769ab8658f61e932f3b4985e`
-- `ParrotShadowingMac-v1.5.0-macOS-arm64.zip`（约 59 MB）：解压后把 App 拖入「应用程序」。
-  - SHA-256：`1ab6afb04bf8de82bfc609d164c9074ddd6749b1d7fb4b38e98cde20023dc264`
+- `ParrotShadowingMac-v1.6.0-macOS-arm64.dmg`（推荐，约 65 MB）：打开后把 `ParrotShadowingMac.app` 拖入 `Applications`（镜像内已带 `/Applications` 快捷方式）。
+  - SHA-256：`cc9db73ada0104cd25ea4acdaa914df331e278d449dd64739227b5078a141005`
+- `ParrotShadowingMac-v1.6.0-macOS-arm64.zip`（约 60 MB）：解压后把 App 拖入「应用程序」。
+  - SHA-256：`de552a8fb9407b1d6dbf6f1b90dbd6f8d343fd1a06fd58311c905eb04f92531c`
+
+> 历史版本保留位置：Mac 1.5.0 在 `mac-v1.5.0`，Mac 1.4.0 在 `mac-v1.4.0`，Mac 1.3.1 在 `mac-v1.3.1`，Mac 1.3.0 在 `mac-v1.3.0`，Mac 1.2.0 在 `mac-v1.2.0`，Mac 1.1.0 在 `mac-v1.1.0`，Mac 1.0.0 在原 Release `v1.4.0` 资产中（`v1.4.0` tag 是历史 TV/Mac 1.0 包，请勿混淆）。
 
 > 历史版本保留位置：Mac 1.4.0 在 `mac-v1.4.0`，Mac 1.3.1 在 `mac-v1.3.1`，Mac 1.3.0 在 `mac-v1.3.0`，Mac 1.2.0 在 `mac-v1.2.0`，Mac 1.1.0 在 `mac-v1.1.0`，Mac 1.0.0 在原 Release `v1.4.0` 资产中（`v1.4.0` tag 是历史 TV/Mac 1.0 包，请勿混淆）。
 
@@ -26,6 +28,46 @@
 > ```
 
 > **权限说明**：本包为 ad-hoc 签名（`codesign -s -`），非沙盒运行（保留本机数据目录读写与内嵌本地服务子进程能力）。首次使用麦克风跟读或导入「无英文字幕」的链接需要本机语音识别时，系统会弹窗请求「麦克风」与「语音识别」权限，点击允许即可（在「系统设置 → 隐私与安全性」中也可手动开启）。所有数据保存在 `~/Library/Application Support/ParrotShadowing/`，本机引擎数据与自定义课程保存在其下 `local_engine/`。
+
+## v1.6.0：字幕源与切句根治 + 首页唯一学习模式 + 100LS 原书五阶段 + AI 深解 + 腾讯云 SOE 评分 + 独立视觉色板
+
+### 1. 修复：句尾多词、自定义字幕错位与字幕来源单一
+- **YouTube 字幕优先且防机翻污染**：新增 `server/yt_subtitles.py`（`youtube-transcript-api==1.2.6` 人工 CC 轨道优先，json3 词级 `tOffsetMs` 时间戳；严格区分原语言轨道与 `tlang` 机翻轨道，绕开机翻限流），与 yt-dlp 字幕轨互补；本机回环请求绕过代理，抓取 YouTube 走设置页/系统代理。
+- **词级对齐 + 局部 NW 校准 + SBD/DP 整句细分**：`server/subtitle_pipeline.py` 清洗说话人前缀（`>>` / `JEFF POSNICK:` / `Transcriber:`），用局部窗口 Needleman–Wunsch 把字幕句与口播词流对齐，再按 SBD + 动态规划细分整句且不丢短感叹句。
+- **句尾硬夹根治 100LS 多词**：客户端 `SentenceBoundaryRefiner` 声学波谷切点强制 `cutB <= nextStart - 35ms`，`PracticeSession.nextSentenceStartMs` 跨小节查全部句子，`SentenceClipBuilder` 缓存升级至 **`sbv4`**，杜绝把下一句开头单词切进本句。实测生产环境自定义课相邻句重叠对数为 **0**。
+- **无字幕 / 字幕错位走本机模型**：新增 `server/whisper_local.py` + `whisper_worker.py`，在隔离运行目录安装 `faster-whisper==1.2.1` + `av==15.1.0`（避开 PyAV 19/14 ABI 与 Python 3.12 轮子兼容坑），优先复用 HuggingFace 缓存的 `faster-whisper-medium`（无缓存首次自动拉取模型权重），词级时间戳重建字幕。
+- **老课自动升级 + 手动重校**：引擎启动后台线程 `_post_start_local_enhance` 自动把 `captionVersion != 2` 的历史自定义课按新管线重校（不重下音频）；课程详情页新增「重新获取并重校字幕」与「生成/补全中文字幕」按钮，全部自定义课升级后写入 `captionVersion = 2`。
+
+### 2. 学习模式只在首页右上角选择，全站唯一互斥
+- `LearningTrack`（`.sevenStep` / `.ls100`，`ShadowCore/Workbench.swift`）持久化于 `shadow.learningTrack`；唯一选择器在 **首页右上角分段控件**。
+- `AppState.setLearningTrack` 切换时停止并清空 `activePractice`，保证不会带着另一种模式的会话进入练习页。
+- 课程详情页主按钮与每小节行只渲染当前模式的一种按钮；短语来源回听、精讲来源回听、`startPractice` 默认全部走 `learningTrack.practiceMode`。
+- 练习页右上角只显示当前模式只读徽章（提示「如需更换请回首页右上角切换」），不再有七步 / 自由精听 / 100LS 三选一切换器。
+- **AB 循环/选句区间/单句循环解耦为「播放工具」**：开启 AB 循环不再篡改学习模式，`[` `]` 设 A/B 在七步和 100LS 下也可用，`exitLoopAtStart` 退出循环不改变当前方法。
+
+### 3. 字幕与学习理论严格对应 + 100LS 原书五阶段
+- **七步字幕**：只给「英文原文 / 词下释义 / 隐藏字幕」（不给整句中文字幕，避免依赖母语），完整保留七步流程胶囊、1/2/1/3 遍数配方、快练 3 步、录音五维与波形对照。
+- **100LS 原书五阶段**（依据张同完《我在100天内自学英文翻转人生》原书理论重构，`LS100Stage`）：
+  1. **第1遍 · 无字幕盲听**（`.blindPass`，字幕 `.hidden`）：一口气完整看/听，不暂停不查词；
+  2. **第2遍 · 中文字幕核对**（`.zhSubtitle`，字幕 `.chinese`）：**只显示中文、隐藏英文**（主字幕卡、右侧逐句列表、「完整」全文页同步只显中文，英文意群胶囊和「词下释义」入口同时隐藏）；中文由 `server/zh_translate.py` 调本机 Ollama 翻译模型（`hy-mt2`，`[i]` 标签批量格式 + 缺漏单句补翻）离线生成，进入该阶段自动触发并每 2.8s 轮询合并；
+  3. **第3遍 · 英文字幕精学**（`.enSubtitle`，字幕 `.english`）：查词、词下释义、AI 深解；
+  4. **第4步 · 片段听说循环**（`.segmentDrill`，字幕 `.english`）：单句/片段反复听说，每句目标 **1/3/5/10/30** 遍（`segmentTarget`），自动留白朗读窗、听说分计遍数，支持 0.6–1.5× 语速；
+  5. **第5步 · 关字幕 97 遍盲跟**（`.blindHundred`，字幕 `.hidden`）：复诵剩余 **97** 遍凑满约 100LS（`overallHundredCount = min(100, 3 + blindPassCount)`），目标可切 50/97/100/200，支持「自动连播刷遍」与「核对一句」临时亮英文。
+- 旧 `ls100.json` 存档自定义解码兼容（旧默认 `targetPasses == 100` 自动映射为 97，目标遍数限幅 10–300）。
+
+### 4. AI 深解（语法 · 连读 · 吞音）与 DeepSeek / Ollama
+- `ShadowCore/DeepAnalysis.swift` 固定输出三大板块：`① 语法结构`、`② 连读、弱读与失去爆破`、`③ 吞音与未发音词（字幕有，嘴里轻）`。未配置 LLM 时本地规则离线秒出（连读/弱读/失去爆破/缩略省音/不发音字母/-ed 尾音），要点序号自动统一重排 `①②③…` 不跳号。
+- 配置 LLM 后通过 `/api/ai kind='deep'`（服务端超时 120s，客户端超时 170s）升级解析，`parseLLMDeep` 按三大标题分桶，缺项自动回退本地对应板块；网络/超时失败保留本地解析并提示。
+- **设置页 LLM 预设**：`Ollama 本机`（`http://127.0.0.1:11434/v1` 免 Key，自动从 `/api/local/capabilities` 拉取本机已装模型下拉框并排除纯翻译模型）、`DeepSeek`（`https://api.deepseek.com/v1` 模型 `deepseek-chat`）、`自定义` OpenAI 兼容接口；进入设置页自动回填引擎真实生效配置与 Key 掩码，支持「测试连接」（`/api/local/llm_test`）。引擎启动时若未存配置会自动探测本机 Ollama 并选用已安装的对话模型（优先 `qwen2.5:14b`）。
+
+### 5. 腾讯云口语评测（SOE-N）跟读评分
+- `server/soe_client.py`：腾讯云 HMAC-SHA1 签名、`websocket-client` 流式 WebSocket（6400 字节分块，`rec_mode=0`，禁代理直连），音频用 `afconvert` 统一转 16kHz/16bit/单声道裸 PCM。
+- 开启后练习页每次跟读录音结束自动请求 `/api/local/soe_evaluate`，在评分区展示腾讯云 SOE 总分圆环、**准确度 / 流利度 / 完整度**三条进度条、逐词色块（绿=匹配、橙=发音偏弱、红=漏读/错读、灰=多读杂音，点击单词听英文 TTS 示范）以及针对性练习建议；接口失败时保留本地五维评分并给出提示。
+- 密钥安全：只存引擎私有目录 `soe_config.json`（权限 `0600`），`GET /api/local/soe_config` 只返回 `secretIdMask` / AppID 与状态掩码；`Info.plist` 麦克风用途说明已如实注明「开启腾讯云口语评测后，跟读录音会加密传输至腾讯云用于发音评测」。
+
+### 6. 「怎么学」双模式大字介绍与视觉去参考化
+- `GuideView` 重写为两个独立大字号章节（七步影子跟读法 26pt 标题 + 20pt 步骤题 + 16pt 正文；100LS 张同完原书五阶段同规格）并列完整介绍，高亮当前全站模式并提供直达选课按钮，另有字幕切句机制、AI 深解与 Ollama/DeepSeek 说明；去掉强调参考项目布局的文案（MIT 许可证文本仍完整保留在 `THIRD_PARTY_NOTICES`）。
+- 独立视觉色板：主色由荧光草绿改为深翡翠青 `#167D6B`（深 `#0F5E50`、浅底 `#E6F4F1`），交互蓝改靛蓝 `#2B6CB0`，背景改雾灰米白 `#F3F5F4`，琥珀强调 `#D97706`；去掉玩具按钮底部 4pt 实色 3D 偏移边、侧栏 34pt 浮空大圆角与背景彩色圆泡，改为 14–20pt 连续圆角细边框轻投影。
 
 ## v1.5.0：自定义链接封面修复 + 原视频与可调马赛克 + 100LS 学习模式
 
@@ -282,11 +324,11 @@ mac/
 │       ├── Views/                       # RootView、ShelfView、HomeView、PracticeView、ABTimelineView、TranscriptPanel、
 │       │                                # LessonViews、PhrasesView、WordCardView、VocabAndSettingsViews（含本机引擎设置）等原生视图
 │       ├── SelfCheck.swift              # --selfcheck 本机引擎/播放器/循环/精讲/导入接口校验全链路自检
-│       └── UISnapshot.swift             # --ui-snapshot 22 屏真实窗口渲染与功能冒烟断言
-├── Tests/ShadowCoreTests/               # CoreTests(7) + Workbench(5) + IntervalAndPronunciation(12) + SentenceBoundary(7) + LS100(5) + MosaicMath(2) = 38 项 XCTest
+│       └── UISnapshot.swift             # --ui-snapshot 28 屏真实窗口渲染与功能冒烟断言
+├── Tests/ShadowCoreTests/               # CoreTests(7) + Workbench(5) + IntervalAndPronunciation(12) + SentenceBoundary(7) + LS100(7) + MosaicMath(2) + V16CoreTests(5) = 45 项 XCTest
 ├── THIRD_PARTY_NOTICES.md               # TideSparrow/shadowing-english MIT 许可证声明
 ├── tools/
-│   ├── build_app.sh                     # 38 项单测 → Release → 内嵌引擎准备 → .app → 全部 Mach-O 签名 → zip + DMG
+│   ├── build_app.sh                     # 45 项单测 → Release → 内嵌引擎准备 → .app → 全部 Mach-O 签名 → zip + DMG
 │   ├── prepare_local_engine.sh          # uv 安装独立 Python 3.12 / yt-dlp / yt-dlp-ejs / deno（仅构建机需要 uv 与网络）
 │   ├── stage_local_engine.py            # 组装可重定位引擎目录、清理 tkinter/测试目录、@rpath 修正、otool 审计与许可证汇总
 │   └── package_artifacts.py             # Python zipfile（保留权限与软链接）与 DMG 打包
@@ -303,7 +345,7 @@ mac/
 # 单测（外层沙箱环境中需加 --disable-sandbox；本机终端直接运行可省略）
 swift test --disable-sandbox
 
-# 完整构建 + 打包 dist/ParrotShadowingMac.app、v1.5.0 zip、dmg（不会删除本地旧版安装包）
+# 完整构建 + 打包 dist/ParrotShadowingMac.app、v1.6.0 zip、dmg（保留历史本地旧版安装包）
 ./tools/build_app.sh
 ```
 
@@ -317,11 +359,22 @@ APP=dist/ParrotShadowingMac.app/Contents/MacOS/ParrotShadowingMac
 # 1) 本机独立引擎启动/导入参数校验/LLM 热更接口/语料/音频缓存/AVPlayer/原视频 Range 206 与真实像素帧解码/精剪切句自检
 "$APP" --selfcheck
 
-# 2) 22 屏真实 GUI 截图 + 功能冒烟（输出 /tmp/parrot_ui_shots，新增 22_ls100_video_mosaic，校验 22 个 SHA-256 唯一与全部断言）
+# 2) 28 屏真实 GUI 截图 + 功能冒烟（输出 /tmp/parrot_ui_shots，含 100LS 五阶段、中文字幕第2遍、AI 深解、SOE 卡、大字指南与 LLM/SOE 设置，校验 28 个 SHA-256 唯一与全部断言）
 "$APP" --ui-snapshot
 ```
 
-## 实测验证结论（v1.5.0）
+## 实测验证结论（v1.6.0）
+
+- **单元测试与编译**：Swift `swift test --disable-sandbox` **45/45 通过**（LS100Tests 重写为原书五阶段 7 项，新增 `V16CoreTests` 5 项覆盖 AI 深解三板块/LLM 解析回退、SOE MatchTag 配色与建议、`zh` 字段 Codable 往返、句尾硬夹下一句起音前）；Python `server/test_v16_pipeline.py` **6/6 通过**（不读真实密钥、不联网）。`./tools/build_app.sh` 全流程退出码 0，Release **0 error / 0 warning**（仅 `hdiutil` 自身弃用提示）。
+- **包内 `--selfcheck`：PASS**（退出码 0，`docs/test-artifacts/selfcheck_v1.6.0.log`）；**包内 `--ui-snapshot`：PASS**（退出码 0，`docs/test-artifacts/ui_snapshot_v1.6.0.log`）：**28 张**真实窗口截图 SHA-256 **28 个全唯一**（`UNIQUE_HASHES=28`），`PAUSE_OK=true`，全部 `UI_FUNC_CHECK` PASS（新增首页切全局模式清空旧会话互斥断言、100LS 第2遍字幕切中文、第4步单句目标遍数、第5步目标 97 遍、AI 深解本地三板块即时生成、SOE 结果按句读取）。截图归档于 [`docs/screenshots-v1.6/`](docs/screenshots-v1.6/) 并已逐张 `ViewImage` 目检确认第2遍中文纯显、AI 深解序号连续、SOE 卡配色与新翡翠主题一致。
+- **本机 `/Applications` 实测**（`v1.6.0 (8)`，ad-hoc 签名 `codesign --verify --deep --strict` 通过，引擎 `127.0.0.1:18765` 版本 `1.6.0`、课程 766 门）：
+  - 后台自动把两门历史自定义课升级到新管线：`imp_M7lc1UVf-VE`（YouTube 人工 CC，`captionVersion=2`，首句 `Hey, everybody.` 位于 `[10109,11160]`，240 组相邻句边界**重叠 0 对**），`imp_BV1YS4y1o7aq`（B站走本机 faster-whisper 重建，`captionVersion=2`，15 组相邻句边界**重叠 0 对**）；
+  - Ollama 自动识别 `qwen2.5:14b`（`configured=true`），`POST /api/ai kind='deep'` 实测 **34.9s** 返回三大标题完整深解（含语法/连读/吞音全部关键词）；`hy-mt2:latest` 中文字幕离线批量翻译在后台持续推进；
+  - 腾讯云 SOE 实测用首句真实原声切片（1.05s）POST `/api/local/soe_evaluate` 约 **0.77s** 返回 **`overall=89.7`、`accuracy=89.7`、`fluency=97.2`、`completion=100.0`、等级「优秀」**（逐词 `hey 64.0`、`everybody 96.1`）。
+- **分发包**：`ParrotShadowingMac-v1.6.0-macOS-arm64.zip` SHA-256 `de552a8fb9407b1d6dbf6f1b90dbd6f8d343fd1a06fd58311c905eb04f92531c`；`ParrotShadowingMac-v1.6.0-macOS-arm64.dmg` SHA-256 `cc9db73ada0104cd25ea4acdaa914df331e278d449dd64739227b5078a141005`（另存 `docs/test-artifacts/sha256_v1.6.0.txt`）。独立发布在 Release `mac-v1.6.0`，历史 Release 资产尺寸逐一核验未变。
+- **已知边界**：faster-whisper 首次在无 HF 模型缓存的 Mac 上需联网下载一次 `medium` 权重（约 1.5GB）并通过 `uv` 安装一次隔离 ASR 运行时；中文字幕依赖本机 Ollama 已拉取翻译模型（默认 `hy-mt2`）；SOE 为云端评测（录音需联网加密发送至腾讯云），本地五维评分始终离线可用。
+
+## 历史实测记录（v1.5.0）
 
 - **单元测试与编译**：`swift test --disable-sandbox` **38/38 通过**（新增 `LS100Tests` 5 项：听说分计遍数、目标遍数夹紧、留白窗计算、阶段推进/默认字幕态与 JSON 持久化；`MosaicMathTests` 2 项：遮罩高度比例夹紧与 16:9/竖屏容器底边对齐），`./tools/build_app.sh` 全流程退出码 0，Release 编译 **0 error / 0 warning**（仅打包工具 hdiutil 自身 CLI 弃用提示）。
 - **包内 `--selfcheck`：PASS**（退出码 0，`docs/test-artifacts/selfcheck_v1.5.0.log`）：新增「本机原视频落地并支持 Range 206（`video/mp4`）」「原视频含可解码视频轨」「**`AVPlayerItemVideoOutput` 真实解码出图像像素帧**（0.20s 拿到帧，非黑屏空轨）」全部 PASS；原有音频缓存、AVPlayer 推进、区间循环、物理精剪 WAV 切点等全部 PASS。

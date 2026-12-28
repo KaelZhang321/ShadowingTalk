@@ -355,7 +355,7 @@ struct PhrasesView: View {
         if sec == nil { sec = full.sections.first { $0.n == p.sec } ?? full.sections.first }
         guard let target = sec else { app.showToast("来源课程暂无精编字幕"); return }
         let si = target.sentences.firstIndex { $0.startMs == p.startMs } ?? 0
-        app.startPractice(full: full, section: target, resumeS: si, mode: .freeListen)
+        app.startPractice(full: full, section: target, resumeS: si)
         snippet.stop()
     }
 }

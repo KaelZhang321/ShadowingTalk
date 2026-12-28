@@ -82,7 +82,6 @@ enum UISnapshot {
 
                 if let session = app.activePractice, !session.sentences.isEmpty {
                     session.player.setMuted(true)
-                    session.switchMode(.freeListen)
                     session.setSubMode(.gloss)
                     session.fontSize = 26
 
@@ -97,7 +96,7 @@ enum UISnapshot {
                     }
                     let abOk = session.abLoopOn && session.player.loopIteration >= 1
                     print("[UI_AB_CHECK] abLoopOn=\(session.abLoopOn) iterations=\(session.player.loopIteration) isPlaying=\(session.player.isPlaying)")
-                    check("自由精听 AB 循环真实播放并重复（loopIteration>=1）", abOk)
+                    check("当前模式内 AB 区间循环真实播放并重复（loopIteration>=1，模式保持七步）", abOk && session.mode == .sevenStep)
                     try? await Task.sleep(nanoseconds: 600_000_000)
                     session.player.setMuted(true)
                     session.player.pause()
@@ -353,46 +352,148 @@ enum UISnapshot {
         }
         try? await Task.sleep(nanoseconds: 500_000_000)
         capture("21_settings_engine", app: app)
+        // 设置页中上段：Ollama / DeepSeek 预设与腾讯云 SOE 密钥配置卡
+        for w in NSApp.windows where w.frame.width > 900 {
+            if let sv = firstScrollView(in: w.contentView), let doc = sv.documentView {
+                let maxY = max(0, doc.frame.height - sv.contentView.bounds.height)
+                sv.contentView.scroll(to: NSPoint(x: 0, y: maxY * 0.24))
+                sv.reflectScrolledClipView(sv.contentView)
+            }
+        }
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        capture("27_settings_llm_soe", app: app)
 
-        // 第 22 屏：100LS 单句听说模式 + 原视频马赛克遮罩（新版「视频→小字幕卡→底部操作」三层练习布局）
+        // 第 22–27 屏：全局模式互斥、100LS 原书五阶段（中文字幕第2遍 / 片段循环 / 视频马赛克 / 97遍盲跟）、AI 深解、SOE 评分卡
         UserDefaults.standard.set(true, forKey: "shadow.mosaicOn")
         UserDefaults.standard.set(0.22, forKey: "shadow.mosaicHeightPct")
-        if let session = app.activePractice, !session.sentences.isEmpty {
-            app.selection = .practice
-            session.lastScore = nil
-            session.shadowCompare = nil
-            session.rightTab = 0
-            session.switchMode(.ls100)
-            try? await Task.sleep(nanoseconds: 700_000_000)
-            check("快捷切换至 100LS 模式后字幕进入盲听隐藏态", session.mode == .ls100 && session.subMode == .hidden)
-            session.enterLS100Stage(LS100Stage.sentenceLoop.rawValue, autoplay: false)
-            session.setLS100TargetPasses(100)
-            session.player.setMuted(true)
-            // 预热练习中该课视频缓存（若此前已下载则立即返回）
-            _ = try? await APIClient.shared.prepareLocalVideo(app.baseURL, session.course.id)
-            let before = session.ls100Progress.progress(forSentence: session.P.s)
-            session.ls100Progress.recordListen(si: session.P.s)
-            session.ls100Progress.recordSpeak(si: session.P.s)
-            let after = session.ls100Progress.progress(forSentence: session.P.s)
-            check("100LS 听说进度按完整一遍（听+说）累计", after.completedPasses - before.completedPasses == 1,
-                  "\(before.completedPasses) -> \(after.completedPasses)")
-            session.setLS100TargetPasses(50)
-            check("100LS 目标遍数可调（100→50）", session.ls100Progress.targetPasses == 50)
-            session.setLS100TargetPasses(100)
-            session.lsPhase = .speak
-            session.lsSpeakRemaining = 3.6
-            session.lsSpeakTotal = 5.4
-            session.setSubMode(.english)
-            session.ls100Progress.showSubtitleOnSpeak = true
-            try? await Task.sleep(nanoseconds: 1_500_000_000)
-            session.player.setMuted(true)
-            session.pausePlayback()
-            session.lsPhase = .speak
-            capture("22_ls100_video_mosaic", app: app)
-            session.stopAll()
-        } else {
-            check("100LS 测试会话存在", false)
+        var fullForTest: Video? = (app.detailCourse?.sections.contains(where: { !$0.sentences.isEmpty }) == true) ? app.detailCourse : nil
+        if fullForTest == nil, let lite = app.catalog.first(where: { $0.audioPlayable }) {
+            fullForTest = try? await app.fetchFullVideo(lite)
         }
+        if let full = fullForTest, let baseSec = full.sections.first(where: { !$0.sentences.isEmpty }) {
+            // 验证首页右上角切换学习模式会结束旧会话并保持互斥
+            app.setLearningTrack(.ls100)
+            check("首页切换全局模式至 100LS 后清空旧七步会话（互斥）", app.learningTrack == .ls100 && app.activePractice == nil)
+
+            var secZh = baseSec
+            let demoZh = ["大家好，欢迎大家收看本期节目。", "今天我们要聊聊怎么把英语说得像母语者一样自然。", "很多人学了很多年语法，却还是不敢开口。", "关键在于把同一部片子反复听到脱口而出。", "先别急着看字幕，闭上眼睛用耳朵去感受节奏。", "遇到连读的地方，试着把辅音直接滑到下一个元音上。"]
+            for i in secZh.sentences.indices {
+                if secZh.sentences[i].zh.isEmpty {
+                    secZh.sentences[i].zh = demoZh[i % demoZh.count]
+                }
+            }
+            let lsSession = PracticeSession(app: app, full: full, section: secZh, resumeS: 0, quick: false, mode: .ls100)
+            lsSession.player.setMuted(true)
+            app.activePractice = lsSession
+            app.selection = .practice
+            lsSession.onEnter()
+            lsSession.player.setMuted(true)
+            lsSession.pausePlayback()
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            check("100LS 第1遍默认隐藏字幕", lsSession.mode == .ls100 && lsSession.subMode == .hidden)
+
+            // 第 23 屏：第2遍只开中文字幕核对（隐藏英文）
+            lsSession.enterLS100Stage(LS100Stage.zhSubtitle.rawValue, autoplay: false)
+            lsSession.jumpToSentence(0)
+            lsSession.player.setMuted(true)
+            lsSession.pausePlayback()
+            lsSession.ls100Progress.sentenceIndex = 0
+            lsSession.objectWillChange.send()
+            check("100LS 第2遍字幕自动切为中文字幕且英文隐藏", lsSession.subMode == .chinese)
+            try? await Task.sleep(nanoseconds: 1_400_000_000)
+            lsSession.player.setMuted(true)
+            lsSession.pausePlayback()
+            capture("23_ls100_zh_stage", app: app)
+
+            // 第 22 屏：第4步片段循环听说 + 原视频马赛克遮罩
+            _ = try? await APIClient.shared.prepareLocalVideo(app.baseURL, full.id)
+            lsSession.enterLS100Stage(LS100Stage.segmentDrill.rawValue, autoplay: false)
+            lsSession.setLS100SegmentTarget(10)
+            lsSession.setLS100TargetPasses(97)
+            lsSession.player.setMuted(true)
+            check("100LS 第4步默认英文并采用单句循环目标遍数", lsSession.subMode == .english && lsSession.ls100Progress.segmentTarget == 10)
+            lsSession.lsPhase = .speak
+            lsSession.lsSpeakRemaining = 3.6
+            lsSession.lsSpeakTotal = 5.4
+            lsSession.ls100Progress.showSubtitleOnSpeak = true
+            try? await Task.sleep(nanoseconds: 1_800_000_000)
+            lsSession.player.setMuted(true)
+            lsSession.pausePlayback()
+            lsSession.lsPhase = .speak
+            capture("22_ls100_video_mosaic", app: app)
+
+            // 第 26 屏：第5步关字幕 97 遍盲跟（自动连播刷遍与总遍数统计）
+            lsSession.enterLS100Stage(LS100Stage.blindHundred.rawValue, autoplay: false)
+            lsSession.ls100Progress.blindPassCount = 12
+            lsSession.objectWillChange.send()
+            lsSession.setSubMode(.hidden)
+            lsSession.player.setMuted(true)
+            lsSession.pausePlayback()
+            check("100LS 第5步字幕隐藏且目标 97 遍", lsSession.subMode == .hidden && lsSession.ls100Progress.targetPasses == 97)
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            lsSession.player.setMuted(true)
+            lsSession.pausePlayback()
+            capture("26_ls100_blind_hundred", app: app)
+            lsSession.stopAll()
+
+            // 第 24 屏：AI 深解三板块（本地规则秒出，弹窗抓 sheet）
+            // 第 28 屏：100LS 模式下「怎么学」高亮 100LS 章节（大字号理论详解）
+        app.setLearningTrack(.ls100)
+        app.selection = .guide
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        for w in NSApp.windows where w.frame.width > 900 {
+            if let sv = firstScrollView(in: w.contentView), let doc = sv.documentView {
+                sv.contentView.scroll(to: NSPoint(x: 0, y: min(max(0, doc.frame.height - sv.contentView.bounds.height), 1500)))
+                sv.reflectScrolledClipView(sv.contentView)
+            }
+        }
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        capture("28_guide_ls100_chapter", app: app)
+        app.setLearningTrack(.sevenStep)
+            app.startPractice(full: full, section: secZh, mode: .sevenStep)
+            if let s7 = app.activePractice {
+                s7.player.setMuted(true)
+                s7.pausePlayback()
+                s7.aiDeepAnalysis()
+                check("AI 深解立即生成三大板块（语法/连读/吞音）", s7.aiIsDeep && s7.aiSheetOpen && s7.aiSections.count == 3 &&
+                      s7.aiSections.map(\.h) == DeepAnalysis.headers)
+                try? await Task.sleep(nanoseconds: 1_400_000_000)
+                capture("24_ai_deep_sheet", app: app, preferSheet: true)
+                for w in NSApp.windows where w.isSheet { w.close() }
+                s7.aiSheetOpen = false
+                try? await Task.sleep(nanoseconds: 500_000_000)
+
+                // 第 25 屏：腾讯云 SOE 词/音素级评分卡（隔离演示数据，明确标注）
+                if let cur = s7.curSentence {
+                    let demoWords = Array(cur.words.prefix(6)).enumerated().map { wi, w -> SOEWordResult in
+                        let tags = [0, 0, 3, 0, 2, 0]
+                        let accs = [92.0, 86.0, 48.0, 91.0, 0.0, 58.0]
+                        return SOEWordResult(word: w.w, refWord: w.w, accuracy: accs[wi % accs.count],
+                                             fluency: 88, matchTag: tags[wi % tags.count],
+                                             tagName: tags[wi % tags.count] == 0 ? "match" : "wrong",
+                                             beginMs: wi * 300, endMs: wi * 300 + 250)
+                    }
+                    let demoSOE = SOEEvaluation(ok: true, refText: cur.text, overall: 82.5, accuracy: 82.5,
+                                                fluency: 97.6, completion: 100, grade: "良好", words: demoWords,
+                                                lowWords: demoWords.filter { $0.needsPractice }.map { $0.word },
+                                                extraWords: [], durationSec: 2.1, evalMode: 0)
+                    s7.setSubMode(.english)
+                    s7.lastScore = mockScore(s: cur)
+                    s7.shadowCompare = nil
+                    s7.soeResultsByStart[cur.startMs] = demoSOE
+                    s7.objectWillChange.send()
+                    check("SOE 评分结果按句存储并可在当前句读取", s7.currentSOEResult?.overallInt == 83)
+                    try? await Task.sleep(nanoseconds: 1_200_000_000)
+                    s7.player.setMuted(true)
+                    s7.pausePlayback()
+                    capture("25_soe_score_card", app: app)
+                }
+                s7.stopAll()
+            }
+        } else {
+            check("100LS / 深解测试会话课程存在", false)
+        }
+        app.setLearningTrack(.sevenStep)
 
         // 校验截图非空白、哈希互不相同，并且所有功能断言通过
         let values = Array(hashes.values)

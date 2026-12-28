@@ -545,7 +545,7 @@ struct LessonLibraryView: View {
         if targetSec == nil { targetSec = full.sections.first { $0.n == l.sectionN } }
         guard let sec = targetSec else { app.showToast("该精讲句子不在服务端下发的精编小节内"); return }
         let si = sec.sentences.firstIndex { $0.startMs == l.startMs } ?? 0
-        app.startPractice(full: full, section: sec, resumeS: si, mode: .freeListen)
+        app.startPractice(full: full, section: sec, resumeS: si)
         if let newSession = app.activePractice {
             newSession.activeLesson = l
             newSession.rightTab = 2

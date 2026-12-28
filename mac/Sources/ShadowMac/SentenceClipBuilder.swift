@@ -29,7 +29,7 @@ actor SentenceClipBuilder {
         let a = max(0, approxA)
         let b = max(a + 200, approxB)
         var h: UInt64 = 1469598103934665603
-        let raw = "\(source.path)|sbv3|\(a)|\(b)|\(nextA ?? -1)|\(min(max(1, wordCount), 200))"
+        let raw = "\(source.path)|sbv4|\(a)|\(b)|\(nextA ?? -1)|\(min(max(1, wordCount), 200))"
         for byte in raw.utf8 { h = (h ^ UInt64(byte)) &* 1099511628211 }
         let key = String(format: "sc_%016llx", h)
 
