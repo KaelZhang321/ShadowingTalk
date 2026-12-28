@@ -187,7 +187,7 @@ python3 tools/verify_llm_fallback.py   # → build/e2e/llm_fallback_report.json�
 adb -s <TV_IP>:5555 install -r dist/shadowing-tv.apk
 ```
 
-在线服务地址不再写死 IP：`OnlineApi.DEFAULT_BASE = ""`，启动时通过 UDP 广播 `PSTV_DISCOVER`（端口 8766）自动发现同网段 `server/app.py`，并校验 `/api/health` 后缓存。若电视与电脑跨网段，可用 `adb shell am start -n com.fubao.shadow/.MainActivity --es base_url http://<HOST_IP>:8765` 显式指定（`--es base_url auto` 恢复自动发现）。
+在线服务地址不再依赖电脑或 adb：`OnlineApi` 内置云端默认地址 `CLOUD_BASE = "http://152.136.109.23:8765"`，启动顺序为「已保存地址 → UDP 8766 局域网发现 → 内置云端」，均经 `/api/health` 校验，失效地址自动清除。电视端设置页按 `‹8›` 可打开「服务地址配置」浮层：恢复内置云端 / 扫描局域网 / 遥控器数字输入 IPv4 并自动校验；失败页提供「恢复内置云端地址」。高级覆盖仍支持 Intent `--es base_url http://<HOST>:8765` 或 `auto`。服务端 `SIGHUP` 可热重载 B 站音频映射。
 
 ## 7. 遥控器 / 语音操作速查
 

@@ -56,7 +56,7 @@ public final class Pages {
 
     public void draw(Canvas c) {
         k.use(c);
-        boolean modal = ui.wordOpen || ui.aiOpen || ui.loopOpen || ui.menuOpen || ui.voiceOpen;
+        boolean modal = ui.wordOpen || ui.aiOpen || ui.loopOpen || ui.menuOpen || ui.voiceOpen || ui.serverSetupOpen;
         regEnabled = !modal && ui.busyMsg == null && !ui.isLoading();
         // 记住上一帧焦点节点的 action / data：单行滑动筛选条据此把焦点胶囊滑入可视区（节点索引保持稳定）
         if (ui.foc >= 0 && ui.foc < ui.nodes.size()) {
@@ -96,6 +96,7 @@ public final class Pages {
         if (modal) {
             regEnabled = ui.busyMsg == null && !ui.isLoading();
             if (ui.voiceOpen) modVoice();
+            else if (ui.serverSetupOpen) modServerSetup();
             else if (ui.menuOpen) modMenu();
             else if (ui.aiOpen) modAi();
             else if (ui.wordOpen) modWord();
@@ -105,7 +106,7 @@ public final class Pages {
         drawToast();
         if (ui.foc >= ui.nodes.size()) ui.foc = Math.max(0, ui.nodes.size() - 1);
         // 节点在本帧重建后再输出一次 STATE，保证日志里的 fl / fa / na 与屏幕一致（实机自动化断言用）
-        int modalId = ui.voiceOpen ? 5 : ui.menuOpen ? 4 : ui.aiOpen ? 2 : ui.wordOpen ? 1 : ui.loopOpen ? 3 : 0;
+        int modalId = ui.voiceOpen ? 5 : ui.serverSetupOpen ? 6 : ui.menuOpen ? 4 : ui.aiOpen ? 2 : ui.wordOpen ? 1 : ui.loopOpen ? 3 : 0;
         Node fn = ui.foc >= 0 && ui.foc < ui.nodes.size() ? ui.nodes.get(ui.foc) : null;
         String flab = fn == null ? "" : fn.label;
         if (ui.cur != lastTracePage || ui.foc != lastTraceFoc || modalId != lastTraceModal
@@ -382,8 +383,12 @@ public final class Pages {
             k.textC("重新扫描并重试", cx, by + 30, 22, Theme.DARK_INK, true);
             focusIf(i, bx, by, 280, 60, 16);
             regEnabled = prev;
-            k.textC("已自动扫描局域网在线服务（UDP 8766）；请确认电脑已运行 server/app.py 且与电视在同一局域网", cx, 640, 19, Theme.MUTED, false);
-            k.textC("跨网段可 adb 启动 --es base_url http://<电脑IP>:8765 指定 · 按 9 学习记录 / 0 设置与诊断", cx, 680, 18, Theme.MUTED, false);
+            int j = reg("baseCloud", "", "恢复内置云端地址", "", bx + 320, by, 280, 60, 16, Node.SCROLL_NONE);
+            k.buttonBg(bx + 320, by, 280, 60, false, false, 16);
+            k.textC("恢复内置云端地址", cx + 180, by + 30, 20, Theme.INK, true);
+            focusIf(j, bx + 320, by, 280, 60, 16);
+            k.textC("已自动尝试局域网发现（UDP 8766）与内置云端服务；请确认云服务器 shadowing-tv.service 已运行且 TCP 8765 已放行", cx, 640, 19, Theme.MUTED, false);
+            k.textC("‹OK› 重新重试 · 遥控器即可切换服务地址，无需电脑或 adb", cx, 680, 18, Theme.MUTED, false);
         } else {
             float cx = 960;
             spinner(cx, 420, 34, Theme.ORANGE);
@@ -1591,7 +1596,9 @@ public final class Pages {
         // 左卡：在线数据服务 + 数据流
         float lx = 144, ly = 190, lw = 800, lh = 740;
         card(lx, ly, lw, lh, 22);
-        k.textL("在线数据服务", lx + 30, ly + 34, 17, Theme.TEAL, true);
+        String srcLabel = "lan".equals(ui.api.baseSource()) ? "局域网发现"
+                : "manual".equals(ui.api.baseSource()) ? "手动配置" : "内置云端默认";
+        k.textL("在线数据服务 · " + srcLabel, lx + 30, ly + 34, 17, Theme.TEAL, true);
         k.textEll(ui.api.base(), lx + 30, ly + 78, 26, Theme.INK, true, lw - 60);
         k.fillCircle(lx + 36, ly + 114, 5, Theme.TEAL);
         k.textL("连接正常 · 目录接口 /api/catalog 已就绪 · 客户端不保存任何媒体 / 字幕文件", lx + 50, ly + 114, 16, Theme.TEAL, true);
@@ -1618,7 +1625,7 @@ public final class Pages {
         }
         k.line(lx + 30, ry - 6, lx + lw - 30, ry - 6, Theme.LINE, 1f);
         k.textL("数据流说明", lx + 30, ry + 18, 15, Theme.TEAL, true);
-        String flow = "1. 启动 → GET /api/catalog（服务端后台抓取人工 CC 字幕并装配视频）。\n"
+        String flow = "1. 启动 → 手动地址 / UDP 8766 局域网发现 / 内置云端 → GET /api/catalog（按 8 可配置服务地址）。\n"
                 + "2. 跟读 → GET /api/stream/<id> 解析直链 → MediaPlayer 流式播放，不保存媒体文件。\n"
                 + "3. 评分 → AudioRecord 50ms 能量包络在本机与 ShadowScore 计算（WAV 仅存 App 私有目录用于回放）。\n"
                 + "4. 语音 → SpeechRecognizer 调电视系统语音识别，VoiceCommands 解析执行；「交给电视助手」走 ACTION_ASSIST。\n"
@@ -1695,7 +1702,7 @@ public final class Pages {
         k.textEll("OK 重新 GET /api/catalog（不清除生词本 / 学习进度 / 复习队列 / 档位）", 464, 886, 15, Theme.MUTED, false, 730);
         btnI("spark", "llmTest", "", "测试 LLM 连接", ui.llmBusy ? "测试中…" : "测试连接（调用 /api/ai）", rx + 30, ry0 + 166, 300, 46, false, false, "", Node.SCROLL_NONE, 14, 17);
         k.textL("Parrot Shadowing TV · 原生 Android TV 客户端 · Sony BRAVIA 4K VH22（Android 12 / 1920×1080 UI）", 144, 932, 13, Theme.MUTED, false);
-        hint("只读诊断页 · ‹OK› 重新加载目录 / 测试 LLM 连接 · ‹←→↑↓› 切换按钮 · ‹返回› 首页");
+        hint("‹8› 服务地址配置（云端默认 / 局域网扫描 / 自定义 IP）· ‹OK› 重新加载目录 / 测试 LLM 连接 · ‹返回› 首页");
     }
 
     // ================================================================ 今日复习（Anki 简化节奏：1→3→7→15 天）
@@ -2226,6 +2233,52 @@ public final class Pages {
     }
 
     // ================================================================ 复读次数浮层
+
+    // ================================================================ 服务地址配置浮层（无电脑 / 无 adb）
+
+    private void modServerSetup() {
+        k.fillRound(0, 0, 1920, 1080, 0, 0xE0060B11);
+        float px = 320, py = 120, pw = 1280, ph = 840;
+        panel(px, py, pw, ph, 26);
+        k.textL("服务地址配置", px + 40, py + 48, 34, Theme.INK, true);
+        k.textR("按「返回」关闭", px + pw - 40, py + 48, 16, Theme.MUTED, false);
+        k.textL("运行时只需云服务器与电视端，无需电脑。切换后自动校验 /api/health 并重新加载目录。",
+                px + 40, py + 92, 18, Theme.MUTED, false);
+
+        k.fillRound(px + 40, py + 128, pw - 80, 110, 16, Theme.CARD2);
+        k.strokeRound(px + 40, py + 128, pw - 80, 110, 16, Theme.LINE, 1f);
+        String src = "lan".equals(ui.api.baseSource()) ? "局域网发现"
+                : "manual".equals(ui.api.baseSource()) ? "手动配置" : "内置云端默认";
+        k.textL("当前服务 · " + src, px + 66, py + 152, 16, Theme.TEAL, true);
+        k.textEll(ui.api.base(), px + 66, py + 186, 28, Theme.INK, true, pw - 140);
+        if (ui.serverSetupMsg != null && !ui.serverSetupMsg.isEmpty()) {
+            k.textEll(ui.serverSetupMsg, px + 40, py + 254, 17, Theme.ORANGE, false, pw - 80);
+        }
+
+        if (ui.serverSetupEditing) {
+            k.fillRound(px + 40, py + 290, pw - 80, 180, 16, Theme.CARD2);
+            k.strokeRound(px + 40, py + 290, pw - 80, 180, 16, Theme.TEAL, 2f);
+            k.textL("输入服务器 IPv4 数字（无需输入点号）", px + 66, py + 318, 18, Theme.TEAL, true);
+            String preview = ui.serverSetupInput.isEmpty() ? "15213610923" : ui.serverSetupInput;
+            k.textEll(preview, px + 66, py + 366, 30, Theme.INK, true, pw - 140);
+            k.textL("示例：15213610923 = 152.136.109.23 · 端口固定 8765", px + 66, py + 424, 15, Theme.MUTED, false);
+            k.buttonBg(px + pw - 260, py + 500, 220, 56, true, false, 16);
+            k.textC("保存并校验", px + pw - 150, py + 528, 20, Theme.DARK_INK, true);
+            hint("‹0-9› 输入 IP 数字 · ‹OK› 保存并校验 · ‹返回› 取消");
+        } else {
+            float by = py + 296;
+            boolean cloud = "cloud".equals(ui.api.baseSource());
+            btnI("replay", "baseCloud", "", "使用内置云端地址", "使用内置云端地址",
+                    px + 40, by, pw - 80, 76, true, cloud, "", Node.SCROLL_NONE, 18, 24);
+            btnI("search", "baseScan", "", "重新扫描局域网（UDP 8766）", "重新扫描局域网服务",
+                    px + 40, by + 96, pw - 80, 76, false, false, "", Node.SCROLL_NONE, 18, 24);
+            btnI("gear", "baseEdit", "", "自定义服务器 IP（遥控器数字输入）", "自定义服务器 IPv4 地址",
+                    px + 40, by + 192, pw - 80, 76, false, false, "", Node.SCROLL_NONE, 18, 24);
+            k.textL("快捷键：‹1› 云端默认 · ‹2› 扫描局域网 · ‹3› 自定义 IP；失效地址自动清除并回退内置云端",
+                    px + 40, by + 304, 16, Theme.MUTED, false);
+            hint("‹1/2/3› 快速选择 · ‹OK› 确认 · ‹返回› 回到设置页");
+        }
+    }
 
     private void modLoop() {
         k.fillRound(0, 0, 1920, 1080, 0, 0xE0060B11);

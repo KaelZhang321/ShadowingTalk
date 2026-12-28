@@ -288,6 +288,17 @@ def bili_audio_url(bvid, cid, refresh=False):
 load_bili_map()
 
 
+def _reload_bili_map(signum=None, frame=None):
+    """SIGHUP 热重载音频映射：更新映射无需重启服务、不中断正在播放的音频流。"""
+    try:
+        with BILI_LOCK:
+            BILI_URLS.clear()
+        load_bili_map()
+        log('收到 SIGHUP：已热重载哔哩哔哩音频映射（%d 门）' % len(BILI_MAP))
+    except Exception as e:  # noqa
+        log('SIGHUP 热重载映射失败：', e)
+
+
 # ---------------------------------------------------------------- 局域网服务发现
 
 DISCOVERY_PORT = 8766
@@ -886,6 +897,11 @@ def main():
     ap.add_argument('--llm-key', default=None, help='LLM API Key（默认取环境变量 LLM_API_KEY；不写日志）')
     ap.add_argument('--llm-model', default=None, help='LLM 模型名（默认取环境变量 LLM_MODEL）')
     args = ap.parse_args()
+    try:
+        import signal
+        signal.signal(signal.SIGHUP, _reload_bili_map)
+    except Exception:  # noqa
+        pass
     STATE['cache'] = args.cache
     check_youtube(force=True)
     if args.llm_base is not None: LLM['base'] = args.llm_base.strip().rstrip('/')

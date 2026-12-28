@@ -109,6 +109,10 @@ public final class Ui {
     public boolean wordMode = false, wordOpen = false, aiOpen = false, aiShowPrompt = false, loopOpen = false;
     public boolean menuOpen = false;                 // 跟读主屏「更多」二级菜单
     public boolean voiceOpen = false;                // 语音指令浮层（对接电视系统语音识别）
+    public boolean serverSetupOpen = false;          // 服务地址配置浮层（设置页按 8）
+    public boolean serverSetupEditing = false;       // 自定义 IPv4 输入中
+    public String serverSetupInput = "";             // 自定义地址输入缓冲
+    public String serverSetupMsg = "";               // 校验结果 / 提示
     public boolean voiceListening = false;
     public String voiceText = "", voicePartial = "", voiceErr = "", voiceSay = "";
     private VoiceCommands.Cmd pendingVoice = null;   // 非跟读页收到的语音指令：进入跟读主屏后自动执行
@@ -239,6 +243,87 @@ public final class Ui {
     public int todayDays() { return Dates.today(); }
 
     // ---------------------------------------------------------------- 目录加载
+
+    // ---------------------------------------------------------------- 服务地址配置（双端形态：无电脑 / 无 adb）
+
+    /** 设置页按 8 打开服务地址配置浮层。 */
+    public void openServerSetup() {
+        serverSetupOpen = true; serverSetupEditing = false; serverSetupInput = ""; serverSetupMsg = "";
+        foc = 0;
+        host.invalidate(); traceState();
+    }
+
+    /** 校验并应用候选地址；save=false 表示恢复内置云端默认（清除手动保存）。 */
+    private void applyServerBase(final String cand, final boolean save) {
+        serverSetupMsg = "正在校验 " + cand + " …";
+        host.invalidate();
+        api.checkBaseAsync(cand, new OnlineApi.Cb<String>() {
+            @Override public void ok(String v) {
+                if (save) api.setBase(v); else api.clearBase();
+                serverSetupMsg = "已连接 " + v + "，正在重新加载目录…";
+                serverSetupEditing = false;
+                startCatalog();
+            }
+            @Override public void fail(String err) {
+                serverSetupMsg = err;
+                host.invalidate(); traceState();
+            }
+        });
+    }
+
+    private void scanLanBase() {
+        serverSetupMsg = "正在扫描局域网服务（UDP " + OnlineApi.DISCOVERY_PORT + "）…";
+        host.invalidate();
+        api.scanLanAsync(new OnlineApi.Cb<String>() {
+            @Override public void ok(String v) {
+                serverSetupMsg = "已发现局域网服务 " + v;
+                startCatalog();
+            }
+            @Override public void fail(String err) {
+                serverSetupMsg = err; host.invalidate(); traceState();
+            }
+        });
+    }
+
+    /** 遥控器只能输入数字：把连续数字按每段 1–3 位且 ≤255 解析成 IPv4，唯一合法时采用。 */
+    private static String parseIpv4Digits(String digits) {
+        if (digits == null || digits.length() < 4 || digits.length() > 12 || !digits.matches("\\d+")) return null;
+        String best = null;
+        int n = digits.length();
+        for (int a = 1; a <= 3 && a < n - 2; a++) {
+            for (int b = 1; b <= 3 && a + b < n - 1; b++) {
+                for (int c = 1; c <= 3 && a + b + c < n; c++) {
+                    int d = n - a - b - c;
+                    if (d < 1 || d > 3) continue;
+                    String s1 = digits.substring(0, a), s2 = digits.substring(a, a + b);
+                    String s3 = digits.substring(a + b, a + b + c), s4 = digits.substring(a + b + c);
+                    int v1 = Integer.parseInt(s1), v2 = Integer.parseInt(s2);
+                    int v3 = Integer.parseInt(s3), v4 = Integer.parseInt(s4);
+                    if (v1 < 1 || v1 > 255 || v2 > 255 || v3 > 255 || v4 > 255) continue;
+                    String ip = v1 + "." + v2 + "." + v3 + "." + v4;
+                    if (best == null) best = ip;
+                    else if (a == 3 && b == 3 && c == 3) best = ip;
+                }
+            }
+        }
+        return best;
+    }
+
+    private void commitServerInput() {
+        String raw = serverSetupInput.trim();
+        String cand;
+        if (raw.matches("\\d{4,12}")) {
+            String ip = parseIpv4Digits(raw);
+            if (ip == null) { serverSetupMsg = "IP 数字无法唯一解析，请重新输入 4 段地址数字"; host.invalidate(); return; }
+            cand = "http://" + ip + ":8765";
+        } else if (raw.matches("\\d{1,3}(\\.\\d{1,3}){3}")) {
+            cand = "http://" + raw + ":8765";
+        } else {
+            cand = raw;
+        }
+        if (cand.isEmpty()) { serverSetupEditing = false; serverSetupMsg = "未输入地址，已取消"; host.invalidate(); return; }
+        applyServerBase(cand, true);
+    }
 
     public void startCatalog() {
         loading = true; loadFailed = false; loadErr = ""; busyMsg = null;
@@ -451,6 +536,7 @@ public final class Ui {
 
     public void closeAllModals() {
         wordOpen = false; aiOpen = false; aiShowPrompt = false; loopOpen = false; menuOpen = false;
+        serverSetupOpen = false; serverSetupEditing = false; serverSetupMsg = "";
         wordScroll = 0; aiScroll = 0; wordMaxScroll = 0; aiMaxScroll = 0;
         if (voiceOpen || voiceListening) {
             voiceOpen = false; voiceListening = false; voicePartial = ""; voiceErr = ""; voiceSay = "";
@@ -459,7 +545,7 @@ public final class Ui {
     }
 
     public boolean anyModal() {
-        return wordOpen || aiOpen || loopOpen || menuOpen || voiceOpen;
+        return wordOpen || aiOpen || loopOpen || menuOpen || voiceOpen || serverSetupOpen;
     }
 
     // ---------------------------------------------------------------- 音频流
@@ -2307,13 +2393,40 @@ public final class Ui {
             return;
         }
         if (k.length() == 1 && Character.isDigit(k.charAt(0))) {
+            if (serverSetupOpen) {
+                if (serverSetupEditing) {
+                    if (serverSetupInput.length() < 32) serverSetupInput += k;
+                    host.invalidate(); traceState(); return;
+                }
+                int sd = k.charAt(0) - '0';
+                if (sd == 1) applyServerBase(OnlineApi.CLOUD_BASE, false);
+                else if (sd == 2) scanLanBase();
+                else if (sd == 3) {
+                    serverSetupEditing = true; serverSetupInput = ""; serverSetupMsg = "";
+                    host.invalidate(); traceState();
+                }
+                return;
+            }
             if (isLoading()) return;
             int d = k.charAt(0) - '0';
+            if ("settings".equals(cur) && d == 8) { openServerSetup(); return; }
             String p = d == 0 ? PAGES[9] : PAGES[d - 1];
             closeAllModals();
             shadowPending = false;
             navigate(p);
             host.invalidate(); traceState();
+            return;
+        }
+        if (serverSetupOpen) {
+            if ("ok".equals(k)) {
+                if (serverSetupEditing) commitServerInput();
+                else { okKey(); host.invalidate(); traceState(); }
+                return;
+            }
+            if ("back".equals(k)) { handleBack(); host.invalidate(); traceState(); return; }
+            if ("up".equals(k) || "down".equals(k) || "left".equals(k) || "right".equals(k)) {
+                nearest(k); traceState();
+            }
             return;
         }
         if ("t".equals(k)) {
@@ -2399,7 +2512,11 @@ public final class Ui {
 
     private void okKey() {
         if (loading) { return; }
-        if (loadFailed) { startCatalog(); return; }
+        if (loadFailed) {
+            Node e0 = nodeAt(foc);
+            if (e0 != null && "baseCloud".equals(e0.action)) api.clearBase();
+            startCatalog(); return;
+        }
         Node e = nodeAt(foc);
         if (e == null) return;
         boolean modal = anyModal();
@@ -2412,6 +2529,11 @@ public final class Ui {
     }
 
     private void handleBack() {
+        if (serverSetupOpen) {
+            if (serverSetupEditing) { serverSetupEditing = false; serverSetupMsg = ""; }
+            else serverSetupOpen = false;
+            return;
+        }
         if (voiceOpen) { closeVoice(); return; }
         if (menuOpen) { closeMenu(); return; }
         if (aiOpen) {
@@ -2516,6 +2638,10 @@ public final class Ui {
             case "listenPractice": show("practice"); break;
             case "listenHome": show("home"); break;
             case "llmTest": testLlm(); break;
+            case "baseCloud": applyServerBase(OnlineApi.CLOUD_BASE, false); break;
+            case "baseScan": scanLanBase(); break;
+            case "baseEdit": serverSetupEditing = true; serverSetupInput = ""; serverSetupMsg = ""; break;
+            case "baseClose": serverSetupOpen = false; break;
             case "pickSeg": {
                 int idx = parseInt(e.data, 0);
                 startAtSectionFromVideo(idx);

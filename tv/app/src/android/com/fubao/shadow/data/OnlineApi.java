@@ -34,15 +34,16 @@ import java.util.concurrent.Executors;
  */
 public final class OnlineApi {
     /**
-     * v1.4.0+：不再写死任何局域网 IP。默认空串 = 启动时通过 UDP 广播自动发现同网段的
-     * server/app.py（UDP 8766）；仅当广播不可用时才尝试历史地址 LEGACY_BASE。
-     * 也可通过 TV 设置页或 Intent extra "base_url" 手动指定。
+     * v1.4.1+：运行时只有云服务器与 Android TV，不再依赖任何本地电脑。
+     * 内置云端默认地址；启动顺序：手动保存地址 → UDP 8766 局域网发现 → 内置云端地址。
+     * 也可通过 TV 设置页（按 8）或 Intent extra "base_url" 手动指定。
      */
     public static final String DEFAULT_BASE = "";
-    public static final String LEGACY_BASE = "http://192.168.31.107:8765";
+    public static final String CLOUD_BASE = "http://152.136.109.23:8765";
     public static final int DISCOVERY_PORT = 8766;
     public static final String PREF = "shadow_prefs";
     public static final String KEY_BASE = "base_url";
+    public static final String KEY_SOURCE = "base_source";
 
     public interface Cb<T> { void ok(T v); void fail(String err); }
 
@@ -76,58 +77,111 @@ public final class OnlineApi {
 
     public OnlineApi(Context ctx) { this.ctx = ctx.getApplicationContext(); }
 
+    private static String norm(String b) {
+        if (b == null) return "";
+        String v = b.trim();
+        while (v.endsWith("/")) v = v.substring(0, v.length() - 1);
+        return v;
+    }
+
+    /** 当前有效服务地址：未手动设置时返回内置云端默认地址。 */
     public String base() {
         SharedPreferences sp = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE);
-        String b = sp.getString(KEY_BASE, DEFAULT_BASE);
-        if (b == null || b.trim().isEmpty()) b = DEFAULT_BASE;
-        b = b.trim();
-        while (b.endsWith("/")) b = b.substring(0, b.length() - 1);
-        return b;
+        String b = norm(sp.getString(KEY_BASE, DEFAULT_BASE));
+        return b.isEmpty() ? CLOUD_BASE : b;
+    }
+
+    /** 仅返回手动保存的地址（含局域网发现结果），未保存时为空。 */
+    public String savedBase() {
+        return norm(ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getString(KEY_BASE, DEFAULT_BASE));
+    }
+
+    /** 地址来源：manual（手动）/ lan（局域网发现）/ cloud（内置云端）。 */
+    public String baseSource() {
+        String s = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getString(KEY_SOURCE, "cloud");
+        return s == null || s.isEmpty() ? "cloud" : s;
     }
 
     public void setBase(String b) {
-        if (b == null || b.trim().isEmpty()) return;
-        String v = b.trim();
-        while (v.endsWith("/")) v = v.substring(0, v.length() - 1);
-        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putString(KEY_BASE, v).apply();
+        String v = norm(b);
+        if (v.isEmpty()) return;
+        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
+                .putString(KEY_BASE, v).putString(KEY_SOURCE, "manual").apply();
     }
 
-    /** 清除已保存地址，下一次 startup 完全走自动发现。 */
+    /** 清除已保存地址，恢复到内置云端默认地址并重新走自动发现。 */
     public void clearBase() {
-        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().remove(KEY_BASE).apply();
+        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
+                .remove(KEY_BASE).remove(KEY_SOURCE).apply();
+    }
+
+    /** 供设置页连通自测使用：校验候选地址的 /api/health。 */
+    public static boolean healthOk(String cand) {
+        String v = norm(cand);
+        if (v.isEmpty()) return false;
+        try {
+            String body = get(v + "/api/health", 1500, 2500);
+            return body != null && body.contains("\"ok\":true");
+        } catch (Exception ignored) { return false; }
     }
 
     /**
      * 确保 base() 指向可用的在线服务：
-     * 1) 已保存地址（手动设置或上次发现）健康检查通过 → 复用；
+     * 1) 已保存地址（手动设置或上次局域网发现）健康检查通过 → 复用；
      * 2) UDP 广播发现同网段 server/app.py（端口 8766）→ 验证 /api/health → 保存；
-     * 3) 兜底尝试历史地址 LEGACY_BASE；
-     * 全部失败返回明确错误，由界面提示启动服务 / 手动指定地址。
+     * 3) 内置云端地址 CLOUD_BASE → 验证 /api/health → 使用（无需电脑、无需 adb）；
+     * 全部失败返回明确错误，由界面提示检查服务器或按 8 配置地址。
      */
     public void ensureBase(final Cb<String> cb) {
         pool.execute(new Runnable() {
             @Override public void run() {
                 try {
-                    String saved = base();
+                    String saved = savedBase();
                     if (!saved.isEmpty() && healthOk(saved)) { postOk(cb, saved); return; }
-                    // 旧地址（换网段 / 电脑 IP 变化 / 服务未启动）已失效：立即清除，
-                    // 避免失败页继续显示打不开的旧 IP，也让下次重试从干净的自动发现开始。
+                    // 旧地址（换网段 / 服务迁移 / 服务未启动）已失效：立即清除，
+                    // 避免失败页继续显示打不开的旧地址，也让下次重试从干净的发现开始。
                     if (!saved.isEmpty()) clearBase();
                     String found = discoverSync();
-                    if (found != null) { setBase(found); postOk(cb, found); return; }
-                    if (healthOk(LEGACY_BASE)) { setBase(LEGACY_BASE); postOk(cb, LEGACY_BASE); return; }
-                    postFail(cb, "未找到局域网在线服务（UDP " + DISCOVERY_PORT + " 无应答）。"
-                            + "请在电脑运行 server/app.py，或确认电视与电脑在同一局域网");
+                    if (found != null) {
+                        setBase(found);
+                        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putString(KEY_SOURCE, "lan").apply();
+                        postOk(cb, found);
+                        return;
+                    }
+                    if (healthOk(CLOUD_BASE)) { postOk(cb, CLOUD_BASE); return; }
+                    postFail(cb, "云端服务 " + CLOUD_BASE + " 不可达，且 UDP " + DISCOVERY_PORT
+                            + " 无应答。请确认云服务器 shadowing-tv.service 已运行、TCP 8765 已放行，"
+                            + "或在设置页按 8 配置服务地址");
                 } catch (Exception e) { postFail(cb, msg(e)); }
             }
         });
     }
 
-    private static boolean healthOk(String cand) {
-        try {
-            String body = get(cand + "/api/health", 1500, 2500);
-            return body != null && body.contains("\"ok\":true");
-        } catch (Exception ignored) { return false; }
+    /** 设置页连通自测：异步校验任意候选地址，回调均在主线程。 */
+    public void checkBaseAsync(final String cand, final Cb<String> cb) {
+        pool.execute(new Runnable() {
+            @Override public void run() {
+                String v = norm(cand);
+                if (healthOk(v)) postOk(cb, v);
+                else postFail(cb, "无法连接 " + v + "（/api/health 校验失败）");
+            }
+        });
+    }
+
+    /** 设置页主动扫描局域网服务（UDP 8766），成功后保存为 lan 来源。 */
+    public void scanLanAsync(final Cb<String> cb) {
+        pool.execute(new Runnable() {
+            @Override public void run() {
+                try {
+                    String found = discoverSync();
+                    if (found != null && healthOk(found)) {
+                        setBase(found);
+                        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putString(KEY_SOURCE, "lan").apply();
+                        postOk(cb, found);
+                    } else postFail(cb, "局域网 UDP " + DISCOVERY_PORT + " 未发现可用的在线服务");
+                } catch (Exception e) { postFail(cb, msg(e)); }
+            }
+        });
     }
 
     private String discoverSync() {

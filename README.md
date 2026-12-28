@@ -71,11 +71,11 @@ Android TV (Java, custom Canvas UI, no WebView)      Online service (Python stdl
 # 1) Prepare data (see data/README.md; VIDEO_IDS can be a short list for a quick test)
 python3 tools/sync_parroto_corpus.py
 
-# 2) Start the online service (loads data/youtube_corpus.json instantly, no /tmp cache needed)
+# 2) Start the online service (loads bundled data/youtube_corpus.json instantly; works server + TV only)
 ./tools/start_server.sh
-# TV discovers the host automatically over UDP 8766 — no hardcoded IP.
-# Optional: LLM_BASE_URL / LLM_API_KEY / LLM_MODEL enables the AI tutor proxy.
-# For a different subnet: adb shell am start -n com.fubao.shadow/.MainActivity --es base_url http://<HOST_IP>:8765
+# TV connects in order: saved address -> UDP 8766 LAN discovery -> built-in cloud default.
+# On the TV, press 8 in Settings to switch cloud / scan LAN / enter a custom IPv4 — no Mac or adb needed.
+# Optional: LLM_BASE_URL / LLM_API_KEY / LLM_MODEL enables the AI tutor proxy; SIGHUP hot-reloads the audio map.
 
 # 3) Install the signed APK on an Android TV / emulator
 adb install -r tv/dist/shadowing-tv.apk
@@ -146,8 +146,8 @@ belong to their respective creators and platforms; this project does not redistr
 **快速启动**
 
 ```bash
-./tools/start_server.sh                   # 一键启动在线服务（免缓存，UDP 8766 自动发现）
-adb install -r tv/dist/shadowing-tv.apk   # 电视与电脑同网段即可自动连接，无需手填 IP
+./tools/start_server.sh                   # 一键启动在线服务（随包语料，UDP 8766 + 内置云端地址）
+adb install -r tv/dist/shadowing-tv.apk   # 电视开机自动连云端；设置页按 8 可切换/自定义服务地址
 (cd tv && ./tools/run_unit_tests.sh)      # 49 项单元测试
 ```
 
