@@ -160,9 +160,9 @@ shadowing_tv/
 ## 6. 快速开始
 
 ```bash
-# 1) 启动在线数据服务（后台预热 32 个视频；缓存命中约数秒就绪）
+# 1) 一键启动在线数据服务（直接加载 data/youtube_corpus.json，秒级就绪；UDP 8766 自动发现）
 cd shadowing_tv
-python3 server/app.py --port 8765 --cache /tmp/shadowing_online_cache_fresh
+./tools/start_server.sh
 #    可选：接入真实 OpenAI 兼容 LLM（Key 只放服务端环境）
 #    LLM_BASE_URL=https://api.openai.com/v1 LLM_API_KEY=sk-... LLM_MODEL=gpt-4o-mini \
 #      python3 server/app.py --port 8765 --cache /tmp/shadowing_online_cache_fresh
@@ -187,7 +187,7 @@ python3 tools/verify_llm_fallback.py   # → build/e2e/llm_fallback_report.json�
 adb -s <TV_IP>:5555 install -r dist/shadowing-tv.apk
 ```
 
-Android 层默认在线服务地址 `http://<HOST_IP>:8765`（`OnlineApi.DEFAULT_BASE`）。
+在线服务地址不再写死 IP：`OnlineApi.DEFAULT_BASE = ""`，启动时通过 UDP 广播 `PSTV_DISCOVER`（端口 8766）自动发现同网段 `server/app.py`，并校验 `/api/health` 后缓存。若电视与电脑跨网段，可用 `adb shell am start -n com.fubao.shadow/.MainActivity --es base_url http://<HOST_IP>:8765` 显式指定（`--es base_url auto` 恢复自动发现）。
 
 ## 7. 遥控器 / 语音操作速查
 

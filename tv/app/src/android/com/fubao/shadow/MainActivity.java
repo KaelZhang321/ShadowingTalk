@@ -47,6 +47,7 @@ public final class MainActivity extends Activity implements Ui.Host {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         hideSystemBars();
         api = new OnlineApi(this);
+        applyBaseOverride(getIntent());
         thumbs = new ThumbLoader();
         ui = new Ui(this, api, thumbs);
         view = new ShadowView(this, ui);
@@ -220,8 +221,19 @@ public final class MainActivity extends Activity implements Ui.Host {
         handleIntent(intent);
     }
 
+    /** 支持 adb / 启动器显式指定服务地址：--es base_url http://<HOST_IP>:8765（"auto" 清除并重走发现）。 */
+    private void applyBaseOverride(Intent intent) {
+        if (intent == null || api == null) return;
+        String b = intent.getStringExtra("base_url");
+        if (b == null) return;
+        if ("auto".equalsIgnoreCase(b.trim())) api.clearBase();
+        else api.setBase(b);
+        Log.i(TAG, "EVT {\"base_override\":\"" + api.base().replace("\"", "") + "\"}");
+    }
+
     private void handleIntent(Intent intent) {
         if (intent == null || ui == null) return;
+        applyBaseOverride(intent);
         String action = intent.getAction();
         if (Intent.ACTION_VIEW.equals(action) && intent.getData() != null) {
             Log.i(TAG, "EVT {\"intent\":\"view\",\"uri\":\"" + ui.esc(intent.getData().toString()) + "\"}");

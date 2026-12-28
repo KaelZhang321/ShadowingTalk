@@ -371,18 +371,19 @@ public final class Pages {
         if (ui.loadFailed) {
             float cx = 960;
             k.textC("无法连接在线数据服务", cx, 360, 42, Theme.INK, true);
-            k.textC("GET " + ui.api.base() + "/api/catalog", cx, 422, 22, Theme.MUTED, false);
+            String target = ui.api.base().isEmpty() ? "自动发现（UDP 8766）" : ui.api.base();
+            k.textC("GET " + target + "/api/catalog", cx, 422, 22, Theme.MUTED, false);
             k.textEll("错误：" + ui.loadErr, cx - 700, 466, 21, Theme.RED, false, 1400);
             boolean prev = regEnabled;
             regEnabled = true;
             float bx = cx - 140, by = 520;
-            int i = reg("retry", "", "重试连接", "", bx, by, 280, 60, 16, Node.SCROLL_NONE);
+            int i = reg("retry", "", "重新扫描并重试", "", bx, by, 280, 60, 16, Node.SCROLL_NONE);
             k.buttonBg(bx, by, 280, 60, true, false, 16);
-            k.textC("重试连接", cx, by + 30, 22, Theme.DARK_INK, true);
+            k.textC("重新扫描并重试", cx, by + 30, 22, Theme.DARK_INK, true);
             focusIf(i, bx, by, 280, 60, 16);
             regEnabled = prev;
-            k.textC("请确认电视与运行在线服务的电脑在同一局域网，且服务已启动（默认端口 8765）", cx, 640, 19, Theme.MUTED, false);
-            k.textC("按 9 可切到「学习记录」；按 0 可查看「设置与诊断」中的服务地址", cx, 680, 18, Theme.MUTED, false);
+            k.textC("已自动扫描局域网在线服务（UDP 8766）；请确认电脑已运行 server/app.py 且与电视在同一局域网", cx, 640, 19, Theme.MUTED, false);
+            k.textC("跨网段可 adb 启动 --es base_url http://<电脑IP>:8765 指定 · 按 9 学习记录 / 0 设置与诊断", cx, 680, 18, Theme.MUTED, false);
         } else {
             float cx = 960;
             spinner(cx, 420, 34, Theme.ORANGE);

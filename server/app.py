@@ -119,6 +119,29 @@ def log(*a):
     print(time.strftime('[%H:%M:%S]'), *a, flush=True)
 
 
+def lan_ips():
+    """返回本机局域网 IPv4（供健康检查与手动配置服务地址时参考）。"""
+    import socket
+    out = []
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(('8.8.8.8', 80))
+        ip = s.getsockname()[0]
+        s.close()
+        if ip and not ip.startswith('127.') and not ip.startswith('198.18.'):
+            out.append(ip)
+    except Exception:
+        pass
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = info[4][0]
+            if ip and not ip.startswith('127.') and not ip.startswith('198.18.') and ip not in out:
+                out.append(ip)
+    except Exception:
+        pass
+    return out
+
+
 CORPUS_JSON = os.path.join(TV_ROOT, 'data', 'youtube_corpus.json')
 _CORPUS_FALLBACK = None
 
@@ -136,10 +159,65 @@ def corpus_fallback(vid):
     return _CORPUS_FALLBACK.get(vid)
 
 
+def load_prebuilt_corpus():
+    """v1.4.0+：直接加载 data/youtube_corpus.json（764 门已装配语料），秒级就绪，
+    不依赖 /tmp 字幕缓存，也不必启动时向 YouTube 重抓全部字幕；音频仍在播放时按需在线取流。
+    """
+    try:
+        with open(CORPUS_JSON, 'r', encoding='utf-8') as f:
+            data = json.load(f)
+        videos = {v['id']: v for v in data.get('videos', []) if v.get('id') in VIDEO_IDS}
+        if len(videos) < len(VIDEO_IDS) * 0.9:
+            return False
+        STATE['videos'] = videos
+        STATE['errors'].clear()
+        STATE['corpusMode'] = 'prebuilt'
+        STATE['building'] = False
+        STATE['ready'].set()
+        log('预装配语料已加载：%d / %d（免字幕缓存，音频按需在线解析）' % (len(videos), len(VIDEO_IDS)))
+        return True
+    except Exception as e:  # noqa
+        log('预装配语料加载失败，回退在线抓取：', e)
+        return False
+
+
+# ---------------------------------------------------------------- 局域网服务发现
+
+DISCOVERY_PORT = 8766
+DISCOVERY_MAGIC = b'PSTV_DISCOVER'
+
+def start_discovery(port=DISCOVERY_PORT, http_port=8765):
+    """UDP 广播应答：电视端在不知道电脑 IP 时发 PSTV_DISCOVER，本服务回 PSTV_HERE|version|http_port。"""
+    import socket
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+    try:
+        sock.bind(('0.0.0.0', port))
+    except Exception as e:  # noqa
+        log('UDP 服务发现绑定失败（不影响 HTTP 服务）：', e)
+        return
+
+    def loop():
+        while True:
+            try:
+                data, addr = sock.recvfrom(256)
+                if DISCOVERY_MAGIC in data:
+                    reply = ('PSTV_HERE|%s|%d' % (SERVER_VERSION, http_port)).encode('ascii')
+                    sock.sendto(reply, addr)
+            except Exception:
+                break
+
+    threading.Thread(target=loop, daemon=True).start()
+    log('局域网服务发现已启用：UDP %d（PSTV_DISCOVER → PSTV_HERE）' % port)
+
+
 # ---------------------------------------------------------------- 在线抓取与装配
 
 def warm_up(cache_dir):
-    """后台线程：yt-dlp 在线抓字幕/元数据 → 逐视频装配（与 fetch_youtube_corpus.py 同流水线）。"""
+    """后台线程：优先加载预装配语料；否则 yt-dlp 在线抓字幕/元数据 → 逐视频装配。"""
+    if load_prebuilt_corpus():
+        return
     os.makedirs(cache_dir, exist_ok=True)
     try:
         missing = []
@@ -439,6 +517,9 @@ class Handler(BaseHTTPRequestHandler):
                     'building': STATE['building'], 'videosReady': len(STATE['videos']), 'videosTotal': len(VIDEO_IDS),
                     'errors': STATE['errors'], 'uptimeSec': int(time.time() - STATE['started_at']),
                     'serverTime': datetime.now(TZ_CN).isoformat(timespec='seconds'),
+                    'discoveryPort': DISCOVERY_PORT,
+                    'corpusMode': STATE.get('corpusMode', 'online'),
+                    'lanIps': lan_ips(),
                     'llm': llm_status(),
                 })
             elif path == '/api/catalog':
@@ -571,6 +652,7 @@ def main():
     ap.add_argument('--host', default='0.0.0.0')
     ap.add_argument('--port', type=int, default=8765)
     ap.add_argument('--cache', default='/tmp/shadowing_online_cache')
+    ap.add_argument('--discovery-port', type=int, default=DISCOVERY_PORT, help='UDP 服务发现端口（默认 8766）')
     ap.add_argument('--no-warm', action='store_true', help='不预热（仅供离线调试）')
     ap.add_argument('--llm-base', default=None, help='OpenAI 兼容 API 基址（默认取环境变量 LLM_BASE_URL）')
     ap.add_argument('--llm-key', default=None, help='LLM API Key（默认取环境变量 LLM_API_KEY；不写日志）')
@@ -584,10 +666,11 @@ def main():
         STATE['building'] = False; STATE['ready'].set()
     else:
         threading.Thread(target=warm_up, args=(args.cache,), daemon=True).start()
+    start_discovery(args.discovery_port, args.port)
     srv = ThreadingHTTPServer((args.host, args.port), Handler)
     srv.daemon_threads = True
-    log('shadowing-online v%s listening on http://%s:%d (cache=%s, llm=%s model=%s)' % (
-        SERVER_VERSION, args.host, args.port, args.cache,
+    log('shadowing-online v%s listening on http://%s:%d (cache=%s, lan=%s, llm=%s model=%s)' % (
+        SERVER_VERSION, args.host, args.port, args.cache, ','.join(lan_ips()),
         'configured' if (LLM['base'] and LLM['key']) else 'not-configured', LLM['model']))
     try:
         srv.serve_forever()

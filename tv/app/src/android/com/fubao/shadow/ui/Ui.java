@@ -243,6 +243,18 @@ public final class Ui {
     public void startCatalog() {
         loading = true; loadFailed = false; loadErr = ""; busyMsg = null;
         final long t0 = now();
+        host.invalidate(); traceState();
+        // v1.4.0+：先自动发现同网段在线服务（UDP 8766），不再依赖写死的局域网 IP
+        api.ensureBase(new OnlineApi.Cb<String>() {
+            @Override public void ok(String base) { fetchCatalogNow(t0); }
+            @Override public void fail(String err) {
+                corpusMs = now() - t0; loading = false; loadFailed = true; loadErr = err; lastNetErr = err;
+                host.invalidate(); traceState();
+            }
+        });
+    }
+
+    private void fetchCatalogNow(final long t0) {
         api.fetchCatalog(new OnlineApi.Cb<Model.Corpus>() {
             @Override public void ok(Model.Corpus c) {
                 corpus = c; corpusMs = now() - t0; loading = false; loadFailed = false; onlineCatalogAt = now();

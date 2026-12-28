@@ -193,10 +193,9 @@
 <span class="k">python3</span> tools/sync_parroto_corpus.py
 
 <span class="c"># 2) Start the online service</span>
-<span class="k">python3</span> server/app.py --host 0.0.0.0 --port 8765 \
-  --cache /tmp/shadowing_cache
+<span class="k">./tools/start_server.sh</span>   <span class="c"># prebuilt corpus · auto-discovered by TV over UDP 8766</span>
 
-<span class="c"># 3) Install the signed APK &amp; set the host in TV Settings</span>
+<span class="c"># 3) Install the signed APK (same LAN → connects automatically)</span>
 adb install -r tv/dist/shadowing-tv.apk
 
 <span class="c"># Tests: 49 JUnit unit tests</span>

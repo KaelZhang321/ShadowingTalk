@@ -12,9 +12,18 @@ import com.fubao.shadow.core.Model;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
 import java.net.HttpURLConnection;
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.net.NetworkInterface;
+import java.net.SocketException;
+import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.Enumeration;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -24,7 +33,14 @@ import java.util.concurrent.Executors;
  * 客户端不保存任何视频、字幕或音频文件（仅内存缓存）。
  */
 public final class OnlineApi {
-    public static final String DEFAULT_BASE = "http://192.168.31.107:8765";
+    /**
+     * v1.4.0+：不再写死任何局域网 IP。默认空串 = 启动时通过 UDP 广播自动发现同网段的
+     * server/app.py（UDP 8766）；仅当广播不可用时才尝试历史地址 LEGACY_BASE。
+     * 也可通过 TV 设置页或 Intent extra "base_url" 手动指定。
+     */
+    public static final String DEFAULT_BASE = "";
+    public static final String LEGACY_BASE = "http://192.168.31.107:8765";
+    public static final int DISCOVERY_PORT = 8766;
     public static final String PREF = "shadow_prefs";
     public static final String KEY_BASE = "base_url";
 
@@ -71,7 +87,125 @@ public final class OnlineApi {
 
     public void setBase(String b) {
         if (b == null || b.trim().isEmpty()) return;
-        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putString(KEY_BASE, b.trim()).apply();
+        String v = b.trim();
+        while (v.endsWith("/")) v = v.substring(0, v.length() - 1);
+        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putString(KEY_BASE, v).apply();
+    }
+
+    /** 清除已保存地址，下一次 startup 完全走自动发现。 */
+    public void clearBase() {
+        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().remove(KEY_BASE).apply();
+    }
+
+    /**
+     * 确保 base() 指向可用的在线服务：
+     * 1) 已保存地址（手动设置或上次发现）健康检查通过 → 复用；
+     * 2) UDP 广播发现同网段 server/app.py（端口 8766）→ 验证 /api/health → 保存；
+     * 3) 兜底尝试历史地址 LEGACY_BASE；
+     * 全部失败返回明确错误，由界面提示启动服务 / 手动指定地址。
+     */
+    public void ensureBase(final Cb<String> cb) {
+        pool.execute(new Runnable() {
+            @Override public void run() {
+                try {
+                    String saved = base();
+                    if (!saved.isEmpty() && healthOk(saved)) { postOk(cb, saved); return; }
+                    String found = discoverSync();
+                    if (found != null) { setBase(found); postOk(cb, found); return; }
+                    if (healthOk(LEGACY_BASE)) { setBase(LEGACY_BASE); postOk(cb, LEGACY_BASE); return; }
+                    postFail(cb, "未找到局域网在线服务（UDP " + DISCOVERY_PORT + " 无应答）。"
+                            + "请在电脑运行 server/app.py，或确认电视与电脑在同一局域网");
+                } catch (Exception e) { postFail(cb, msg(e)); }
+            }
+        });
+    }
+
+    private static boolean healthOk(String cand) {
+        try {
+            String body = get(cand + "/api/health", 1500, 2500);
+            return body != null && body.contains("\"ok\":true");
+        } catch (Exception ignored) { return false; }
+    }
+
+    private String discoverSync() {
+        DatagramSocket s = null;
+        try {
+            s = new DatagramSocket();
+            s.setBroadcast(true);
+            s.setSoTimeout(320);
+            byte[] req = "PSTV_DISCOVER".getBytes(StandardCharsets.US_ASCII);
+            LinkedHashSet<InetAddress> targets = new LinkedHashSet<InetAddress>();
+            targets.add(InetAddress.getByName("255.255.255.255"));
+            try {
+                Enumeration<NetworkInterface> nis = NetworkInterface.getNetworkInterfaces();
+                while (nis != null && nis.hasMoreElements()) {
+                    NetworkInterface ni = nis.nextElement();
+                    if (!ni.isUp() || ni.isLoopback() || ni.isVirtual()) continue;
+                    Enumeration<InetAddress> addrs = ni.getInetAddresses();
+                    while (addrs.hasMoreElements()) {
+                        InetAddress ia = addrs.nextElement();
+                        if (!(ia instanceof Inet4Address)) continue;
+                        byte[] ip = ia.getAddress();
+                        byte[] mask = netmaskOf(ni, ia);
+                        if (mask == null) continue;
+                        byte[] bc = new byte[4];
+                        for (int i = 0; i < 4; i++) bc[i] = (byte) ((ip[i] & mask[i]) | (~mask[i] & 0xFF));
+                        InetAddress bcast = InetAddress.getByAddress(bc);
+                        if (!bcast.isAnyLocalAddress() && !bcast.equals(ia)) targets.add(bcast);
+                    }
+                }
+            } catch (Exception ignored) { }
+            LinkedHashSet<String> found = new LinkedHashSet<String>();
+            for (int round = 0; round < 2; round++) {
+                for (InetAddress t : targets) {
+                    try { s.send(new DatagramPacket(req, req.length, t, DISCOVERY_PORT)); }
+                    catch (Exception ignored) { }
+                }
+                long end = System.currentTimeMillis() + 1200;
+                while (System.currentTimeMillis() < end) {
+                    try {
+                        byte[] buf = new byte[256];
+                        DatagramPacket r = new DatagramPacket(buf, buf.length);
+                        s.receive(r);
+                        String m = new String(r.getData(), r.getOffset(), r.getLength(), StandardCharsets.UTF_8);
+                        if (m.startsWith("PSTV_HERE|")) {
+                            String[] p = m.split("\\|");
+                            int port = 8765;
+                            if (p.length > 2) { try { port = Integer.parseInt(p[2].trim()); } catch (Exception ignored) { } }
+                            found.add("http://" + r.getAddress().getHostAddress() + ":" + port);
+                        }
+                    } catch (SocketTimeoutException ignored) { break; }
+                    catch (Exception ignored) { }
+                }
+                if (!found.isEmpty()) break;
+            }
+            for (String cand : found) {
+                if (healthOk(cand)) return cand;
+            }
+            return null;
+        } catch (Exception ignored) {
+            return null;
+        } finally {
+            if (s != null) s.close();
+        }
+    }
+
+    private static byte[] netmaskOf(NetworkInterface ni, InetAddress addr) {
+        try {
+            for (java.net.InterfaceAddress ia : ni.getInterfaceAddresses()) {
+                if (ia.getAddress() != null && ia.getAddress().equals(addr)) {
+                    int len = ia.getNetworkPrefixLength();
+                    if (len < 0 || len > 32) return null;
+                    byte[] m = new byte[4];
+                    for (int i = 0; i < 4; i++) {
+                        int bits = Math.max(0, Math.min(8, len - i * 8));
+                        m[i] = (byte) (0xFF << (8 - bits) & 0xFF);
+                    }
+                    return m;
+                }
+            }
+        } catch (Exception ignored) { }
+        return null;
     }
 
     public void shutdown() { pool.shutdownNow(); }
@@ -214,6 +348,7 @@ public final class OnlineApi {
     }
 
     private static String request(String url, String method, String jsonBody, int connectMs, int readMs) throws IOException {
+        if (url == null || url.startsWith("/")) throw new IOException("服务地址未确定，正在自动发现局域网服务");
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
         c.setConnectTimeout(connectMs);
         c.setReadTimeout(readMs);
