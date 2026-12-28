@@ -92,7 +92,7 @@ struct GuideView: View {
             }
             .padding(26)
         }
-        .background(Theme.surface2)
+        .background(Color.clear)
     }
 
     private func modeIntroCard(title: String, color: Color, lines: [String]) -> some View {

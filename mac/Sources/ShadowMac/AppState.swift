@@ -22,29 +22,29 @@ enum SidebarItem: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .home: return "首页"
-        case .shelf: return "在线语料册"
+        case .shelf: return "学习"
         case .practice: return "跟读工作台"
-        case .review: return "明日复习"
-        case .phrases: return "短语库"
-        case .words: return "生词与词库"
-        case .lessons: return "精讲库"
-        case .stats: return "学习成长"
-        case .guide: return "练习指南"
-        case .settings: return "设置与诊断"
+        case .review: return "复习"
+        case .phrases: return "短语"
+        case .words: return "单词"
+        case .lessons: return "精讲"
+        case .stats: return "成长"
+        case .guide: return "怎么学"
+        case .settings: return "设置"
         }
     }
     var icon: String {
         switch self {
-        case .home: return "house.fill"
-        case .shelf: return "square.grid.2x2.fill"
-        case .practice: return "waveform.circle.fill"
-        case .review: return "calendar.badge.clock"
-        case .phrases: return "text.quote"
-        case .words: return "text.book.closed.fill"
-        case .lessons: return "sparkles.rectangle.stack.fill"
+        case .home: return "house"
+        case .shelf: return "books.vertical"
+        case .practice: return "play.circle"
+        case .review: return "text.book.closed"
+        case .phrases: return "book.closed"
+        case .words: return "character.book.closed"
+        case .lessons: return "person.2.wave.2"
         case .stats: return "chart.line.uptrend.xyaxis"
-        case .guide: return "map.fill"
-        case .settings: return "gearshape.fill"
+        case .guide: return "lightbulb"
+        case .settings: return "gearshape"
         }
     }
 }

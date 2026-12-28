@@ -1,149 +1,132 @@
 import SwiftUI
 import ShadowCore
 
-/// 参考 PlayerAbTimeline：上排「本轮循环进度」，下排 A–B 双圆点区间滑块 + 操作按钮。
+/// 嵌入舞台毛玻璃控制条的进度轨道（参考 player_video_panel 底部细进度条 + 绿色圆点手柄）
+struct StageScrubBar: View {
+    @ObservedObject var session: PracticeSession
+    @ObservedObject var player: SegmentPlayer
+    @State private var localDragMs: Int?
+
+    private var minMs: Int { session.timelineMinMs }
+    private var maxMs: Int { max(minMs + 500, session.timelineMaxMs) }
+
+    var body: some View {
+        let displayMs = localDragMs ?? Int(player.currentAbsMs)
+        let clamped = min(maxMs, max(minMs, displayMs))
+        let frac = Double(clamped - minMs) / Double(maxMs - minMs)
+
+        HStack(spacing: 10) {
+            Text(timeLabel(max(minMs, min(maxMs, displayMs))))
+                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                .foregroundStyle(Color(hex: 0x475569))
+                .frame(width: 42, alignment: .leading)
+
+            GeometryReader { geo in
+                let w = geo.size.width
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color(hex: 0xCBD5E1).opacity(0.8)).frame(height: 5)
+                    Capsule().fill(Theme.brandGreen).frame(width: max(5, CGFloat(frac) * w), height: 5)
+                    Circle().fill(Theme.brandGreen)
+                        .frame(width: 13, height: 13)
+                        .shadow(color: Color.black.opacity(0.18), radius: 2, y: 1)
+                        .offset(x: min(max(0, CGFloat(frac) * w - 6.5), max(0, w - 13)))
+                }
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle().inset(by: -10))
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { v in
+                            let r = min(1, max(0, Double(v.location.x / max(1, w))))
+                            let target = minMs + Int(Double(maxMs - minMs) * r)
+                            localDragMs = target
+                            session.scrubTimeline(toMs: target)
+                        }
+                        .onEnded { _ in localDragMs = nil }
+                )
+            }
+            .frame(height: 20)
+
+            Text(Fmt.fmtMs(maxMs))
+                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                .foregroundStyle(Color(hex: 0x475569))
+                .frame(width: 44, alignment: .trailing)
+        }
+    }
+
+    private func timeLabel(_ absMs: Int) -> String {
+        // 时间轴显示小节内相对位置（对齐参考 00:00 起），若区间从 0 开始即原时间
+        if minMs > 0 {
+            let rel = max(0, absMs - minMs) / 1000
+            return String(format: "%d:%02d", rel / 60, rel % 60)
+        }
+        return Fmt.fmtMs(absMs)
+    }
+}
+
+/// 嵌入控制条的 AB 循环状态行（参考 ab-loop.jpg：本轮 m:ss.d 进度条 + 全片 A … — B …）
+struct StageABRows: View {
+    @ObservedObject var session: PracticeSession
+    @ObservedObject var player: SegmentPlayer
+
+    var body: some View {
+        if let a = session.abA, let b = session.abB, b > a {
+            VStack(spacing: 5) {
+                HStack(spacing: 8) {
+                    let elapsed = min(Double(b - a), max(0, player.currentAbsMs - Double(a)))
+                    Text("本轮 \(Fmt.fmtTenths(Int(elapsed)))")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Theme.brandGreenDark)
+                    ProgressView(value: elapsed, total: Double(b - a))
+                        .tint(Theme.brandGreen)
+                        .frame(height: 4)
+                    Text(Fmt.fmtTenths(b - a))
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(Color(hex: 0x475569))
+                    Text("第 \(player.loopIteration + 1) 轮")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(Theme.textSecondary)
+                }
+                HStack(spacing: 5) {
+                    Text("全片 A \(Fmt.fmtTenths(a)) — B \(Fmt.fmtTenths(b))")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Theme.textSecondary)
+                    if session.abLoopOn {
+                        Image(systemName: "repeat")
+                            .font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.brandGreen)
+                    }
+                    Button {
+                        session.clearABRange()
+                    } label: {
+                        Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.textSecondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help("清除 AB 区间")
+                }
+                .frame(maxWidth: .infinity, alignment: .center)
+            }
+        }
+    }
+}
+
+/// 兼容独立使用场景的紧凑 AB 控制面板（供需要完整面板时调用）
 struct ABTimelineBar: View {
     @ObservedObject var session: PracticeSession
     @ObservedObject var player: SegmentPlayer
 
-    @State private var draggingA: Int?
-    @State private var draggingB: Int?
-
-    private var minMs: Int { session.timelineMinMs }
-    private var maxMs: Int { max(minMs + 500, session.timelineMaxMs) }
-    private var spanMs: Double { Double(maxMs - minMs) }
-
-    private var effectiveA: Int { draggingA ?? session.abA ?? session.curSentence?.startMs ?? minMs }
-    private var effectiveB: Int { draggingB ?? session.abB ?? session.curSentence?.endMs ?? maxMs }
-
-    private func xPos(_ ms: Int, width: CGFloat) -> CGFloat {
-        let r = min(1, max(0, Double(ms - minMs) / spanMs))
-        return CGFloat(r) * width
-    }
-    private func msAtX(_ x: CGFloat, width: CGFloat) -> Int {
-        let r = Double(min(1, max(0, x / max(1, width))))
-        return minMs + Int((r * spanMs).rounded())
-    }
-
     var body: some View {
         VStack(spacing: 8) {
-            // 本轮循环进度（AB 开启）或当前小节位置
-            HStack(spacing: 10) {
-                if session.abLoopOn, let a = session.abA, let b = session.abB, b > a {
-                    let elapsed = Int(min(Double(b - a), max(0.0, player.currentAbsMs - Double(a))))
-                    Text("本轮 \(Fmt.fmtTenths(elapsed))")
-                        .font(.caption.monospacedDigit()).foregroundStyle(Theme.orangeDeep)
-                    ProgressView(value: Double(elapsed), total: Double(b - a)).tint(Theme.orange)
-                    Text("\(Fmt.fmtTenths(b - a)) · 第 \(player.loopIteration + 1) 轮")
-                        .font(.caption.monospacedDigit()).foregroundStyle(Theme.orangeDeep)
-                } else {
-                    let pos = Int(player.currentAbsMs)
-                    Text("小节进度 \(Fmt.fmtTenths(max(0, pos - minMs))) / \(Fmt.fmtTenths(maxMs - minMs))")
-                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                    Text("点击下方时间轴可拖动定位 · 靠近 A/B 圆点拖动可微调区间")
-                        .font(.caption2).foregroundStyle(.tertiary)
-                }
-                Spacer()
-            }
-
-            // 主可点击/可拖动时间轴（无 AB 或位置定位共用）
-            GeometryReader { geo in
-                let w = geo.size.width
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Color.primary.opacity(0.10)).frame(height: 8)
-                    // 当前句高亮底色
-                    if let s = session.curSentence {
-                        let cx0 = xPos(s.startMs, width: w)
-                        let cx1 = max(cx0 + 3, xPos(s.endMs, width: w))
-                        Capsule().fill(Theme.teal.opacity(0.24))
-                            .frame(width: cx1 - cx0, height: 10)
-                            .offset(x: cx0)
-                    }
-                    // AB 激活区间
-                    if session.abA != nil || draggingA != nil {
-                        let ax0 = xPos(effectiveA, width: w)
-                        let ax1 = max(ax0 + 4, xPos(effectiveB, width: w))
-                        Capsule().fill(Theme.orange.opacity(session.abLoopOn ? 0.85 : 0.45))
-                            .frame(width: ax1 - ax0, height: 10)
-                            .offset(x: ax0)
-                    }
-                    // 播放头游标
-                    let px = xPos(Int(player.currentAbsMs), width: w)
-                    RoundedRectangle(cornerRadius: 2).fill(Theme.orangeDeep)
-                        .frame(width: 3, height: 22)
-                        .offset(x: min(max(0, px - 1.5), w - 3))
-
-                    if session.abA != nil || draggingA != nil {
-                        rangeHandle(label: "A", color: Theme.orangeDeep, x: xPos(effectiveA, width: w))
-                    }
-                    if session.abB != nil || draggingB != nil {
-                        rangeHandle(label: "B", color: Theme.orangeDeep, x: xPos(effectiveB, width: w))
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .contentShape(Rectangle())
-                .gesture(
-                    DragGesture(minimumDistance: 0)
-                        .onChanged { value in
-                            let hitMs = msAtX(value.location.x, width: w)
-                            // 接近已有 A/B 手柄时优先拖手柄，否则拖动播放位置
-                            let hasRange = session.abA != nil || draggingA != nil
-                            if hasRange {
-                                let dA = abs(hitMs - effectiveA)
-                                let dB = abs(hitMs - effectiveB)
-                                let tol = max(120, Int(spanMs * 0.05))
-                                if dA <= tol && dA <= dB {
-                                    draggingA = max(minMs, min(hitMs, effectiveB - 200))
-                                    return
-                                } else if dB <= tol && dB < dA {
-                                    draggingB = min(maxMs, max(hitMs, effectiveA + 200))
-                                    return
-                                }
-                            }
-                            session.scrubTimeline(toMs: hitMs)
-                        }
-                        .onEnded { value in
-                            let endA = draggingA ?? session.abA
-                            let endB = draggingB ?? session.abB
-                            if draggingA != nil || draggingB != nil, let a = endA, let b = endB {
-                                session.updateABRange(a: a, b: b)
-                            }
-                            draggingA = nil; draggingB = nil
-                            _ = value
-                        }
-                )
-            }
-            .frame(height: 28)
-
-            HStack(spacing: 10) {
-                Text("全片 A \(Fmt.fmtTenths(effectiveA)) — B \(Fmt.fmtTenths(effectiveB))")
-                    .font(.caption.monospacedDigit()).foregroundStyle(session.abLoopOn ? Theme.orangeDeep : .secondary)
-                Button("设 A") { session.markPlayheadAsA() }.buttonStyle(.bordered).controlSize(.small).help("快捷键 [")
-                Button("设 B") { session.markPlayheadAsB() }.buttonStyle(.bordered).controlSize(.small).help("快捷键 ]")
-                Button(session.abLoopOn ? "退出 AB 循环 (A)" : "开启 AB 循环 (A)") {
-                    session.toggleABLoop()
-                }.buttonStyle(.borderedProminent).tint(session.abLoopOn ? Theme.teal : Theme.orange).controlSize(.small)
-
-                Toggle("单句循环", isOn: Binding(get: { session.loopCurrentSentence }, set: { v in
-                    session.loopCurrentSentence = v
-                    session.player.stopRepeat()
-                    if session.abLoopOn { session.stopABLoop() }
-                    if v { session.playFreeCurrent() }
-                })).toggleStyle(.checkbox).font(.caption)
+            StageABRows(session: session, player: player)
+            StageScrubBar(session: session, player: player)
+            HStack(spacing: 8) {
+                Button("设 A") { session.markPlayheadAsA() }.toyOutline(fontSize: 12)
+                Button("设 B") { session.markPlayheadAsB() }.toyOutline(fontSize: 12)
+                Button(session.abLoopOn ? "退出 AB 循环" : "开启 AB 循环") { session.toggleABLoop() }
+                    .toyPrimary(fontSize: 12)
                 Spacer()
             }
         }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 11).fill(Theme.surface))
-        .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(Theme.stroke))
-    }
-
-    private func rangeHandle(label: String, color: Color, x: CGFloat) -> some View {
-        ZStack {
-            Circle().fill(color).frame(width: 18, height: 18)
-            Text(label).font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
-        }
-        .offset(x: x - 9, y: 5)
-        .allowsHitTesting(false)
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.white))
+        .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(Theme.borderGray))
     }
 }

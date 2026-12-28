@@ -2,7 +2,7 @@
 
 [![Latest Release](https://img.shields.io/github/v/release/KaelZhang321/shadowing-tv?label=release)](https://github.com/KaelZhang321/shadowing-tv/releases/latest) [![Downloads](https://img.shields.io/github/downloads/KaelZhang321/shadowing-tv/total)](https://github.com/KaelZhang321/shadowing-tv/releases)
 
-[English](README.md) | [简体中文](#简体中文) · [Project Site](https://KaelZhang321.github.io/shadowing-tv/) · [Latest Release / 下载 APK](https://github.com/KaelZhang321/shadowing-tv/releases/latest) · [APK (raw)](tv/dist/shadowing-tv.apk) · **Mac 原生版 v1.1.0**：[mac/README.md](mac/README.md)（[DMG 下载](https://github.com/KaelZhang321/shadowing-tv/releases/download/mac-v1.1.0/ParrotShadowingMac-v1.1.0-macOS-arm64.dmg) · [zip 下载](https://github.com/KaelZhang321/shadowing-tv/releases/download/mac-v1.1.0/ParrotShadowingMac-v1.1.0-macOS-arm64.zip)）
+[English](README.md) | [简体中文](#简体中文) · [Project Site](https://KaelZhang321.github.io/shadowing-tv/) · [Latest Release / 下载 APK](https://github.com/KaelZhang321/shadowing-tv/releases/latest) · [APK (raw)](tv/dist/shadowing-tv.apk) · **Mac 原生版 v1.2.0**：[mac/README.md](mac/README.md)（[DMG 下载](https://github.com/KaelZhang321/shadowing-tv/releases/download/mac-v1.2.0/ParrotShadowingMac-v1.2.0-macOS-arm64.dmg) · [zip 下载](https://github.com/KaelZhang321/shadowing-tv/releases/download/mac-v1.2.0/ParrotShadowingMac-v1.2.0-macOS-arm64.zip)）
 
 A native **Android TV** shadowing (repeat-after-speech) English learning app with a companion
 online corpus service. Built for the 10-foot living-room experience: remote-control navigation,
@@ -157,6 +157,6 @@ adb install -r tv/dist/shadowing-tv.apk   # 电视开机自动连云端；设置
 
 ### Mac 原生桌面版（macOS 13+ / Apple Silicon）
 
-另附纯 Swift / SwiftUI / AVFoundation 原生实现的 Mac 客户端（非网页套壳）：连接同一云端服务，支持语料册筛选、七步跟读与快练、点击查词与 Mac 原生朗读、麦克风录音节奏评分、词根词库、间隔复习与音频本机离线缓存。**v1.1.0** 进一步整合参考项目 [TideSparrow/shadowing-english](https://github.com/TideSparrow/shadowing-english)（MIT）的自由精听工作台（与七步并存）、AB 区间循环时间轴、词下释义全文阅读器、三卡精讲与本地缓存免 Token、短语闪卡间隔复习、同句多次录音历史、十级成长 XP/徽章与 CSV/TSV 导出。安装包（DMG / zip）发布在独立 Release [`mac-v1.1.0`](https://github.com/KaelZhang321/shadowing-tv/releases/tag/mac-v1.1.0)（Mac 1.0.0 历史包仍保留在 Release `v1.4.0`），构建与使用说明见 [`mac/README.md`](mac/README.md)。
+另附纯 Swift / SwiftUI / AVFoundation 原生实现的 Mac 客户端（非网页套壳）：连接同一云端服务，支持语料册筛选、七步跟读与快练、点击查词与 Mac 原生朗读、麦克风录音节奏评分、词根词库、间隔复习与音频本机离线缓存。**v1.1.0** 进一步整合参考项目 [TideSparrow/shadowing-english](https://github.com/TideSparrow/shadowing-english)（MIT）的自由精听工作台（与七步并存）、AB 区间循环时间轴、词下释义全文阅读器、三卡精讲与本地缓存免 Token、短语闪卡间隔复习、同句多次录音历史、十级成长 XP/徽章与 CSV/TSV 导出。**v1.2.0** 进一步按参考项目的桌面端样式、布局与排版全面重构 UI（多邻国式品牌绿/蓝玩具设计令牌、奶油彩泡背景、圆角 34 浮动侧栏、隐藏侧栏的深色舞台 + 逐句精听白面板、暖米三卡精讲与蓝框看中文想英文复习闪卡等）。安装包（DMG / zip）发布在独立 Release [`mac-v1.2.0`](https://github.com/KaelZhang321/shadowing-tv/releases/tag/mac-v1.2.0)（Mac 1.1.0 与 Mac 1.0.0 历史包分别保留在 `mac-v1.1.0` 与 `v1.4.0`），构建与使用说明见 [`mac/README.md`](mac/README.md)。
 
 源码采用 MIT 协议；课程名称、封面、字幕与音频归原作者及平台所有，本项目不分发这些内容。

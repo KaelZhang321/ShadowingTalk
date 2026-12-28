@@ -17,11 +17,14 @@ struct HomeView: View {
                             .font(.callout).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    VStack(alignment: .trailing, spacing: 6) {
+                    VStack(alignment: .trailing, spacing: 8) {
+                        StreakTimerPill()
+                        HStack(spacing: 6) {
                         BrandBadge(text: app.health != nil ? "云端在线 · 语料 \(app.meta?.videoCount ?? app.health?.videosReady ?? 0) 门" : "云端未连接",
                                    color: app.health != nil ? Theme.teal : Theme.amber)
                         BrandBadge(text: (app.health?.llm.configured ?? false) ? "LLM 已配置" : "本地词根模板讲解",
                                    color: (app.health?.llm.configured ?? false) ? Theme.violet : .secondary)
+                        }
                     }
                 }
 
@@ -108,7 +111,7 @@ struct HomeView: View {
                     Text("第 \(last.sec) 节 · 第 \(last.s + 1) 句 · \(last.quick ? "快练 3 步" : "第 \(last.step + 1) 步")")
                         .font(.caption).foregroundStyle(.secondary)
                     Button("继续练习") { Task { await app.resumeLast() } }
-                        .buttonStyle(.borderedProminent).tint(Theme.orange)
+                        .toyPrimary(fontSize: 13)
                 } else {
                     Text("暂无历史练习").font(.title3.weight(.medium))
                     Text("完成任意小节跟读后会自动记住位置").font(.caption).foregroundStyle(.secondary)
@@ -128,7 +131,7 @@ struct HomeView: View {
                     Text("\(cand.channel) · \(cand.level) · \(cand.wpm) wpm · 已完成 \(app.progress.doneCount(cand.id)) 节")
                         .font(.caption).foregroundStyle(.secondary)
                     Button("开始跟读") { startCandidate(cand) }
-                        .buttonStyle(.borderedProminent).tint(Theme.teal)
+                        .toyPrimary(Theme.brandGreen, shadow: Theme.brandGreenDark, fontSize: 13)
                 } else {
                     ProgressView()
                 }

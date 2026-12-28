@@ -40,7 +40,7 @@ struct WordCardSheet: View {
     @State private var aiTag: String = ""
     @State private var aiLoading = false
     @State private var aiErr = ""
-    @State private var showPrompt = false
+    @State private var showMore = false
 
     init(ctx: WordCardContext, session: PracticeSession? = nil) {
         self.raw = ctx.raw; self.ctxS = ctx.ctxS; self.ctxSi = ctx.ctxSi; self.ctxWi = ctx.ctxWi
@@ -58,79 +58,181 @@ struct WordCardSheet: View {
         let inVocab = app.vocab.contains(key)
         let localSecs = AiTemplates.wordSections(deck: app.deck, info: info, ctxS: ctxS, ctxSi: ctxSi, ctxWi: ctxWi)
         let secs = overrideSections ?? localSecs
+        let mainGloss = info.e.map { WordResolver.zhShort($0) } ?? ""
+        let vid = session?.course.id ?? "wordlookup"
+        let startMs = ctxS?.startMs ?? Int(Date().timeIntervalSince1970 * 1000)
+        let phraseSaved = app.isPhraseSaved(english: key, vid: vid, startMs: startMs)
 
         VStack(spacing: 0) {
-            // 头部
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    Text(info.raw.isEmpty ? raw : info.raw).font(.system(size: 32, weight: .bold))
-                    if let e = info.e, !e.p.isEmpty {
-                        Text("/\(e.p)/").font(.title3).foregroundStyle(.secondary)
+            // 顶部：单词 + 词性灰标签 + 音标 + 右上 X 关闭
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(info.raw.isEmpty ? raw : info.raw)
+                        .font(.system(size: 30, weight: .heavy)).foregroundStyle(Theme.heading)
+                    HStack(spacing: 8) {
+                        Text(info.e?.ps.isEmpty == false ? (info.e?.ps ?? "英文单词") : "英文单词")
+                            .font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.textSecondary)
+                            .padding(.horizontal, 8).padding(.vertical, 3)
+                            .background(RoundedRectangle(cornerRadius: 6).fill(Theme.softGray))
+                        if let p = info.e?.p, !p.isEmpty {
+                            Text("/\(p)/").font(.system(size: 14)).foregroundStyle(Theme.textSecondary)
+                        }
                     }
-                    if let e = info.e, !e.ps.isEmpty {
-                        BrandBadge(text: e.ps, color: Theme.teal)
+                    if !info.note.isEmpty {
+                        Text(info.note).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.brandGreenDark)
                     }
-                    Spacer()
-                    Button("关闭") { dismiss() }.keyboardShortcut(.cancelAction)
                 }
-                if !info.note.isEmpty {
-                    Text(info.note).font(.callout).foregroundStyle(Theme.orangeDeep)
-                }
-                HStack(spacing: 10) {
-                    Button { speaker.speak(key) } label: { Label("朗读单词", systemImage: "speaker.wave.2.fill") }
-                        .buttonStyle(.bordered)
-                    if let s = ctxS, let session {
-                        Button { session.previewSentenceAudio(s) } label: { Label("播放所在原句", systemImage: "play.circle") }
-                            .buttonStyle(.bordered)
-                    }
-                    Button {
-                        _ = app.toggleVocab(wordKey: key, atLabel: "今天")
-                    } label: {
-                        Label(inVocab ? "移出生词本" : "加入生词本", systemImage: inVocab ? "checkmark.book.fill" : "book.badge.plus")
-                    }.buttonStyle(.borderedProminent).tint(inVocab ? Theme.teal : Theme.orange)
-
-                    Spacer()
-                    Button {
-                        runAi(info)
-                    } label: {
-                        if aiLoading { ProgressView().controlSize(.small).padding(.trailing, 4) }
-                        Label(overrideSections != nil ? "重新 LLM 解析" : "AI 深度解析", systemImage: "sparkles")
-                    }.buttonStyle(.bordered).tint(Theme.violet).disabled(aiLoading)
-                }
-                Text(aiTag.isEmpty ? "当前来源：内置词库与词根本地模板" : aiTag)
-                    .font(.caption).foregroundStyle(.secondary)
-                if !aiErr.isEmpty {
-                    Text(aiErr).font(.caption).foregroundStyle(Theme.red)
-                }
+                Spacer()
+                Button { dismiss() } label: {
+                    Image(systemName: "xmark").font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.textPrimary)
+                        .frame(width: 32, height: 32).background(Circle().fill(Theme.softGray))
+                }.buttonStyle(.plain).keyboardShortcut(.cancelAction)
             }
-            .padding(20).background(Theme.surface)
-
-            Divider()
+            .padding(.bottom, 16)
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    ForEach(secs) { s in
-                        VStack(alignment: .leading, spacing: 7) {
-                            Text(s.h).font(.headline).foregroundStyle(Theme.orangeDeep)
-                            Text(s.t).font(.body).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 14) {
+                    // 中文义项（浅绿框 + 右上小喇叭）
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("中文义项").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.brandGreenDark)
+                            Spacer()
+                            Button { speaker.speak(key) } label: {
+                                Image(systemName: "speaker.wave.2.circle.fill").font(.system(size: 22)).foregroundStyle(Theme.primaryBlueDark)
+                            }.buttonStyle(.plain)
                         }
-                        .padding(14)
+                        Text(mainGloss.isEmpty ? "内置词库暂未收录该词释义，可点击下方「AI 深度解析」获取讲解" : mainGloss)
+                            .font(.system(size: 21, weight: .heavy)).foregroundStyle(Theme.textPrimary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if let fullZh = info.e?.zh, !fullZh.isEmpty, fullZh != mainGloss {
+                            Text(fullZh).font(.system(size: 12)).foregroundStyle(Theme.textSecondary).lineLimit(3)
+                        }
+                    }
+                    .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 16).fill(Color(hex: 0xF2FBE7)))
+
+                    // 词根与讲解（展示前 3 段核心内容，其余收进展开区）
+                    let headSecs = Array(secs.prefix(min(3, secs.count)))
+                    let restSecs = Array(secs.dropFirst(headSecs.count))
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(overrideSections != nil ? "AI 解析" : "词根拆解与记忆")
+                            .font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.textSecondary)
+                        ForEach(headSecs) { s in
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(s.h).font(.system(size: 12, weight: .heavy)).foregroundStyle(Theme.heading)
+                                Text(s.t).font(.system(size: 13)).foregroundStyle(Theme.textPrimary).textSelection(.enabled)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        if !restSecs.isEmpty {
+                            DisclosureGroup(isExpanded: $showMore) {
+                                VStack(alignment: .leading, spacing: 10) {
+                                    ForEach(restSecs) { s in
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            Text(s.h).font(.system(size: 12, weight: .heavy)).foregroundStyle(Theme.heading)
+                                            Text(s.t).font(.system(size: 13)).foregroundStyle(Theme.textPrimary).textSelection(.enabled)
+                                                .fixedSize(horizontal: false, vertical: true)
+                                        }
+                                    }
+                                }.padding(.top, 8)
+                            } label: {
+                                Text("展开全部 \(secs.count) 段详解").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.primaryBlueDark)
+                            }.padding(.top, 2)
+                        }
+                    }
+                    .padding(15)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 16).fill(Color(hex: 0xF8FAFC)))
+
+                    // 原句上下文
+                    if let s = ctxS {
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                Text("原句上下文").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.textSecondary)
+                                Spacer()
+                                Button { speaker.speak(s.text) } label: {
+                                    Image(systemName: "speaker.wave.2.fill").font(.system(size: 13)).foregroundStyle(Theme.primaryBlueDark)
+                                }.buttonStyle(.plain)
+                            }
+                            Text(s.text).font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.heading)
+                                .fixedSize(horizontal: false, vertical: true)
+                            HStack(spacing: 12) {
+                                if let session {
+                                    Button { session.previewSentenceAudio(s) } label: {
+                                        Label("播放原声片段", systemImage: "play.circle.fill")
+                                            .font(.system(size: 12, weight: .bold))
+                                    }.buttonStyle(.plain).foregroundStyle(Theme.primaryBlueDark)
+                                }
+                                Spacer()
+                            }
+                        }
+                        .padding(15)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: 11).fill(Theme.surface))
-                        .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(Theme.stroke))
+                        .background(RoundedRectangle(cornerRadius: 16).fill(Color(hex: 0xF8FAFC)))
                     }
 
-                    DisclosureGroup("查看发给 LLM 的提示词（仅调试/核对用）", isExpanded: $showPrompt) {
-                        Text(AiTemplates.wordPromptWithContext(info: info, ctxS: ctxS))
-                            .font(.system(.caption, design: .monospaced)).textSelection(.enabled)
-                            .padding(8).frame(maxWidth: .infinity, alignment: .leading)
-                            .background(RoundedRectangle(cornerRadius: 8).fill(Theme.raised))
-                    }.font(.caption).foregroundStyle(.secondary)
-                }.padding(18)
+                    // AI 深度解析行
+                    HStack(spacing: 10) {
+                        Button {
+                            runAi(info)
+                        } label: {
+                            if aiLoading { ProgressView().controlSize(.small).padding(.trailing, 2) }
+                            Label(overrideSections != nil ? "重新 AI 解析" : "AI 深度解析", systemImage: "sparkles")
+                                .font(.system(size: 12, weight: .bold))
+                        }.buttonStyle(.plain).foregroundStyle(Theme.primaryBlueDark).disabled(aiLoading)
+                        Text(aiTag.isEmpty ? "来源：内置词库与词根模板" : aiTag)
+                            .font(.system(size: 11)).foregroundStyle(Theme.textSecondary).lineLimit(1)
+                        Spacer()
+                    }
+                    if !aiErr.isEmpty {
+                        Text(aiErr).font(.system(size: 11)).foregroundStyle(Theme.red)
+                    }
+                }
+            }
+
+            Divider().padding(.vertical, 12)
+
+            // 底部操作行（对齐参考：书签 + 绿色「加入短语库」立体钮 + 白底「播放发音」）
+            HStack(spacing: 12) {
+                Button {
+                    _ = app.toggleVocab(wordKey: key, atLabel: "今天")
+                    app.showToast(inVocab ? "已移出生词本" : "已加入生词本")
+                } label: {
+                    Image(systemName: inVocab ? "bookmark.fill" : "bookmark")
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundStyle(inVocab ? Theme.brandGreenDark : Theme.textSecondary)
+                        .frame(width: 42, height: 42)
+                        .background(RoundedRectangle(cornerRadius: 12).fill(inVocab ? Theme.greenTint : Color.white))
+                        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.borderGray, lineWidth: 1.2))
+                }
+                .buttonStyle(.plain)
+                .help(inVocab ? "移出生词本" : "加入生词本")
+
+                Spacer()
+
+                Button {
+                    app.togglePhrase(english: key, vid: vid, courseTitle: session?.course.title ?? "查词收藏",
+                                     sec: session?.section.n ?? 0, si: ctxSi,
+                                     startMs: startMs, endMs: ctxS?.endMs ?? (startMs + 1000),
+                                     chinese: mainGloss)
+                } label: {
+                    Label(phraseSaved ? "移出短语库" : "加入短语库", systemImage: phraseSaved ? "checkmark" : "text.badge.plus")
+                }
+                .toyPrimary(phraseSaved ? Theme.brandGreenDark : Theme.brandGreen, fontSize: 14)
+
+                Button {
+                    speaker.speak(key)
+                } label: {
+                    Text("播放发音")
+                }
+                .toyOutline(Theme.primaryBlueDark, fontSize: 14)
             }
         }
-        .frame(minWidth: 620, idealWidth: 700, minHeight: 600)
-        .background(Theme.surface2)
+        .padding(24)
+        .frame(width: 560, height: 620)
+        .background(Color.white)
+        .onDisappear { speaker.synth.stopSpeaking() }
     }
 
     private func runAi(_ info: WordInfo) {

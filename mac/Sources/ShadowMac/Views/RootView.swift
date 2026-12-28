@@ -6,81 +6,25 @@ struct RootView: View {
     @EnvironmentObject var app: AppState
     @State private var keyMonitor: Any?
 
+    // 对齐参考项目桌面端侧栏顺序（播放器为独立沉浸页，不占侧栏席位；设置固定右下角齿轮）
+    private let navItems: [SidebarItem] = [.home, .shelf, .stats, .review, .phrases, .words, .lessons, .guide]
+
     var body: some View {
-        NavigationSplitView {
-            List(selection: $app.selection) {
-                Section("学习") {
-                    sideRow(.home)
-                    sideRow(.shelf)
-                    sideRow(.practice)
-                    sideRow(.review, badge: app.review.dueCount(Dates.today()))
-                }
-                Section("词句积累") {
-                    sideRow(.phrases, badge: app.phraseBook.dueCount(Dates.today()))
-                    sideRow(.words, badge: app.vocab.size)
-                    sideRow(.lessons, badge: app.lessonStore.count)
-                }
-                Section("成长与工具") {
-                    sideRow(.stats)
-                    sideRow(.guide)
-                    sideRow(.settings)
-                }
-            }
-            .listStyle(.sidebar)
-            .navigationSplitViewColumnWidth(min: 196, ideal: 214, max: 250)
-            .safeAreaInset(edge: .bottom) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Divider()
-                    Button {
-                        app.selection = .stats
-                    } label: {
-                        let g = app.growth
-                        VStack(alignment: .leading, spacing: 5) {
-                            HStack(spacing: 6) {
-                                Text("Lv.\(g.level)").font(.caption.weight(.bold)).foregroundStyle(Theme.orangeDeep)
-                                Text(g.profile.title).font(.caption.weight(.semibold)).foregroundStyle(.primary)
-                                Spacer()
-                                Text("\(g.totalXP) XP").font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
-                            }
-                            ProgressView(value: g.levelProgress).tint(Theme.orange).controlSize(.small)
-                            Text(g.level == 10 ? "已满级 · 继续稳步积累" : "距下一级还差 \(g.remainingXP) XP · 今日 +\(g.todayXP)")
-                                .font(.system(size: 10)).foregroundStyle(.tertiary)
-                        }
-                    }.buttonStyle(.plain).help("点击查看成长之旅与成就徽章")
+        ZStack {
+            ToyBackdrop()
 
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(app.health != nil ? Theme.teal : (app.healthLoading ? Theme.amber : Theme.red))
-                            .frame(width: 8, height: 8)
-                        Text(app.health != nil ? "云端已连接" : (app.healthLoading ? "正在连接…" : "未连接服务"))
-                            .font(.system(size: 10)).foregroundStyle(.secondary)
-                        Spacer()
-                        Text(APIClient.shared.normalizeBase(app.baseURL).replacingOccurrences(of: "http://", with: ""))
-                            .font(.system(size: 9, design: .monospaced)).foregroundStyle(.tertiary)
-                            .lineLimit(1).truncationMode(.middle)
-                    }
+            HStack(spacing: 0) {
+                if app.selection != .practice {
+                    padSidebar
+                        .transition(.move(edge: .leading).combined(with: .opacity))
                 }
-                .padding(.horizontal, 14).padding(.bottom, 10).padding(.top, 4)
-            }
-        } detail: {
-            ZStack(alignment: .bottom) {
-                detailContent
+
+                mainArea
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                if let toast = app.toast {
-                    Text(toast)
-                        .font(.callout)
-                        .padding(.horizontal, 16).padding(.vertical, 9)
-                        .background(Capsule().fill(Color.black.opacity(0.78)))
-                        .foregroundStyle(Color.white)
-                        .padding(.bottom, 18)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                        .allowsHitTesting(false)
-                        .zIndex(100)
-                }
             }
-            .animation(.easeInOut(duration: 0.2), value: app.toast != nil)
         }
+        .preferredColorScheme(.light)
+        .tint(Theme.brandGreen)
         .task {
             if app.catalog.isEmpty { await app.refreshHealthAndCatalog() }
         }
@@ -91,23 +35,203 @@ struct RootView: View {
         .onDisappear { if let m = keyMonitor { NSEvent.removeMonitor(m) } }
     }
 
-    @ViewBuilder private func sideRow(_ item: SidebarItem, badge: Int = 0) -> some View {
-        Label {
-            HStack {
+    // MARK: - 浮动圆角 34 侧栏（对齐 pad_sidebar.dart）
+
+    private var padSidebar: some View {
+        ZStack(alignment: .bottomTrailing) {
+            VStack(spacing: 0) {
+                // 品牌头：吉祥物方块 + 品牌绿粗体标题
+                HStack(spacing: 12) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Theme.skyLight)
+                        MascotParrot(size: 46)
+                    }
+                    .frame(width: 50, height: 50)
+                    .shadow(color: Color.black.opacity(0.06), radius: 10, x: 0, y: 4)
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("鹦鹉跟读")
+                            .font(.system(size: 18, weight: .heavy))
+                            .foregroundStyle(Theme.brandGreenDark)
+                        Text("英语学习空间")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(Theme.textSecondary)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 22)
+                .padding(.bottom, 14)
+
+                // 8 个绿色立体胶囊菜单项
+                VStack(spacing: 10) {
+                    ForEach(navItems) { item in
+                        sideNavItem(item, badge: badgeCount(for: item))
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.top, 10)
+
+                Spacer(minLength: 8)
+
+                // 底部等级卡：吉祥物 + Lv / 连续天数 XP + 小星星
+                Button {
+                    app.selection = .stats
+                } label: {
+                    HStack(alignment: .bottom, spacing: 4) {
+                        ZStack {
+                            Circle().fill(Theme.greenTint).frame(width: 44, height: 44).offset(y: -3)
+                            MascotParrot(size: 56).offset(y: 2)
+                        }
+                        .frame(width: 52, height: 74)
+
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Lv.\(app.growth.level) \(app.growth.profile.title)")
+                                .font(.system(size: 11.5, weight: .heavy)).foregroundStyle(Theme.textPrimary)
+                                .lineLimit(1).minimumScaleFactor(0.8)
+                            Text("连续 \(app.progress.streak()) 天 · \(app.growth.currentLevelXP)/\(app.growth.nextLevelXP) XP")
+                                .font(.system(size: 9.5, weight: .medium)).foregroundStyle(Theme.textSecondary)
+                                .lineLimit(1).minimumScaleFactor(0.8)
+                            HStack(spacing: 4) {
+                                Image(systemName: "star.fill").font(.system(size: 9)).foregroundStyle(Theme.yellow)
+                                Text("今日 +\(app.growth.todayXP) XP")
+                                    .font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.brandGreenDark)
+                            }
+                        }
+                        .padding(.bottom, 12)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.leading, 8)
+                    .padding(.trailing, 44)
+                    .padding(.bottom, 6)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("点击查看学习成长与等级路线")
+            }
+
+            // 右下角固定设置齿轮（参考 Positioned right:12 bottom:8）
+            Button {
+                app.selection = .settings
+            } label: {
+                Image(systemName: app.selection == .settings ? "gearshape.fill" : "gearshape")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(app.selection == .settings ? Theme.brandGreenDark : Theme.textSecondary)
+                    .frame(width: 40, height: 40)
+                    .background(Circle().fill(app.selection == .settings ? Theme.brandGreen.opacity(0.14) : Color.clear))
+            }
+            .buttonStyle(.plain)
+            .padding(.trailing, 12).padding(.bottom, 8)
+            .help("设置")
+        }
+        .frame(width: 216)
+        .background(Color.white.opacity(0.92))
+        .clipShape(RoundedRectangle(cornerRadius: 34, style: .continuous))
+        .shadow(color: Color.black.opacity(0.08), radius: 18, x: 0, y: 8)
+        .padding(.leading, 14)
+        .padding(.top, 12)
+        .padding(.bottom, 14)
+    }
+
+    private func badgeCount(for item: SidebarItem) -> Int {
+        switch item {
+        case .phrases: return app.phraseBook.dueCount(Dates.today())
+        case .review: return app.review.dueCount(Dates.today())
+        default: return 0
+        }
+    }
+
+    private func sideNavItem(_ item: SidebarItem, badge: Int) -> some View {
+        let selected = app.selection == item
+        return Button {
+            if item == .shelf { app.detailCourse = nil }
+            app.selection = item
+        } label: {
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(selected ? Color.white : Color.clear)
+                    Image(systemName: item.icon)
+                        .font(.system(size: 21, weight: selected ? .semibold : .regular))
+                        .foregroundStyle(selected ? Theme.brandGreenDark : Theme.textSecondary)
+                }
+                .frame(width: 40, height: 40)
+
                 Text(item.title)
-                Spacer()
+                    .font(.system(size: 15, weight: selected ? .heavy : .bold))
+                    .foregroundStyle(selected ? Color.white : Theme.textPrimary)
+
+                Spacer(minLength: 0)
                 if badge > 0 {
                     Text("\(badge)")
-                        .font(.system(size: 10, weight: .semibold))
-                        .padding(.horizontal, 5).padding(.vertical, 1)
-                        .background(Capsule().fill(Theme.orange.opacity(0.2)))
-                        .foregroundStyle(Theme.orangeDeep)
+                        .font(.system(size: 11, weight: .heavy))
+                        .foregroundStyle(selected ? Theme.brandGreenDark : Theme.textPrimary)
+                        .padding(.horizontal, 7).padding(.vertical, 2)
+                        .background(Capsule().fill(selected ? Color.white : Theme.yellow.opacity(0.85)))
                 }
             }
-        } icon: {
-            Image(systemName: item.icon).foregroundStyle(item == .practice ? Theme.orange : (item == .lessons ? Theme.violet : Theme.teal))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+            .background(
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .fill(selected ? Theme.brandGreen : Color.clear)
+            )
+            .background(
+                Group {
+                    if selected {
+                        RoundedRectangle(cornerRadius: 24, style: .continuous)
+                            .fill(Theme.brandGreenDark)
+                            .offset(y: 4)
+                    }
+                }
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
         }
-        .tag(item)
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - 右侧主内容
+
+    @ViewBuilder private var mainArea: some View {
+        ZStack(alignment: .bottomTrailing) {
+            detailContent
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            // 参考 ContinueLearningButton 浮动继续学习胶囊（非工作台页显示）
+            if app.selection != .practice && app.selection != .settings && (app.activePractice != nil || !app.progress.last.vid.isEmpty) {
+                Button {
+                    if app.activePractice != nil {
+                        app.selection = .practice
+                    } else {
+                        Task { await app.resumeLast() }
+                    }
+                } label: {
+                    Label("继续学习", systemImage: "play.circle.fill")
+                }
+                .toyPrimary(Theme.brandGreen, shadow: Theme.brandGreenDark, fontSize: 14)
+                .padding(.trailing, 30)
+                .padding(.bottom, 26)
+            }
+
+            if let toast = app.toast {
+                HStack {
+                    Spacer()
+                    Text(toast)
+                        .font(.system(size: 13, weight: .bold))
+                        .padding(.horizontal, 18).padding(.vertical, 11)
+                        .background(Capsule().fill(Theme.heading.opacity(0.92)))
+                        .foregroundStyle(Color.white)
+                        .shadow(color: Color.black.opacity(0.16), radius: 12, y: 4)
+                    Spacer()
+                }
+                .frame(maxHeight: .infinity, alignment: .bottom)
+                .padding(.bottom, 22)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .allowsHitTesting(false)
+                .zIndex(100)
+            }
+        }
+        .animation(.easeInOut(duration: 0.2), value: app.toast != nil)
     }
 
     @ViewBuilder private var detailContent: some View {
@@ -183,7 +307,7 @@ struct RootView: View {
                 if chars == "c" { s.toggleCc(); return nil }
                 if chars == "g" { s.cycleSubtitleMode(); return nil }
                 if chars == "a" { s.toggleABLoop(); return nil }
-                if chars == "p" { s.openLessonForCurrent(); return nil }
+                if chars == "p" { s.openLessonForCurrent(); s.rightTab = 2; return nil }
                 if chars == "l" {
                     if s.mode == .freeListen {
                         s.loopCurrentSentence.toggle()
@@ -211,20 +335,27 @@ struct EmptyStateView: View {
 
     var body: some View {
         VStack(spacing: 14) {
-            Image(systemName: icon).font(.system(size: 46)).foregroundStyle(Theme.teal)
-            Text(title).font(.title3.weight(.semibold))
-            Text(subtitle).font(.callout).foregroundStyle(.secondary)
-            HStack(spacing: 12) {
+            ZStack {
+                Circle().fill(Theme.skyLight).frame(width: 92, height: 92)
+                Image(systemName: icon).font(.system(size: 38)).foregroundStyle(Theme.primaryBlueDark)
+            }
+            Text(title).font(.title3.weight(.heavy)).foregroundStyle(Theme.textPrimary)
+            Text(subtitle).font(.callout).foregroundStyle(Theme.textSecondary).multilineTextAlignment(.center)
+            HStack(spacing: 14) {
                 if let t = primaryTitle, let a = primaryAction {
-                    Button(t, action: a).buttonStyle(.borderedProminent).tint(Theme.orange).controlSize(.large)
+                    Button(t, action: a).toyPrimary()
                 }
                 if let t = secondaryTitle, let a = secondaryAction {
-                    Button(t, action: a).buttonStyle(.bordered).controlSize(.large)
+                    Button(t, action: a).toyOutline(Theme.textPrimary)
                 }
             }
-            .padding(.top, 6)
+            .padding(.top, 8)
         }
-        .padding(40)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(36)
+        .frame(maxWidth: .infinity)
+        .background(RoundedRectangle(cornerRadius: 24, style: .continuous).fill(Color.white))
+        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(Color(hex: 0xE5E7EB), lineWidth: 1))
+        .shadow(color: Color.black.opacity(0.06), radius: 18, y: 8)
+        .padding(28)
     }
 }

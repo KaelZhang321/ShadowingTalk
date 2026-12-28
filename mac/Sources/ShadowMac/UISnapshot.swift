@@ -36,7 +36,7 @@ enum UISnapshot {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         for w in NSApp.windows where w.frame.width > 900 && w.contentView != nil {
-            w.setFrame(NSRect(x: 30, y: 30, width: 1500, height: 1010), display: true)
+            w.setFrame(NSRect(x: 20, y: 20, width: 1580, height: 960), display: true)
         }
         bringMainWindowFront()
 
@@ -233,11 +233,28 @@ enum UISnapshot {
         try? await Task.sleep(nanoseconds: 900_000_000)
         capture("16_settings", app: app)
 
+        // 额外 2 屏：中文提示蓝框闪卡复习 + 精讲库「这句，讲明白」暖米大卡弹窗
+        app.selection = .home
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        UISnapshotHints.pendingPhraseReview = true
+        app.selection = .phrases
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        capture("17_phrase_review", app: app)
+
+        app.selection = .home
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        UISnapshotHints.pendingLessonDialog = true
+        app.selection = .lessons
+        try? await Task.sleep(nanoseconds: 1_300_000_000)
+        capture("18_lesson_dialog", app: app, preferSheet: true)
+        for w in NSApp.windows where w.isSheet { w.close() }
+        try? await Task.sleep(nanoseconds: 400_000_000)
+
         // 校验截图非空白、哈希互不相同，并且所有功能断言通过
         let values = Array(hashes.values)
         let unique = Set(values).count
         let failedNames = functionalChecks.filter { !$0.1 }.map { $0.0 }
-        let ok = hashes.count >= 16 && unique == hashes.count && pauseCheckPassed && failedNames.isEmpty
+        let ok = hashes.count >= 18 && unique == hashes.count && pauseCheckPassed && failedNames.isEmpty
         print("UI_SNAPSHOT_CAPTURED=\(hashes.count) UNIQUE_HASHES=\(unique) PAUSE_OK=\(pauseCheckPassed) FUNC_FAILED=\(failedNames.joined(separator: "|"))")
         print("UI_SNAPSHOT_RESULT=\(ok ? "PASS" : "FAIL")")
         fflush(stdout)
@@ -271,7 +288,7 @@ enum UISnapshot {
             w.displayIfNeeded()
         }
         if preferSheet {
-            if let sheet = NSApp.windows.filter({ $0.isVisible && $0.frame.width < 900 && $0.frame.width > 250 }).last {
+            if let sheet = NSApp.windows.filter({ $0.isVisible && $0.frame.width < 1150 && $0.frame.width > 400 }).last {
                 sheet.displayIfNeeded()
                 if saveCGWindow(sheet, to: dir.appendingPathComponent("\(name).png"), name: name, app: app) { return }
             }

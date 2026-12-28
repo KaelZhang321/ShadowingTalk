@@ -1,6 +1,9 @@
 import SwiftUI
 import ShadowCore
 
+/// 跟读工作台（对齐参考 pad_landscape_player_screen.dart / ab-loop.jpg）：
+/// 隐藏全局侧栏；顶部 PlayerTopBar；左 2/3 深色圆角舞台（顶部胶囊 + 中央字幕与绿圆播放键 + 底部毛玻璃控制条）
+/// + 课程目录横滑卡；右 1/3 圆角 24「逐句精听」白面板（单句 / 完整 / 精讲）。
 struct PracticeView: View {
     @EnvironmentObject var app: AppState
     @ObservedObject var session: PracticeSession
@@ -10,6 +13,17 @@ struct PracticeView: View {
 
     @State private var levels: [Int] = Array(repeating: 3, count: 40)
     @State private var queueFilter = ""
+    @State private var locateNonce = 0
+    @State private var showAllSections = false
+    @State private var scoreExpanded = true
+    @State private var onlyChangesFilter = false
+    @State private var popMode = false
+    @State private var popSub = false
+    @State private var popFont = false
+    @State private var popSpeed = false
+    @State private var popLoop = false
+
+    private static let speedPresets: [Double] = [0.6, 0.7, 0.8, 0.9, 1.0, 1.15, 1.3, 1.5]
 
     init(session: PracticeSession) {
         _session = ObservedObject(wrappedValue: session)
@@ -19,49 +33,26 @@ struct PracticeView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            topBar
-            Divider()
+        GeometryReader { geo in
+            let availW = geo.size.width - 28 * 2 - 22
+            let leftW = max(480, availW * (2.0 / 3.0))
 
-            if session.mode == .sevenStep {
-                stepStrip.padding(.horizontal, 20).padding(.vertical, 9)
-            } else {
-                freeModeStrip.padding(.horizontal, 20).padding(.vertical, 8)
-            }
+            VStack(spacing: 0) {
+                playerTopBar
 
-            if !session.cacheDone && !session.cacheText.isEmpty {
-                HStack(spacing: 10) {
-                    ProgressView(value: session.cacheFraction).frame(width: 150).tint(Theme.teal)
-                    Text(session.cacheText).font(.caption).foregroundStyle(.secondary)
-                    Spacer()
-                }.padding(.horizontal, 22).padding(.top, 6)
-            } else if session.cacheDone {
-                Text(session.cacheText).font(.caption).foregroundStyle(Color(hex: 0x0E8576))
-                    .padding(.horizontal, 22).padding(.top, 4)
-            }
-
-            if session.streamPreparing && !session.streamReady {
-                HStack(spacing: 10) {
-                    ProgressView().controlSize(.small)
-                    Text("正在云端在线取流（首次拉流通常 3–10 秒）…").font(.callout).foregroundStyle(.secondary)
-                    Spacer()
-                }.padding(.horizontal, 22).padding(.vertical, 8)
-            }
-
-            if session.streamFailed != nil && !session.streamReady {
-                noAudioBanner.padding(.horizontal, 20).padding(.bottom, 8)
-            }
-
-            HSplitView {
-                leftMain
-                    .frame(minWidth: 520, maxWidth: .infinity, maxHeight: .infinity)
-                    .layoutPriority(1)
-                rightPanel
-                    .frame(minWidth: 350, idealWidth: 405, maxWidth: 490)
-                    .frame(maxHeight: .infinity)
+                HStack(alignment: .top, spacing: 22) {
+                    leftColumn
+                        .frame(width: leftW)
+                    rightPanel
+                        .frame(width: max(320, geo.size.width - leftW - 78))
+                }
+                .padding(.horizontal, 28)
+                .padding(.top, 10)
+                .padding(.bottom, 20)
             }
         }
-        .background(Theme.surface2)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.clear)
         .onDisappear { session.preview.stop() }
         .onReceive(recorder.$level) { lv in
             if session.recorder.isRecording {
@@ -75,505 +66,1168 @@ struct PracticeView: View {
         .sheet(isPresented: $session.showLoopSheet) { LoopSheet(session: session) }
         .sheet(isPresented: $session.aiSheetOpen) { AISentenceSheet(session: session) }
         .sheet(isPresented: $session.summaryOpen) { SummarySheet(session: session) }
+        .sheet(isPresented: $showAllSections) { AllSectionsSheet(session: session) }
     }
 
-    // MARK: - 顶部工具栏
+    // MARK: - PlayerTopBar（参考 player_top_bar.dart）
 
-    private var topBar: some View {
-        HStack(spacing: 10) {
+    private var playerTopBar: some View {
+        HStack(spacing: 12) {
             Button {
                 session.stopAll()
                 app.detailCourse = session.course
                 app.detailOrigin = .shelf
                 app.selection = .shelf
             } label: {
-                Label("小节列表", systemImage: "chevron.left")
-            }.buttonStyle(.borderless)
+                Image(systemName: "arrow.left")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(Theme.brandGreenDark)
+                    .frame(width: 44, height: 44)
+                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white))
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.borderGray, lineWidth: 1.2))
+            }
+            .buttonStyle(.plain)
+            .help("返回小节列表")
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(session.course.title).font(.headline).lineLimit(1)
-                HStack(spacing: 6) {
-                    Text("第 \(session.section.n) 节 · \(session.section.startLabel)–\(session.section.endLabel)").font(.caption).foregroundStyle(.secondary)
-                    if session.course.audioPlayable {
-                        BrandBadge(text: session.course.audioSource == "bilibili" ? "B站音频" : "可播音频", color: Theme.teal)
-                    }
-                }
+                Text("英语学习空间")
+                    .font(.system(size: 11, weight: .heavy))
+                    .foregroundStyle(Color(hex: 0x64748B))
+                Text(session.course.title)
+                    .font(.system(size: 23, weight: .heavy))
+                    .foregroundStyle(Theme.heading)
+                    .lineLimit(1)
             }
 
-            Menu {
-                ForEach(session.course.sections, id: \.id) { sec in
-                    Button("第 \(sec.n) 节（\(sec.startLabel)–\(sec.endLabel)）· \(sec.sentences.count) 句") {
-                        session.switchToSection(sec)
+            Text("第 \(String(format: "%02d", session.section.n)) 集")
+                .font(.system(size: 11, weight: .heavy))
+                .foregroundStyle(Theme.greenText)
+                .padding(.horizontal, 10).padding(.vertical, 4)
+                .background(Capsule().fill(Color(hex: 0xECFDF5)))
+
+            Spacer(minLength: 8)
+
+            // 自由精听 / 七步跟读 双模式切换（保留 Mac 核心七步能力）
+            HStack(spacing: 2) {
+                ForEach([PracticeMode.freeListen, .sevenStep], id: \.self) { m in
+                    let active = session.mode == m
+                    Button { session.switchMode(m) } label: {
+                        Text(m == .freeListen ? "自由精听" : "七步跟读")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(active ? Color.white : Theme.textSecondary)
+                            .padding(.horizontal, 11).padding(.vertical, 7)
+                            .background(RoundedRectangle(cornerRadius: 10).fill(active ? Theme.brandGreen : Color.clear))
                     }
+                    .buttonStyle(.plain)
                 }
+            }
+            .padding(3)
+            .background(RoundedRectangle(cornerRadius: 13).fill(Theme.softGray))
+
+            Button {
+                session.rightTab = 1
+                app.showToast("已切换到右侧「完整」全文阅读页签")
             } label: {
-                Label("切换小节", systemImage: "arrow.triangle.2.circlepath")
-            }.menuStyle(.borderedButton).fixedSize()
+                Label("全文阅读", systemImage: "book.pages")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(session.rightTab == 1 ? Theme.brandGreenDark : Theme.heading)
+            }
+            .buttonStyle(.plain)
 
-            Spacer()
+            Button {
+                app.selection = .guide
+            } label: {
+                Label("怎么学", systemImage: "lightbulb.fill")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(Theme.heading)
+            }
+            .buttonStyle(.plain)
 
-            Picker("", selection: Binding(get: { session.mode }, set: { session.switchMode($0) })) {
-                Text("自由精听").tag(PracticeMode.freeListen)
-                Text("七步跟读").tag(PracticeMode.sevenStep)
-            }.pickerStyle(.segmented).frame(width: 158).labelsHidden().help("切换自由精听工作台与七步自动流程")
+            Button {
+                app.showToast("今日学习 \(app.progress.todayMinutes()) 分钟 · 已练 \(app.progress.scores.filter { $0.date == Dates.ymd(Dates.today()) }.count) 次评分 · 收藏短语 \(app.phraseBook.size) 条")
+            } label: {
+                Image(systemName: "timer")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(Theme.heading)
+                    .frame(width: 36, height: 36)
+            }
+            .buttonStyle(.plain)
+            .help("今日学习统计")
+        }
+        .padding(.horizontal, 24)
+        .padding(.top, 10)
+        .padding(.bottom, 4)
+    }
 
-            Picker("语速", selection: Binding(get: { session.speed }, set: { session.setSpeed($0) })) {
-                ForEach([0.6, 0.7, 0.8, 0.9, 1.0, 1.15, 1.3, 1.5], id: \.self) { v in
-                    Text(String(format: "%.2gx", v)).tag(Float(v))
-                }
-            }.frame(width: 78).labelsHidden()
+    // MARK: - 左列：深色舞台 + 课程目录横条
 
-            if session.mode == .sevenStep {
-                Button {
-                    session.toggleCc()
-                } label: {
-                    Label(session.ccOn ? "字幕开" : "字幕关", systemImage: session.ccOn ? "captions.bubble.fill" : "captions.bubble")
-                }.buttonStyle(.bordered).help("开关英文字幕（快捷键 C）；按 G 循环词下释义模式")
+    private var leftColumn: some View {
+        VStack(spacing: 12) {
+            mediaStage
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .layoutPriority(1)
 
-                Button {
-                    session.showLoopSheet = true
-                } label: {
-                    Label("遍数 \(session.loopCfg.slash)", systemImage: "repeat")
-                }.buttonStyle(.bordered).help("设置四个自动步骤的复读遍数（快捷键 L）")
+            episodeStrip
+        }
+    }
 
-                Button {
-                    session.toggleQuickMode()
-                } label: {
-                    Text(session.P.quick ? "快练3步 · 开" : "快练3步")
-                        .font(.callout.weight(session.P.quick ? .semibold : .regular))
-                }.buttonStyle(.bordered).tint(session.P.quick ? Theme.orange : nil)
-            } else {
-                Menu {
-                    ForEach(SubtitleDisplayMode.allCases) { m in
-                        Button(m.title) { session.setSubMode(m) }
+    private var mediaStage: some View {
+        ZStack {
+            // 深色圆角舞台背景与柔光
+            LinearGradient(colors: [Theme.stageBg, Theme.stageBg2], startPoint: .topLeading, endPoint: .bottomTrailing)
+            Circle().fill(Theme.brandGreen.opacity(0.10)).frame(width: 360, height: 360).offset(x: 180, y: -120)
+            Circle().fill(Theme.primaryBlue.opacity(0.08)).frame(width: 300, height: 300).offset(x: -240, y: 160)
+
+            // 声波背景装饰
+            GeometryReader { g in
+                HStack(alignment: .center, spacing: 7) {
+                    ForEach(0..<36, id: \.self) { i in
+                        let h = CGFloat((i * 37) % 60 + 20) / 100.0 * (player.isPlaying ? 120 : 80)
+                        Capsule().fill(Color.white.opacity(player.isPlaying ? 0.055 : 0.035))
+                            .frame(width: 5, height: max(10, h))
                     }
-                } label: {
-                    Label(session.subMode.title, systemImage: session.subMode.icon)
-                }.menuStyle(.borderedButton).fixedSize().help("字幕模式（快捷键 G 循环）")
+                }
+                .frame(width: g.size.width, alignment: .center)
+                .position(x: g.size.width / 2, y: g.size.height * 0.42)
             }
-        }
-        .padding(.horizontal, 18).padding(.vertical, 11)
-        .background(Theme.surface)
-    }
+            .allowsHitTesting(false)
 
-    // MARK: - 步骤条与自由模式工具条
+            VStack(spacing: 0) {
+                // 舞台顶部浮层胶囊
+                HStack(alignment: .top, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("学习小剧场").font(.system(size: 12, weight: .heavy)).foregroundStyle(Theme.heading)
+                        Text(session.sentences.isEmpty
+                             ? "区间泛听 · \(session.section.startLabel)"
+                             : "第 \(session.P.s + 1) 句 / \(session.sentences.count) 句")
+                            .font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.textSecondary)
+                    }
+                    .padding(.horizontal, 14).padding(.vertical, 9)
+                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.94)))
 
-    private var stepStrip: some View {
-        let steps = session.P.quick ? Steps.QUICK_STEPS : Array(0..<7)
-        return HStack(spacing: 8) {
-            ForEach(Array(steps.enumerated()), id: \.element) { pos, stepIdx in
-                let isCur = session.P.step == stepIdx
-                let done = pos < (session.P.quick ? max(0, Steps.quickIndex(session.P.step)) : session.P.step)
-                Button {
-                    session.jumpToStep(stepIdx)
-                } label: {
-                    HStack(spacing: 5) {
-                        ZStack {
-                            Circle().fill(isCur ? Color.white.opacity(0.28) : (done ? Theme.teal : Color.secondary.opacity(0.18)))
-                                .frame(width: 20, height: 20)
-                            Text("\(pos + 1)").font(.system(size: 11, weight: .bold))
-                                .foregroundStyle(isCur ? Color.white : (done ? Color.white : Color.primary))
-                        }
-                        Text(session.P.quick ? Steps.QUICK_NAMES[pos] : Steps.shortName(stepIdx))
-                            .font(.system(size: 13, weight: isCur ? .semibold : .regular))
-                        if Steps.USER[stepIdx] {
-                            Image(systemName: "hand.point.up.left.fill").font(.system(size: 10)).opacity(0.75)
+                    Spacer()
+
+                    Button { popMode.toggle() } label: {
+                        Label(session.mode == .freeListen ? "学习模式" : "七步模式", systemImage: "captions.bubble.fill")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(Theme.primaryBlueDark)
+                            .padding(.horizontal, 13).padding(.vertical, 8)
+                            .background(Capsule().fill(Color.white.opacity(0.95)))
+                    }
+                    .buttonStyle(.plain)
+                    .popover(isPresented: $popMode, arrowEdge: .bottom) {
+                        popMenuContent(width: 250) {
+                            popItem("自由精听（点句即播 / AB 循环）", icon: "waveform", checked: session.mode == .freeListen) {
+                                session.switchMode(.freeListen); popMode = false
+                            }
+                            popItem("七步跟读（经典 7 步流程）", icon: "list.number", checked: session.mode == .sevenStep) {
+                                session.switchMode(.sevenStep); popMode = false
+                            }
                         }
                     }
-                    .padding(.horizontal, 10).padding(.vertical, 7)
-                    .foregroundStyle(isCur ? Color.white : Color.primary)
-                    .background(Capsule().fill(isCur ? Theme.orange : (done ? Theme.teal.opacity(0.12) : Color.primary.opacity(0.05))))
+
+                    Button {
+                        session.openLessonForCurrent()
+                        session.rightTab = 2
+                    } label: {
+                        Label("精讲这句", systemImage: "person.2.wave.2.fill")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(Theme.brandGreenDark)
+                            .padding(.horizontal, 13).padding(.vertical, 8)
+                            .background(Capsule().fill(Color.white.opacity(0.95)))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(session.curSentence == nil)
                 }
-                .buttonStyle(.plain)
-                .help(Steps.HINT[stepIdx])
-            }
-            Spacer()
-            Text(session.P.quick ? "快练第 \(session.P.stepNo)/3 步" : "第 \(session.P.step + 1)/7 步")
-                .font(.caption).foregroundStyle(.secondary)
-        }
-    }
+                .padding(18)
 
-    private var freeModeStrip: some View {
-        HStack(spacing: 12) {
-            Label("自由精听工作台", systemImage: "slider.horizontal.3").font(.callout.weight(.semibold)).foregroundStyle(Theme.orangeDeep)
-            Text("点句即播 · 右侧可切逐句/全文/精讲 · 快捷键 G 切字幕 · A 开 AB 循环")
-                .font(.caption).foregroundStyle(.secondary)
-            Spacer()
-            HStack(spacing: 4) {
-                Text("字号").font(.caption).foregroundStyle(.secondary)
-                Button { session.adjustFontSize(-2) } label: { Text("A-").font(.caption) }.buttonStyle(.bordered).controlSize(.small)
-                Text("\(Int(session.fontSize))").font(.caption.monospacedDigit()).frame(width: 22)
-                Button { session.adjustFontSize(2) } label: { Text("A+").font(.caption) }.buttonStyle(.bordered).controlSize(.small)
-            }
-        }
-    }
-
-    // MARK: - 无音频提示
-
-    private var noAudioBanner: some View {
-        SurfaceCard(padding: 12) {
-            HStack(alignment: .center, spacing: 14) {
-                Image(systemName: "speaker.slash.circle.fill").font(.title2).foregroundStyle(Theme.red)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("该课程当前无可用在线音频源").font(.body.weight(.semibold))
-                    Text(session.streamFailed ?? "").font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                if session.streamFailed != nil && !session.streamReady {
+                    streamFailBanner.padding(.horizontal, 20).padding(.bottom, 6)
                 }
-                Spacer()
-                Button("重试取流") { session.retryStream() }.buttonStyle(.bordered)
-                Button("换一门可播放课程") { app.switchToPlayableCourse() }
-                    .buttonStyle(.borderedProminent).tint(Theme.orange)
-                if !session.sentences.isEmpty {
-                    Button("字幕练习手动推进") { session.advanceManualSubtitleOnly() }
-                        .buttonStyle(.link)
+
+                Spacer(minLength: 4)
+
+                // 舞台中央内容区
+                if session.sentences.isEmpty {
+                    segmentOnlyStage
+                        .padding(.horizontal, 36)
+                } else {
+                    centerSubtitleArea
+                        .padding(.horizontal, 38)
                 }
+
+                Spacer(minLength: 8)
+
+                // 录音 / 状态浮条
+                if session.recorder.isRecording || player.isPreparing {
+                    stageRecordingBar.padding(.horizontal, 24).padding(.bottom, 10)
+                } else if session.streamPreparing && !session.streamReady {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("正在云端取流（首次约 3–10 秒）…").font(.system(size: 11, weight: .semibold))
+                    }
+                    .foregroundStyle(Color.white)
+                    .padding(.horizontal, 14).padding(.vertical, 7)
+                    .background(Capsule().fill(Color.black.opacity(0.45)))
+                    .padding(.bottom, 10)
+                } else if !session.cacheDone && !session.cacheText.isEmpty {
+                    HStack(spacing: 8) {
+                        ProgressView(value: session.cacheFraction).frame(width: 80).tint(Theme.brandGreen)
+                        Text(session.cacheText).font(.system(size: 10.5)).foregroundStyle(Color.white.opacity(0.8)).lineLimit(1)
+                    }
+                    .padding(.horizontal, 12).padding(.vertical, 5)
+                    .background(Capsule().fill(Color.black.opacity(0.4)))
+                    .padding(.bottom, 8)
+                }
+
+                // 七步步骤浮条（七步模式显示）
+                if session.mode == .sevenStep && !session.sentences.isEmpty {
+                    sevenStepOverlayStrip
+                        .padding(.horizontal, 20).padding(.bottom, 10)
+                }
+
+                // 底部毛玻璃控制条
+                stageControlBar
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 14)
             }
         }
+        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .shadow(color: Color.black.opacity(0.14), radius: 22, x: 0, y: 12)
     }
 
-    // MARK: - 左侧主区域
-
-    @ViewBuilder private var leftMain: some View {
-        if session.sentences.isEmpty {
-            segmentOnlyPanel
-        } else {
-            sentencePanel
-        }
-    }
-
-    private var sentencePanel: some View {
+    private var centerSubtitleArea: some View {
         let s = session.curSentence
         let showText = session.subMode != .hidden && (session.mode == .freeListen || session.ccOn)
         let showGloss = showText && session.subMode == .gloss
         let absElapsed = player.currentAbsMs - Double(s?.startMs ?? 0)
-        let activeWord = (session.P.playing && showText && player.isPlaying) ? (s?.wordIndexAt(elapsedMs: absElapsed) ?? -1) : -1
-        let durMs = s?.durMs ?? 1
-        let lapProgress = min(1, max(0, (player.currentAbsMs - Double((s?.startMs ?? 0) - PracticeSession.leadMs)) / Double(durMs + PracticeSession.leadMs + PracticeSession.tailMs)))
+        let activeWord = (player.isPlaying && showText) ? (s?.wordIndexAt(elapsedMs: absElapsed) ?? -1) : -1
 
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                SurfaceCard(padding: 22) {
-                    VStack(alignment: .leading, spacing: 14) {
-                        HStack(spacing: 8) {
-                            BrandBadge(text: session.mode == .freeListen ? "第 \(session.P.s + 1) / \(session.sentences.count) 句 · 自由精听"
-                                       : (session.P.quick ? Steps.QUICK_NAMES[max(0, Steps.quickIndex(session.P.step))] : session.stepLabel), color: Theme.orange)
-                            if showText {
-                                Picker("", selection: Binding(get: { session.subMode }, set: { session.setSubMode($0) })) {
-                                    Text("原文").tag(SubtitleDisplayMode.english)
-                                    Text("词下释义").tag(SubtitleDisplayMode.gloss)
-                                }.pickerStyle(.segmented).frame(width: 142).labelsHidden()
-                            } else {
-                                Button("显示字幕 (C)") { session.setSubMode(.english) }
-                                    .buttonStyle(.borderless).font(.caption).foregroundStyle(Theme.orangeDeep)
-                            }
-                            Spacer()
+        return VStack(spacing: 16) {
+            // 绿色大圆播放键（参考 player.png 中央 brandGreen 圆钮）
+            Button {
+                if session.mode == .freeListen { session.toggleFreePlay() } else { session.handlePrimary() }
+            } label: {
+                ZStack {
+                    Circle().fill(Theme.brandGreenDark).frame(width: 62, height: 62).offset(y: 4)
+                    Circle().fill(Theme.brandGreen).frame(width: 62, height: 62)
+                    Image(systemName: session.P.recording ? "stop.fill" : (player.isPlaying ? "pause.fill" : "play.fill"))
+                        .font(.system(size: 24, weight: .bold)).foregroundStyle(.white)
+                        .offset(x: (!player.isPlaying && !session.P.recording) ? 2 : 0)
+                }
+            }
+            .buttonStyle(.plain)
+            .shadow(color: Color.black.opacity(0.28), radius: 12, y: 6)
+            .help("空格键：播放 / 暂停 / 主控")
+
+            if let s {
+                if showGloss {
+                    FlowLayout(spacing: 10, rowSpacing: 12, alignment: .center) {
+                        ForEach(Array(s.words.enumerated()), id: \.offset) { idx, w in
+                            let gloss = LessonBuilder.wordGloss(deck: app.deck, token: w.w)
+                            let hot = activeWord == idx
                             Button {
-                                session.toggleCurrentSentencePhrase()
+                                session.tapWord(w.w, wordIdx: idx, sentIdx: session.P.s)
                             } label: {
-                                let saved = s.map { app.isPhraseSaved(english: $0.text, vid: session.course.id, startMs: $0.startMs) } ?? false
-                                Label(saved ? "已存短语" : "收藏短语", systemImage: saved ? "star.fill" : "star")
-                                    .font(.caption.weight(.medium))
-                            }.buttonStyle(.borderless).foregroundStyle(Theme.amber)
+                                VStack(spacing: 3) {
+                                    Text(w.w)
+                                        .font(.system(size: min(30, max(19, session.fontSize - 4)), weight: .bold))
+                                        .foregroundStyle(.white)
+                                    Text(gloss.isEmpty ? "·" : gloss)
+                                        .font(.system(size: 11, weight: .medium))
+                                        .foregroundStyle(hot ? Color.white : Theme.skyLight.opacity(0.85))
+                                }
+                                .padding(.horizontal, hot ? 7 : 2).padding(.vertical, 4)
+                                .background(RoundedRectangle(cornerRadius: 8).fill(hot ? Theme.brandGreen : Color.clear))
+                            }.buttonStyle(.plain)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .center)
+                } else if showText {
+                    FlowLayout(spacing: 8, rowSpacing: 10, alignment: .center) {
+                        ForEach(Array(s.words.enumerated()), id: \.offset) { idx, w in
+                            let hot = activeWord == idx
                             Button {
-                                session.openLessonForCurrent()
-                            } label: { Label("精讲这句 (P)", systemImage: "sparkles").font(.caption.weight(.semibold)) }
-                            .buttonStyle(.borderless).foregroundStyle(Theme.violet)
-                            .disabled(s == nil)
+                                session.tapWord(w.w, wordIdx: idx, sentIdx: session.P.s)
+                            } label: {
+                                Text(w.w)
+                                    .font(.system(size: min(38, max(24, session.fontSize + 2)), weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, hot ? 7 : 2).padding(.vertical, 2)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 7)
+                                            .fill(hot ? Theme.brandGreen.opacity(0.85) : Color.clear)
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 7)
+                                            .strokeBorder(hot ? Theme.brandGreen : Color.clear, lineWidth: 2)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                            .help("点击查看「\(w.w)」词卡")
                         }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .center)
+                } else {
+                    VStack(spacing: 8) {
+                        Text("字幕已隐藏 · 专注听节奏与语调")
+                            .font(.system(size: 22, weight: .bold)).foregroundStyle(Color.white.opacity(0.9))
+                        Text("本句 \(s.words.count) 个词 · 点「字幕」或按 C / G 开启原文与词下释义")
+                            .font(.system(size: 12)).foregroundStyle(Color.white.opacity(0.55))
+                    }
+                    .padding(.vertical, 12)
+                }
 
-                        if let s {
-                            if showGloss {
-                                FlowLayout(spacing: 7, rowSpacing: 11) {
-                                    ForEach(Array(s.words.enumerated()), id: \.offset) { idx, w in
-                                        let gloss = LessonBuilder.wordGloss(deck: app.deck, token: w.w)
-                                        let hot = activeWord == idx
-                                        Button {
-                                            session.tapWord(w.w, wordIdx: idx, sentIdx: session.P.s)
-                                        } label: {
-                                            VStack(spacing: 3) {
-                                                Text(w.w)
-                                                    .font(.system(size: session.fontSize, weight: hot ? .bold : .medium))
-                                                    .foregroundStyle(hot ? Color.white : Color.primary)
-                                                Text(gloss.isEmpty ? "·" : gloss)
-                                                    .font(.system(size: max(11, session.fontSize * 0.46)))
-                                                    .foregroundStyle(hot ? Color.white.opacity(0.92) : (gloss.isEmpty ? Color.secondary.opacity(0.45) : Color(hex: 0xA84C17)))
-                                            }
-                                            .padding(.horizontal, 6).padding(.vertical, 4)
-                                            .background(RoundedRectangle(cornerRadius: 8).fill(hot ? Theme.orange : Color.primary.opacity(0.025)))
-                                        }.buttonStyle(.plain)
-                                    }
-                                }
-                            } else if showText {
-                                FlowLayout(spacing: 4, rowSpacing: 10) {
-                                    ForEach(Array(s.words.enumerated()), id: \.offset) { idx, w in
-                                        Button {
-                                            session.tapWord(w.w, wordIdx: idx, sentIdx: session.P.s)
-                                        } label: {
-                                            Text(w.w)
-                                                .font(.system(size: session.fontSize, weight: activeWord == idx ? .bold : .medium))
-                                                .foregroundStyle(activeWord == idx ? Color.white : Color.primary)
-                                                .padding(.horizontal, 6).padding(.vertical, 3)
-                                                .background(RoundedRectangle(cornerRadius: 7).fill(activeWord == idx ? Theme.orange : Color.clear))
-                                        }
-                                        .buttonStyle(.plain)
-                                        .help("点击查看「\(w.w)」词根词缀与讲解")
-                                    }
-                                }
-                            } else {
-                                VStack(alignment: .leading, spacing: 10) {
-                                    Text("字幕已关闭 · 专注听节奏与语调")
-                                        .font(.title2.weight(.medium)).foregroundStyle(.secondary)
-                                    Text("本句共 \(s.words.count) 个词 · 点击右上角「显示字幕」或按 C 查看原文")
-                                        .font(.callout).foregroundStyle(.tertiary)
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.vertical, 18)
-                            }
+                HStack(spacing: 10) {
+                    Text(session.lapLabel)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Theme.brandGreen.opacity(0.95))
+                        .lineLimit(1)
+                    if let sc = session.lastScore {
+                        Button {
+                            session.rightTab = 0
+                            scoreExpanded = true
+                            locateNonce += 1
+                        } label: {
+                            Label("\(sc.valid ? "\(sc.total) 分" : sc.grade)", systemImage: "star.circle.fill")
+                                .font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.heading)
+                                .padding(.horizontal, 10).padding(.vertical, 4)
+                                .background(Capsule().fill(Theme.yellow))
+                        }.buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
 
-                            ProgressView(value: (player.isPlaying || session.P.playing) ? lapProgress : 0)
-                                .tint(Theme.orange)
+    // MARK: - 舞台控制条与步骤浮条
 
-                            HStack(spacing: 12) {
-                                Text("句子 \(session.P.s + 1) / \(session.sentences.count)")
-                                    .font(.callout.weight(.medium))
-                                Text("\(Fmt.fmtMs(s.startMs)) – \(Fmt.fmtMs(s.endMs)) · \(String(format: "%.1f", Double(s.durMs)/1000.0))s · \(s.words.count) 词")
-                                    .font(.caption).foregroundStyle(.secondary)
-                                Spacer()
-                                Text(session.lapLabel).font(.caption).foregroundStyle(Theme.orangeDeep).lineLimit(1)
-                            }
-
-                            if showText && !s.chunks.isEmpty {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    HStack {
-                                        Text("意群切分").font(.caption).foregroundStyle(.secondary)
-                                        Text("点击胶囊收藏为短语").font(.caption2).foregroundStyle(.tertiary)
-                                    }
-                                    FlowLayout(spacing: 8, rowSpacing: 6) {
-                                        ForEach(Array(s.chunks.enumerated()), id: \.offset) { _, c in
-                                            let saved = session.isChunkSaved(c)
-                                            Button { session.toggleChunkPhrase(c) } label: {
-                                                HStack(spacing: 4) {
-                                                    Image(systemName: saved ? "star.fill" : "plus").font(.system(size: 9))
-                                                    Text(c).font(.callout)
-                                                }
-                                                .padding(.horizontal, 10).padding(.vertical, 5)
-                                                .background(Capsule().fill(saved ? Theme.amber.opacity(0.22) : Theme.teal.opacity(0.12)))
-                                            }.buttonStyle(.plain)
-                                        }
-                                    }
-                                }
-                            }
-
-                            if showText && !s.changes.isEmpty {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    Text("语流音变提示").font(.caption).foregroundStyle(.secondary)
-                                    FlowLayout(spacing: 8, rowSpacing: 6) {
-                                        ForEach(Array(s.changes.enumerated()), id: \.offset) { _, c in
-                                            VStack(alignment: .leading, spacing: 2) {
-                                                Text("\(c.from) · \(c.type) \(Steps.stars(c.type))")
-                                                    .font(.caption.weight(.semibold)).foregroundStyle(Theme.orangeDeep)
-                                                if !c.hint.isEmpty {
-                                                    Text(c.hint).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
-                                                }
-                                            }
-                                            .padding(.horizontal, 10).padding(.vertical, 6)
-                                            .background(RoundedRectangle(cornerRadius: 9).fill(Theme.orange.opacity(0.09)))
-                                        }
-                                    }
-                                }
-                            }
+    private var sevenStepOverlayStrip: some View {
+        let steps = session.P.quick ? Steps.QUICK_STEPS : Array(0..<7)
+        return HStack(spacing: 5) {
+            ForEach(Array(steps.enumerated()), id: \.element) { pos, stepIdx in
+                let isCur = session.P.step == stepIdx
+                let done = pos < (session.P.quick ? max(0, Steps.quickIndex(session.P.step)) : session.P.step)
+                Button { session.jumpToStep(stepIdx) } label: {
+                    HStack(spacing: 4) {
+                        ZStack {
+                            Circle().fill(isCur ? Color.white.opacity(0.25) : (done ? Theme.brandGreen : Color.white.opacity(0.14)))
+                                .frame(width: 17, height: 17)
+                            Text(done && !isCur ? "✓" : "\(pos + 1)").font(.system(size: 9, weight: .heavy))
+                                .foregroundStyle(isCur || done ? Color.white : Color.white.opacity(0.8))
                         }
+                        Text(session.P.quick ? Steps.QUICK_NAMES[pos] : Steps.shortName(stepIdx))
+                            .font(.system(size: 10.5, weight: isCur ? .bold : .medium))
+                            .foregroundStyle(isCur ? Color.white : Color.white.opacity(0.78))
+                    }
+                    .padding(.horizontal, 7).padding(.vertical, 5)
+                    .background(Capsule().fill(isCur ? Theme.brandGreen : Color.white.opacity(0.08)))
+                }
+                .buttonStyle(.plain)
+                .help(Steps.HINT[stepIdx])
+            }
+            Spacer(minLength: 4)
+            Button {
+                session.toggleQuickMode()
+            } label: {
+                Text(session.P.quick ? "快练开" : "快练")
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundStyle(session.P.quick ? Theme.brandGreenDark : Color.white)
+                    .padding(.horizontal, 9).padding(.vertical, 5)
+                    .background(Capsule().fill(session.P.quick ? Theme.brandGreen : Color.white.opacity(0.14)))
+            }.buttonStyle(.plain)
+        }
+        .padding(7)
+        .background(RoundedRectangle(cornerRadius: 14).fill(Color.black.opacity(0.38)))
+    }
+
+    private var stageControlBar: some View {
+        VStack(spacing: 8) {
+            if session.abA != nil {
+                StageABRows(session: session, player: player)
+            }
+
+            StageScrubBar(session: session, player: player)
+
+            HStack(spacing: 8) {
+                // 左：上一句 / 重听 / 下一句 白圆钮
+                circleWhiteBtn(icon: "backward.end.fill", help: "上一句 (←)") { session.prevSentence() }
+                circleWhiteBtn(icon: "arrow.counterclockwise", help: "重听 (R)") { session.replay() }
+                circleWhiteBtn(icon: "forward.end.fill", help: "下一句 (→)") { session.nextSentence() }
+
+                Spacer(minLength: 4)
+
+                // 字幕胶囊（纯 Button + popover，避免系统 Menu 外观污染）
+                Button { popSub.toggle() } label: {
+                    controlPillLabel(icon: "captions.bubble.fill",
+                                     text: session.subMode == .gloss ? "词下" : (session.subMode == .hidden ? "字幕关" : "字幕"),
+                                     active: session.subMode != .hidden)
+                }
+                .buttonStyle(.plain)
+                .popover(isPresented: $popSub, arrowEdge: .top) {
+                    popMenuContent(width: 196) {
+                        popItem("英文原文 (C)", icon: "text.alignleft", checked: session.subMode == .english) { session.setSubMode(.english); popSub = false }
+                        popItem("词下释义 (G)", icon: "character.book.closed", checked: session.subMode == .gloss) { session.setSubMode(.gloss); popSub = false }
+                        popItem("隐藏字幕", icon: "eye.slash", checked: session.subMode == .hidden) { session.setSubMode(.hidden); popSub = false }
+                        Divider().padding(.vertical, 2)
+                        popItem(session.ccOn ? "关闭七步字幕" : "开启七步字幕", icon: "captions.bubble", checked: session.ccOn) { session.toggleCc(); popSub = false }
                     }
                 }
 
-                // 主控制区
-                SurfaceCard(padding: 18) {
-                    VStack(spacing: 12) {
-                        HStack(spacing: 12) {
-                            Button { session.replay() } label: {
-                                Label("重听 (R)", systemImage: "arrow.counterclockwise")
-                            }.buttonStyle(.bordered).controlSize(.large)
+                // 字号胶囊
+                Button { popFont.toggle() } label: {
+                    Text("Aa").font(.system(size: 12, weight: .heavy)).foregroundStyle(Theme.textPrimary)
+                        .padding(.horizontal, 10).padding(.vertical, 7)
+                        .background(RoundedRectangle(cornerRadius: 12).fill(Color.white))
+                }
+                .buttonStyle(.plain)
+                .popover(isPresented: $popFont, arrowEdge: .top) {
+                    popMenuContent(width: 168) {
+                        popItem("缩小字号 A-") { session.adjustFontSize(-2); popFont = false }
+                        popItem("放大字号 A+") { session.adjustFontSize(2); popFont = false }
+                        popItem("默认字号") { session.fontSize = app.prefs.fontSize; popFont = false }
+                    }
+                }
 
-                            Button { session.handlePrimary() } label: {
+                // 语速胶囊
+                Button { popSpeed.toggle() } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "bolt.fill").font(.system(size: 10)).foregroundStyle(Theme.primaryBlueDark)
+                        Text(String(format: "%.2gx", session.speed)).font(.system(size: 12, weight: .heavy)).foregroundStyle(Theme.textPrimary)
+                    }
+                    .padding(.horizontal, 10).padding(.vertical, 7)
+                    .background(RoundedRectangle(cornerRadius: 12).fill(Color.white))
+                }
+                .buttonStyle(.plain)
+                .popover(isPresented: $popSpeed, arrowEdge: .top) {
+                    popMenuContent(width: 156) {
+                        ForEach(Self.speedPresets, id: \.self) { (v: Double) in
+                            let isCurSpeed: Bool = abs(Double(session.speed) - v) < 0.01
+                            let label = String(format: "%.2gx 倍速", v)
+                            Button {
+                                session.setSpeed(Float(v))
+                                popSpeed = false
+                            } label: {
                                 HStack(spacing: 8) {
-                                    Image(systemName: primaryIcon)
-                                    Text(session.primaryButtonTitle).font(.body.weight(.semibold))
-                                }.frame(minWidth: 156)
+                                    Image(systemName: isCurSpeed ? "checkmark.circle.fill" : "bolt.fill")
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .foregroundStyle(isCurSpeed ? Theme.brandGreen : Theme.textSecondary)
+                                        .frame(width: 16)
+                                    Text(label)
+                                        .font(.system(size: 12.5, weight: isCurSpeed ? .bold : .medium))
+                                        .foregroundStyle(isCurSpeed ? Theme.brandGreenDark : Theme.textPrimary)
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(.horizontal, 10).padding(.vertical, 7)
+                                .contentShape(Rectangle())
                             }
-                            .buttonStyle(.borderedProminent)
-                            .tint(session.P.recording ? Theme.red : Theme.orange)
-                            .controlSize(.large)
-                            .keyboardShortcut(.defaultAction)
-
-                            Button { session.startShadowRecording() } label: {
-                                Label(session.P.recording ? "结束并评分" : "跟读评分 (S)", systemImage: session.P.recording ? "stop.circle.fill" : "mic.fill")
-                            }
-                            .buttonStyle(.bordered).tint(Theme.red).controlSize(.large)
-
-                            Spacer()
-
-                            Button { session.prevSentence() } label: { Label("上一句", systemImage: "chevron.left") }
-                                .buttonStyle(.bordered).help("快捷键 ←")
-                            Button { session.nextSentence() } label: { Label("下一句", systemImage: "chevron.right") }
-                                .buttonStyle(.bordered).help("快捷键 →")
-                        }
-
-                        HStack(spacing: 16) {
-                            Button { session.startRecordingImmediately() } label: { Label("立即开口录", systemImage: "bolt.fill") }
-                                .buttonStyle(.link).font(.callout)
-
-                            Button {
-                                if let s { app.toggleReview(chunk: s.text, vid: session.course.id, sec: session.section.n, si: session.P.s) }
-                            } label: {
-                                let inR = s.map { app.review.contains($0.text) } ?? false
-                                Label(inR ? "移出明日复习" : "加入明日复习", systemImage: inR ? "checkmark.circle.fill" : "plus.circle")
-                            }.buttonStyle(.link).font(.callout)
-
-                            Spacer()
-
-                            Text("空格 主控 · R 重听 · S 录音 · G 字幕模式 · A AB循环")
-                                .font(.caption2).foregroundStyle(.tertiary)
+                            .buttonStyle(.plain)
                         }
                     }
                 }
 
-                if session.mode == .freeListen {
-                    ABTimelineBar(session: session, player: player).padding(.horizontal, 1)
-                }
-
-                if session.recorder.isRecording || player.isPreparing {
-                    recordingCard
-                }
-
-                if let sc = session.lastScore {
-                    scoreCard(sc)
-                }
-
-                if session.mode == .sevenStep && session.P.step == 5 {
-                    hardPracticeCard
-                }
-            }
-            .padding(20)
-        }
-    }
-
-    private var primaryIcon: String {
-        if !session.streamReady { return "arrow.clockwise" }
-        if session.P.recording { return "stop.circle.fill" }
-        if session.mode == .sevenStep && session.P.isUserStep { return session.P.step == 6 ? "mic.fill" : "checkmark.circle.fill" }
-        return player.isPlaying ? "pause.fill" : "play.fill"
-    }
-
-    private var recordingCard: some View {
-        SurfaceCard(padding: 16) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Circle().fill(Theme.red).frame(width: 9, height: 9)
-                    Text(session.recorder.isRecording ? "正在录音 · \(String(format: "%.1f", Double(recorder.elapsedMs) / 1000.0))s" : "正在准备音频…")
-                        .font(.callout.weight(.semibold)).foregroundStyle(Theme.red)
-                    Spacer()
-                    if session.recorder.isRecording {
-                        Text("电平 \(recorder.level) / 100").font(.caption).foregroundStyle(.secondary)
-                        Button("结束并评分") { session.finishRecordingAndScore() }
-                            .buttonStyle(.borderedProminent).tint(Theme.red)
+                // 循环胶囊（品牌绿玩具立体按钮）
+                Button { popLoop.toggle() } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "repeat").font(.system(size: 11, weight: .bold))
+                        Text(session.abLoopOn || session.loopCurrentSentence ? "循环中" : "循环").font(.system(size: 12, weight: .heavy))
                     }
-                }
-                if session.recorder.isRecording {
-                    GeometryReader { geo in
-                        HStack(alignment: .bottom, spacing: 3) {
-                            ForEach(Array(levels.enumerated()), id: \.offset) { _, lv in
-                                RoundedRectangle(cornerRadius: 2)
-                                    .fill(lv >= 14 ? Theme.orange : Color.secondary.opacity(0.25))
-                                    .frame(width: max(2, (geo.size.width - 39 * 3) / 40), height: max(4, CGFloat(lv) / 100 * geo.size.height))
-                            }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .background(
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 12).fill(Theme.brandGreenDark).offset(y: 3)
+                            RoundedRectangle(cornerRadius: 12).fill(Theme.brandGreen)
                         }
-                    }.frame(height: 54)
+                    )
                 }
-            }
-        }
-    }
-
-    private func scoreCard(_ sc: ShadowScore.Result) -> some View {
-        SurfaceCard(padding: 18) {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(spacing: 16) {
-                    ZStack {
-                        Circle().fill(Theme.scoreColor(sc.total).opacity(0.15)).frame(width: 74, height: 74)
-                        Circle().strokeBorder(Theme.scoreColor(sc.total), lineWidth: 3).frame(width: 74, height: 74)
-                        Text(sc.valid ? "\(sc.total)" : "—").font(.system(size: 28, weight: .bold)).foregroundStyle(Theme.scoreColor(sc.total))
-                    }
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("跟读节奏评分 · \(sc.grade)").font(.title3.weight(.semibold))
-                        Text("本地信号模型（节奏/完整/停顿/音量/起音），不评判口音好坏、不排名")
-                            .font(.caption).foregroundStyle(.secondary)
-                        Text("原句 \(sc.refDurMs)ms · \(sc.refWpm) wpm　｜　你的录音 \(sc.recDurMs)ms · \(sc.recWpm) wpm")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                }
-
-                if sc.valid {
-                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-                        subBar("节奏同步", sc.rhythm, 30)
-                        subBar("时长完整", sc.complete, 20)
-                        subBar("流利停顿", sc.fluency, 20)
-                        subBar("音量清晰", sc.volume, 15)
-                        subBar("起音响应", sc.onset, 15)
+                .buttonStyle(.plain)
+                .padding(.bottom, 3)
+                .popover(isPresented: $popLoop, arrowEdge: .top) {
+                    popMenuContent(width: 238) {
+                        popItem(session.loopCurrentSentence ? "单句循环已开" : "开启单句循环", icon: "repeat.1", checked: session.loopCurrentSentence) {
+                            session.loopCurrentSentence.toggle()
+                            session.player.stopRepeat()
+                            if session.loopCurrentSentence {
+                                if session.abLoopOn { session.stopABLoop(silent: true) }
+                                session.playFreeCurrent()
+                            }
+                            popLoop = false
+                        }
+                        popItem(session.abLoopOn ? "退出 AB 区间循环 (A)" : "开启当前句 AB 循环 (A)", icon: "repeat", checked: session.abLoopOn) {
+                            session.toggleABLoop(); popLoop = false
+                        }
+                        Divider().padding(.vertical, 2)
+                        popItem("以当前播放头设 A ([)", icon: "a.circle") { session.markPlayheadAsA(); popLoop = false }
+                        popItem("以当前播放头设 B (])", icon: "b.circle") { session.markPlayheadAsB(); popLoop = false }
+                        if session.abA != nil || session.abB != nil {
+                            popItem("清除 AB 区间", icon: "xmark.circle") { session.clearABRange(); popLoop = false }
+                        }
+                        if session.mode == .sevenStep {
+                            Divider().padding(.vertical, 2)
+                            popItem("复读遍数设置… (L)", icon: "slider.horizontal.3") { session.showLoopSheet = true; popLoop = false }
+                        }
                     }
                 }
 
-                VStack(alignment: .leading, spacing: 4) {
-                    ForEach(Array(sc.tips.enumerated()), id: \.offset) { _, tip in
-                        Label(tip, systemImage: "lightbulb.fill").font(.callout).foregroundStyle(.secondary)
-                    }
-                }
-
-                HStack(spacing: 12) {
+                // 七步模式主按钮
+                if session.mode == .sevenStep {
                     Button {
-                        if let s = session.curSentence { session.previewSentenceAudio(s) }
-                    } label: { Label("试听原声", systemImage: "play.circle") }.buttonStyle(.bordered)
-                    Button {
-                        session.preview.toggle(path: sc.recPath)
+                        session.handlePrimary()
                     } label: {
-                        Label(session.preview.playingPath == sc.recPath ? "停止回放" : "试听我的录音",
-                              systemImage: session.preview.playingPath == sc.recPath ? "stop.circle" : "ear")
-                    }.buttonStyle(.bordered)
-                    Button("重新录一遍") { session.startRecordingImmediately() }.buttonStyle(.bordered)
-                    Spacer()
-                    Button("下一句") { session.nextSentence() }.buttonStyle(.borderedProminent).tint(Theme.orange)
+                        Text(session.P.recording ? "结束评分" : session.primaryButtonTitle)
+                    }
+                    .buttonStyle(ToyButtonStyle(
+                        color: session.P.recording ? Theme.red : Theme.brandGreen,
+                        shadowColor: session.P.recording ? Color(hex: 0xC62828) : Theme.brandGreenDark,
+                        cornerRadius: 12, hPad: 11, vPad: 8, depth: 3, fontSize: 12
+                    ))
+                    .help("空格键执行主按钮；点击步骤胶囊可跳步")
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .background(
+            ZStack {
+                RoundedRectangle(cornerRadius: 22, style: .continuous).fill(.ultraThinMaterial)
+                RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.white.opacity(0.88))
+            }
+        )
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Color.white.opacity(0.65), lineWidth: 1))
+        .shadow(color: Color.black.opacity(0.14), radius: 12, y: 4)
+    }
+
+    private func popMenuContent<Content: View>(width: CGFloat, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 2) { content() }
+            .padding(8)
+            .frame(width: width, alignment: .leading)
+            .background(Color.white)
+    }
+
+    private func popItem(_ title: String, icon: String = "checkmark.circle", checked: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: checked ? "checkmark.circle.fill" : icon)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(checked ? Theme.brandGreen : Theme.textSecondary)
+                    .frame(width: 16)
+                Text(title)
+                    .font(.system(size: 12.5, weight: checked ? .bold : .medium))
+                    .foregroundStyle(checked ? Theme.brandGreenDark : Theme.textPrimary)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10).padding(.vertical, 8)
+            .background(RoundedRectangle(cornerRadius: 10).fill(checked ? Theme.brandGreen.opacity(0.10) : Color.clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func circleWhiteBtn(icon: String, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(Color(hex: 0x334155))
+                .frame(width: 36, height: 36)
+                .background(Circle().fill(Color.white))
+                .shadow(color: Color.black.opacity(0.08), radius: 3, y: 1)
+        }
+        .buttonStyle(.plain)
+        .help(help)
+    }
+
+    private func controlPillLabel(icon: String, text: String, active: Bool) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: icon).font(.system(size: 10)).foregroundStyle(active ? Theme.primaryBlueDark : Theme.textSecondary)
+            Text(text).font(.system(size: 12, weight: .heavy)).foregroundStyle(active ? Theme.primaryBlueDark : Theme.textPrimary)
+        }
+        .padding(.horizontal, 10).padding(.vertical, 7)
+        .background(RoundedRectangle(cornerRadius: 12).fill(active ? Color(hex: 0xE8F5FE) : Color.white))
+    }
+
+    private var stageRecordingBar: some View {
+        HStack(spacing: 10) {
+            Circle().fill(session.recorder.isRecording ? Theme.red : Theme.yellow).frame(width: 9, height: 9)
+            if session.recorder.isRecording {
+                Text("正在录音 \(String(format: "%.1f", Double(recorder.elapsedMs) / 1000.0))s · 念完点右侧结束")
+                    .font(.system(size: 12, weight: .bold)).foregroundStyle(.white)
+                GeometryReader { geo in
+                    HStack(alignment: .bottom, spacing: 2) {
+                        ForEach(Array(levels.suffix(24).enumerated()), id: \.offset) { _, lv in
+                            Capsule().fill(Theme.brandGreen)
+                                .frame(width: max(2, (geo.size.width - 23 * 2) / 24), height: max(3, CGFloat(lv) / 100 * geo.size.height))
+                        }
+                    }
+                }
+                .frame(width: 110, height: 20)
+                Button("结束并评分") { session.finishRecordingAndScore() }
+                    .toyPrimary(Theme.red, shadow: Color(hex: 0xC62828), fontSize: 12)
+            } else {
+                Text("正在准备音频…").font(.system(size: 12, weight: .bold)).foregroundStyle(.white)
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 8)
+        .background(Capsule().fill(Color.black.opacity(0.62)))
+    }
+
+    private var streamFailBanner: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "speaker.slash.circle.fill").foregroundStyle(Theme.red)
+            Text("当前在线音频源暂不可用").font(.system(size: 12, weight: .bold)).foregroundStyle(.white)
+            Spacer()
+            Button("重试") { session.retryStream() }
+                .buttonStyle(.plain).font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.primaryBlue)
+            Button("换可播课程") { app.switchToPlayableCourse() }
+                .toyPrimary(fontSize: 11)
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.12)))
+    }
+
+    // 无逐句字幕区间泛听舞台中央视图
+    private var segmentOnlyStage: some View {
+        VStack(spacing: 18) {
+            Text("原声区间循环泛听")
+                .font(.system(size: 12, weight: .heavy)).foregroundStyle(Theme.brandGreen)
+                .padding(.horizontal, 12).padding(.vertical, 4)
+                .background(Capsule().fill(Theme.brandGreen.opacity(0.16)))
+            Text("\(session.section.startLabel) – \(session.section.endLabel)")
+                .font(.system(size: 34, weight: .heavy, design: .rounded)).foregroundStyle(.white)
+            Text("本区间 \(String(format: "%.0f", Double(session.section.endMs - session.section.startMs) / 1000)) 秒 · \(session.section.wpm) wpm · 服务端未下发逐句字幕（不伪造文字）")
+                .font(.system(size: 12)).foregroundStyle(Color.white.opacity(0.65)).multilineTextAlignment(.center)
+
+            Button { session.toggleSegmentPlay() } label: {
+                ZStack {
+                    Circle().fill(Theme.brandGreen).frame(width: 64, height: 64)
+                    Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 24)).foregroundStyle(.white)
+                }
+            }.buttonStyle(.plain)
+
+            HStack(spacing: 14) {
+                Button("从头播本段") { session.startSegmentLap() }.toyOutline(.white, fontSize: 12)
+                Toggle("循环播放", isOn: $session.segInfiniteLoop).toggleStyle(.switch).tint(Theme.brandGreen).foregroundStyle(.white)
+                Button("标记本区间已精听") { session.markRestDone() }.toyPrimary(fontSize: 12)
+            }
+            Text(session.lapLabel).font(.caption).foregroundStyle(Theme.brandGreen)
+        }
+    }
+
+    // MARK: - 课程目录横滑卡（参考 PlayerEpisodeStrip）
+
+    private var episodeStrip: some View {
+        VStack(spacing: 8) {
+            HStack {
+                Text("课程目录").font(.system(size: 16, weight: .heavy)).foregroundStyle(Theme.heading)
+                Spacer()
+                Text("自由精听点句即播 · AB 循环 · 词下释义")
+                    .font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
+                Button("查看全部") { showAllSections = true }
+                    .buttonStyle(.plain).font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.greenText)
+                    .padding(.leading, 12)
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 12) {
+                    ForEach(session.course.sections, id: \.id) { sec in
+                        sectionCard(sec)
+                    }
+                    ForEach(session.course.restSections, id: \.id) { sec in
+                        restSectionCard(sec)
+                    }
+                }
+            }
+            .frame(height: 108)
+        }
+    }
+
+    private func sectionCard(_ sec: CourseSection) -> some View {
+        let isCurrent = sec.n == session.section.n
+        let done = app.progress.isDone(session.course.id, sec.n)
+        let pct = done ? 100 : (isCurrent ? min(99, Int(Double(session.P.s) / Double(max(1, session.sentences.count)) * 100)) : 0)
+
+        return Button {
+            if sec.n != session.section.n { session.switchToSection(sec) }
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(done ? "已完成" : (isCurrent ? "继续学习" : "准备开始"))
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundStyle(isCurrent || done ? Theme.brandGreenDark : Theme.textSecondary)
+                HStack(spacing: 10) {
+                    ZStack {
+                        Circle().fill(isCurrent ? Theme.brandGreen : Theme.softGray).frame(width: 40, height: 40)
+                        Image(systemName: isCurrent ? "play.fill" : "text.book.closed")
+                            .font(.system(size: isCurrent ? 15 : 14, weight: .bold))
+                            .foregroundStyle(isCurrent ? Color.white : Theme.textSecondary)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(String(format: "%02d", sec.n))
+                            .font(.system(size: 20, weight: .heavy)).foregroundStyle(Theme.heading)
+                        Text("第\(sec.n)节 · \(sec.startLabel)")
+                            .font(.system(size: 10, weight: .medium)).foregroundStyle(Theme.textSecondary)
+                        Text("完成度 \(pct)% · \(sec.sentences.count) 句")
+                            .font(.system(size: 10)).foregroundStyle(Theme.textSecondary)
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+            .padding(.horizontal, 14).padding(.vertical, 11)
+            .frame(width: 214, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(isCurrent ? Color(hex: 0xF0FBE8) : Color.white))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(isCurrent ? Theme.brandGreen : Theme.borderGray, lineWidth: isCurrent ? 1.6 : 1))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func restSectionCard(_ sec: CourseSection) -> some View {
+        Button {
+            session.switchToRestSection(sec)
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("区间泛听").font(.system(size: 10.5, weight: .bold)).foregroundStyle(Theme.textSecondary)
+                HStack(spacing: 10) {
+                    ZStack {
+                        Circle().fill(Theme.softGray).frame(width: 40, height: 40)
+                        Image(systemName: "waveform").font(.system(size: 15)).foregroundStyle(Theme.primaryBlueDark)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(String(format: "%02d", sec.n)).font(.system(size: 20, weight: .heavy)).foregroundStyle(Theme.heading)
+                        Text("\(sec.startLabel)–\(sec.endLabel)").font(.system(size: 10)).foregroundStyle(Theme.textSecondary)
+                        Text("无逐句字幕区间").font(.system(size: 10)).foregroundStyle(Theme.textSecondary)
+                    }
+                }
+            }
+            .padding(.horizontal, 14).padding(.vertical, 11)
+            .frame(width: 214, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 18).fill(Color.white.opacity(0.85)))
+            .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(Theme.borderGray, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - 右列：逐句精听白色圆角 24 面板
+
+    private var rightPanel: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("逐句精听").font(.system(size: 18, weight: .heavy)).foregroundStyle(Theme.heading)
+                    Text("点句子定位播放，点单词查看释义")
+                        .font(.system(size: 11.5, weight: .medium)).foregroundStyle(Theme.textSecondary)
+                }
+                Spacer()
+                if session.abLoopOn {
+                    Button("退出循环") { session.stopABLoop() }
+                        .buttonStyle(.plain).font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.primaryBlueDark)
+                }
+            }
+
+            // 单句 / 完整 / 精讲 三选一分段控件（参考 ButtonSegment 灰白边框）
+            HStack(spacing: 0) {
+                segmentBtn(0, "单句")
+                segmentBtn(1, "完整")
+                segmentBtn(2, "精讲")
+            }
+            .padding(3)
+            .background(RoundedRectangle(cornerRadius: 12).fill(Color.white))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color(hex: 0xCBD5E1), lineWidth: 1))
+
+            if session.sentences.isEmpty {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("本区间为无字幕泛听段，可切换带字幕的小节：").font(.caption).foregroundStyle(.secondary)
+                        ForEach(session.course.sections, id: \.id) { sec in
+                            Button("第 \(sec.n) 节 · \(sec.sentences.count) 句字幕") { session.switchToSection(sec) }
+                                .buttonStyle(.plain).font(.callout.weight(.semibold)).foregroundStyle(Theme.primaryBlueDark)
+                        }
+                    }.padding(8)
+                }
+                .frame(maxHeight: .infinity)
+            } else if session.rightTab == 0 {
+                sentenceListTab
+            } else if session.rightTab == 1 {
+                FullTranscriptPanel(session: session)
+            } else {
+                InlineLessonPanel(session: session)
+            }
+        }
+        .padding(16)
+        .background(RoundedRectangle(cornerRadius: 24, style: .continuous).fill(Color.white))
+        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(Color(hex: 0xE2E8F0), lineWidth: 1))
+        .shadow(color: Color(hex: 0x0F172A).opacity(0.07), radius: 20, x: 0, y: 10)
+    }
+
+    private func segmentBtn(_ tag: Int, _ title: String) -> some View {
+        let active = session.rightTab == tag
+        return Button { session.rightTab = tag } label: {
+            Text(title)
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(active ? Theme.heading : Theme.textSecondary)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 7)
+                .background(RoundedRectangle(cornerRadius: 9).fill(active ? Color(hex: 0xE2E8F0) : Color.clear))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var sentenceListTab: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 16) {
+                Button {
+                    locateNonce += 1
+                } label: {
+                    Label("定位当前", systemImage: "scope").font(.system(size: 12, weight: .bold))
+                }.buttonStyle(.plain).foregroundStyle(Theme.primaryBlueDark)
+
+                Button {
+                    session.replay()
+                } label: {
+                    Label("重听本句", systemImage: "arrow.clockwise").font(.system(size: 12, weight: .bold))
+                }.buttonStyle(.plain).foregroundStyle(Theme.primaryBlueDark)
+
+                if session.subMode != .gloss {
+                    Button {
+                        session.setSubMode(.gloss)
+                    } label: {
+                        Label("显示词下释义", systemImage: "captions.bubble").font(.system(size: 12, weight: .bold))
+                    }.buttonStyle(.plain).foregroundStyle(Theme.primaryBlueDark)
+                } else {
+                    Button {
+                        session.setSubMode(.english)
+                    } label: {
+                        Label("切回英文", systemImage: "captions.bubble.fill").font(.system(size: 12, weight: .bold))
+                    }.buttonStyle(.plain).foregroundStyle(Theme.primaryBlueDark)
                 }
 
-                // 同一句多次练习历史对比（参考 pronunciation-practice-history）
+                Spacer(minLength: 4)
+
+                Menu {
+                    Button(onlyChangesFilter ? "✓ 只看含音变句子（点击取消）" : "只看含连读/弱读音变句子") {
+                        onlyChangesFilter.toggle()
+                    }
+                    Button("AI 讲整句") { session.aiExplainSentence() }
+                    Button("加入/移出明日复习") {
+                        if let s = session.curSentence {
+                            app.toggleReview(chunk: s.text, vid: session.course.id, sec: session.section.n, si: session.P.s)
+                        }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis").font(.system(size: 13, weight: .heavy)).foregroundStyle(Theme.textSecondary)
+                }
+                .menuStyle(.borderlessButton).fixedSize()
+            }
+            .padding(.horizontal, 2)
+
+            if session.mode == .sevenStep && (session.P.step == 3 || session.P.step == 5) {
+                HStack {
+                    Text("点卡片勾选难读句（已选 \(session.hardChecked.count)）").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.brandGreenDark)
+                    Spacer()
+                    Button("重播勾选句") { session.playMarkedHardSentences() }.toyPrimary(fontSize: 11)
+                }
+                .padding(8)
+                .background(RoundedRectangle(cornerRadius: 10).fill(Theme.greenTint))
+            }
+
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(spacing: 11) {
+                        if let sc = session.lastScore {
+                            scorePanelCard(sc)
+                                .id("scoreCardTop")
+                        }
+                        ForEach(Array(session.sentences.enumerated()), id: \.offset) { idx, s in
+                            if (queueFilter.trimmingCharacters(in: .whitespaces).isEmpty || s.text.localizedCaseInsensitiveContains(queueFilter)) && (!onlyChangesFilter || !s.changes.isEmpty) {
+                                sentenceQueueCard(idx, s)
+                                    .id(idx)
+                            }
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+                .onAppear {
+                    if session.P.step == 3 || session.P.step == 5, session.hardChecked.isEmpty { session.initHardChecked() }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                        proxy.scrollTo(session.P.s, anchor: .top)
+                    }
+                }
+                .onChange(of: locateNonce) { _ in
+                    withAnimation {
+                        if scoreExpanded, session.lastScore != nil {
+                            proxy.scrollTo("scoreCardTop", anchor: .top)
+                        } else {
+                            proxy.scrollTo(session.P.s, anchor: .center)
+                        }
+                    }
+                }
+                .onChange(of: session.P.s) { newVal in
+                    if session.mode == .freeListen || !player.isPlaying {
+                        withAnimation { proxy.scrollTo(newVal, anchor: .center) }
+                    }
+                }
+                .onChange(of: session.lastScore != nil) { hasScore in
+                    if hasScore, session.rightTab == 0 {
+                        withAnimation { proxy.scrollTo("scoreCardTop", anchor: .top) }
+                    }
+                }
+            }
+            .frame(maxHeight: .infinity)
+        }
+    }
+
+    private func sentenceQueueCard(_ idx: Int, _ s: Sentence) -> some View {
+        let isCur = session.P.s == idx
+        let showRowText = session.subMode != .hidden && (session.mode == .freeListen || session.ccOn)
+        let saved = app.isPhraseSaved(english: s.text, vid: session.course.id, startMs: s.startMs)
+        let isHardStep = session.mode == .sevenStep && (session.P.step == 3 || session.P.step == 5)
+        let checked = session.hardChecked.contains(idx)
+
+        // AB 区间标签判定（参考 ab-loop.jpg：循环起点卡显示「A · 循环起点」，其余相交卡显示「循环区间」）
+        let aStart = session.abA ?? -1
+        let bEnd = session.abB ?? -1
+        let inAB = aStart >= 0 && bEnd > aStart && s.endMs > aStart && s.startMs < bEnd
+        let isABStart = inAB && (session.sentences.firstIndex { $0.endMs > aStart } == idx)
+        let highlightAB = session.abLoopOn && inAB
+        let absElapsed = player.currentAbsMs - Double(s.startMs)
+        let activeWord = (isCur && player.isPlaying) ? s.wordIndexAt(elapsedMs: absElapsed) : -1
+
+        let cardBg: Color = highlightAB ? Color(hex: 0xEFF8FF) : (isCur ? Color(hex: 0xF4FAFF) : Color.white)
+        let cardStroke: Color = highlightAB ? Color(hex: 0x38BDF8) : (isCur ? Color(hex: 0x7DD3FC) : Color(hex: 0xE8EEF5))
+
+        return VStack(alignment: .leading, spacing: 8) {
+            if inAB && session.abA != nil {
+                Text(isABStart ? "A · 循环起点" : "循环区间")
+                    .font(.system(size: 11, weight: .heavy))
+                    .foregroundStyle(Color(hex: 0x0284C7))
+            }
+
+            // 顶部控件行：▶ 时间 … 麦克风 / 释义 / 星标 / …
+            HStack(spacing: 8) {
+                if isHardStep {
+                    Image(systemName: checked ? "checkmark.square.fill" : "square")
+                        .font(.system(size: 16)).foregroundStyle(checked ? Theme.brandGreen : Theme.textSecondary)
+                }
+                Button {
+                    session.jumpToSentence(idx)
+                } label: {
+                    Image(systemName: player.isPlaying && isCur ? "speaker.wave.2.fill" : "play.fill")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(Theme.primaryBlueDark)
+                        .frame(width: 30, height: 26)
+                        .background(RoundedRectangle(cornerRadius: 8).fill(Theme.skyLight.opacity(0.7)))
+                }
+                .buttonStyle(.plain)
+
+                Text(Fmt.fmtMs(s.startMs))
+                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    .foregroundStyle(Theme.textSecondary)
+
+                Spacer(minLength: 4)
+
+                // 麦克风：定位该句并立即录音评分
+                Button {
+                    session.jumpToSentence(idx)
+                    session.startRecordingImmediately()
+                } label: {
+                    Image(systemName: session.recorder.isRecording && isCur ? "mic.fill" : "mic")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(session.recorder.isRecording && isCur ? Theme.red : Theme.primaryBlueDark)
+                        .frame(width: 28, height: 26)
+                }
+                .buttonStyle(.plain)
+                .help("录这一句并评分")
+
+                // 释义小绿方块按钮
+                Button {
+                    session.setSubMode(session.subMode == .gloss ? .english : .gloss)
+                } label: {
+                    Text("译").font(.system(size: 12, weight: .heavy))
+                        .foregroundStyle(session.subMode == .gloss ? Color.white : Theme.brandGreenDark)
+                        .frame(width: 28, height: 26)
+                        .background(RoundedRectangle(cornerRadius: 8).fill(session.subMode == .gloss ? Theme.brandGreen : Theme.greenTint))
+                }
+                .buttonStyle(.plain)
+                .help("切换词下中文短释义")
+
+                // 黄色星标按钮
+                Button {
+                    session.P.s = idx
+                    session.toggleCurrentSentencePhrase()
+                } label: {
+                    Image(systemName: saved ? "star.fill" : "star")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(Theme.amber)
+                        .frame(width: 30, height: 28)
+                        .background(RoundedRectangle(cornerRadius: 9).fill(Color(hex: 0xFFF9E6)))
+                }
+                .buttonStyle(.plain)
+                .help(saved ? "移出短语库" : "收藏本句到短语库")
+
+                Menu {
+                    Button("循环播放本句 AB") { session.loopSentenceAB(idx) }
+                    Button("生成这句三卡精讲") { session.openLessonForSentence(idx); session.rightTab = 2 }
+                    Button("AI 讲整句（语法拆解）") { session.jumpToSentence(idx); session.aiExplainSentence() }
+                    Divider()
+                    Button(app.review.contains(s.text) ? "移出明日复习" : "加入明日复习") {
+                        app.toggleReview(chunk: s.text, vid: session.course.id, sec: session.section.n, si: idx)
+                    }
+                } label: {
+                    Text("···").font(.system(size: 13, weight: .heavy)).foregroundStyle(Theme.textSecondary)
+                        .frame(width: 28, height: 26)
+                        .background(RoundedRectangle(cornerRadius: 8).fill(Theme.softGray.opacity(0.6)))
+                }
+                .menuStyle(.borderlessButton).fixedSize()
+            }
+
+            // 英文正文（可点击逐词查词）
+            if showRowText {
+                if session.subMode == .gloss {
+                    FlowLayout(spacing: 8, rowSpacing: 8) {
+                        ForEach(Array(s.words.enumerated()), id: \.offset) { wi, w in
+                            let gloss = LessonBuilder.wordGloss(deck: app.deck, token: w.w)
+                            Button { session.tapWord(w.w, wordIdx: wi, sentIdx: idx, sentence: s) } label: {
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(w.w).font(.system(size: 15, weight: .bold))
+                                        .foregroundStyle(wi == activeWord ? Theme.primaryBlueDark : Theme.heading)
+                                    Text(gloss.isEmpty ? "·" : gloss).font(.system(size: 9.5)).foregroundStyle(Theme.brandGreenDark.opacity(0.8))
+                                }
+                            }.buttonStyle(.plain)
+                        }
+                    }
+                } else {
+                    FlowLayout(spacing: 4, rowSpacing: 5) {
+                        ForEach(Array(s.words.enumerated()), id: \.offset) { wi, w in
+                            Button { session.tapWord(w.w, wordIdx: wi, sentIdx: idx, sentence: s) } label: {
+                                Text(w.w)
+                                    .font(.system(size: 15.5, weight: .semibold))
+                                    .foregroundStyle(wi == activeWord ? Theme.primaryBlueDark : Color(hex: 0x1E293B))
+                                    .background(RoundedRectangle(cornerRadius: 4).fill(wi == activeWord ? Theme.skyLight.opacity(0.7) : Color.clear))
+                            }.buttonStyle(.plain)
+                        }
+                    }
+                }
+
+                // 底部灰色参考行（真实词库短释义拼接，明确标注非通顺译文）
+                let glossLine = LessonBuilder.phraseGloss(deck: app.deck, text: s.text)
+                if !glossLine.isEmpty {
+                    Text("词义参考：" + glossLine)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Color(hex: 0x94A3B8))
+                        .lineLimit(2)
+                }
+            } else {
+                Text("字幕已隐藏 · \(s.words.count) 词 · \(String(format: "%.1f", Double(s.durMs) / 1000.0)) 秒")
+                    .font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.textSecondary)
+            }
+
+            if isCur && showRowText {
+                HStack(spacing: 6) {
+                    ForEach(Array(s.chunks.prefix(3).enumerated()), id: \.offset) { _, c in
+                        let cSaved = session.isChunkSaved(c)
+                        Button { session.toggleChunkPhrase(c) } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: cSaved ? "star.fill" : "plus").font(.system(size: 8))
+                                Text(c).font(.system(size: 10.5, weight: .medium)).lineLimit(1)
+                            }
+                            .padding(.horizontal, 7).padding(.vertical, 3)
+                            .background(Capsule().fill(cSaved ? Theme.yellow.opacity(0.28) : Color(hex: 0xECFDF5)))
+                            .foregroundStyle(cSaved ? Theme.brandGreenDark : Theme.textPrimary)
+                        }
+                        .buttonStyle(.plain)
+                        .help("点击收藏/取消该意群短语")
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(cardBg))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(cardStroke, lineWidth: (highlightAB || isCur) ? 1.5 : 1))
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if isHardStep {
+                if session.hardChecked.contains(idx) { session.hardChecked.remove(idx) }
+                else { session.hardChecked.insert(idx) }
+            } else {
+                session.jumpToSentence(idx)
+            }
+        }
+    }
+
+    // MARK: - 评分与同句录音历史卡（位于单句列表顶部，样式玩具化）
+
+    private func scorePanelCard(_ sc: ShadowScore.Result) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                ZStack {
+                    Circle().fill(Theme.scoreColor(sc.total).opacity(0.14)).frame(width: 56, height: 56)
+                    Circle().strokeBorder(Theme.scoreColor(sc.total), lineWidth: 3).frame(width: 56, height: 56)
+                    Text(sc.valid ? "\(sc.total)" : "—").font(.system(size: 22, weight: .heavy)).foregroundStyle(Theme.scoreColor(sc.total))
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("跟读评分 · \(sc.grade)").font(.system(size: 14, weight: .heavy)).foregroundStyle(Theme.heading)
+                    Text("本地节奏/完整度模型，非音素口音评测").font(.system(size: 10)).foregroundStyle(Theme.textSecondary)
+                    if let s = session.curSentence {
+                        Text("\(Fmt.fmtMs(s.startMs)) 这句").font(.system(size: 10)).foregroundStyle(Theme.brandGreenDark)
+                    }
+                }
+                Spacer()
+                Button { session.lastScore = nil } label: {
+                    Image(systemName: "xmark").font(.system(size: 11, weight: .bold)).foregroundStyle(.secondary)
+                }.buttonStyle(.plain)
+            }
+
+            HStack(spacing: 8) {
+                Button { session.startRecordingImmediately() } label: { Label("重录", systemImage: "mic.fill") }
+                    .toyPrimary(fontSize: 11)
+                Button { session.preview.toggle(path: sc.recPath) } label: {
+                    Text(session.preview.playingPath == sc.recPath ? "停止" : "听录音")
+                }.toyOutline(fontSize: 11)
+                Button("原声") {
+                    if let s = session.curSentence { session.previewSentenceAudio(s) }
+                }.toyOutline(Theme.brandGreenDark, fontSize: 11)
+                Spacer()
                 if let curS = session.curSentence {
                     let history = app.attemptLog.forSentence(vid: session.course.id, startMs: curS.startMs)
                     if !history.isEmpty {
-                        Divider()
-                        attemptHistoryList(history: history, currentPath: sc.recPath)
+                        Button(scoreExpanded ? "收起历史" : "历史 \(history.count) 次") {
+                            withAnimation { scoreExpanded.toggle() }
+                        }.buttonStyle(.plain).font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.primaryBlueDark)
                     }
                 }
             }
+
+            if scoreExpanded, let curS = session.curSentence {
+                let history = app.attemptLog.forSentence(vid: session.course.id, startMs: curS.startMs)
+                if !history.isEmpty {
+                    Divider()
+                    attemptHistoryList(history: history, currentPath: sc.recPath)
+                }
+            }
         }
+        .padding(13)
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color(hex: 0xF7FEF2)))
+        .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(Theme.brandGreen.opacity(0.4), lineWidth: 1.2))
     }
 
     private func attemptHistoryList(history: [AttemptRecord], currentPath: String) -> some View {
         let best = app.attemptLog.bestForSentence(vid: session.course.id, startMs: session.curSentence?.startMs ?? -1)?.total
-        return VStack(alignment: .leading, spacing: 8) {
+        return VStack(alignment: .leading, spacing: 7) {
             HStack {
-                Label("本句练习历史（共 \(history.count) 次录音）", systemImage: "clock.arrow.circlepath")
-                    .font(.callout.weight(.semibold))
+                Label("本句练习历史（\(history.count) 次）", systemImage: "clock.arrow.circlepath")
+                    .font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.heading)
                 Spacer()
-                if let best { Text("最好成绩 \(best) 分").font(.caption).foregroundStyle(Theme.orangeDeep) }
+                if let best { Text("最佳 \(best) 分").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.brandGreenDark) }
             }
-            ForEach(Array(history.prefix(8).enumerated()), id: \.element.id) { idx, r in
+            ForEach(Array(history.prefix(6).enumerated()), id: \.element.id) { idx, r in
                 let attemptNo = history.count - idx
-                HStack(spacing: 10) {
-                    Text("#\(attemptNo)").font(.caption.weight(.bold)).foregroundStyle(.secondary).frame(width: 30, alignment: .leading)
-                    Text(r.timeLabel).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    Text("#\(attemptNo)").font(.system(size: 11, weight: .heavy)).foregroundStyle(Theme.textSecondary).frame(width: 26, alignment: .leading)
+                    Text(r.timeLabel).font(.system(size: 11, design: .monospaced)).foregroundStyle(Theme.textSecondary)
                     BrandBadge(text: r.valid ? "\(r.total) 分 · \(r.grade)" : r.grade, color: r.valid ? Theme.scoreColor(r.total) : .secondary)
                     if r.total == best && r.valid {
-                        Image(systemName: "crown.fill").font(.caption).foregroundStyle(Theme.amber).help("本句最佳")
+                        Image(systemName: "crown.fill").font(.system(size: 10)).foregroundStyle(Theme.yellow)
                     }
-                    Text("时长 \(String(format: "%.2f", Double(r.durMs) / 1000.0))s").font(.caption2).foregroundStyle(.tertiary)
-                    Spacer()
+                    Spacer(minLength: 2)
                     Button {
                         if FileManager.default.fileExists(atPath: r.path) {
                             session.preview.toggle(path: r.path)
@@ -581,237 +1235,55 @@ struct PracticeView: View {
                             app.showToast("录音文件已不在本机")
                         }
                     } label: {
-                        let isThisPlaying = !r.path.isEmpty && session.preview.playingPath == r.path
-                        return Label(isThisPlaying ? "停止" : "试听",
-                                     systemImage: isThisPlaying ? "stop.circle.fill" : "ear")
-                            .font(.caption)
-                    }.buttonStyle(.bordered).controlSize(.small)
+                        let playing = !r.path.isEmpty && session.preview.playingPath == r.path
+                        Label(playing ? "停止" : "试听", systemImage: playing ? "stop.circle.fill" : "ear")
+                            .font(.system(size: 11, weight: .semibold))
+                    }.buttonStyle(.plain).foregroundStyle(Theme.primaryBlueDark)
                 }
                 .padding(.horizontal, 8).padding(.vertical, 5)
-                .background(RoundedRectangle(cornerRadius: 7).fill(!r.path.isEmpty && r.path == currentPath ? Theme.orange.opacity(0.07) : Color.clear))
-            }
-            if history.count > 8 {
-                Text("仅显示最近 8 次，完整历史已计入「学习成长」统计。").font(.caption2).foregroundStyle(.tertiary)
+                .background(RoundedRectangle(cornerRadius: 9).fill(!r.path.isEmpty && r.path == currentPath ? Theme.brandGreen.opacity(0.09) : Color.white.opacity(0.8)))
             }
         }
     }
+}
 
-    private func subBar(_ title: String, _ val: Int, _ maxV: Int) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack { Text(title).font(.caption).foregroundStyle(.secondary); Spacer(); Text("\(val) / \(maxV)").font(.caption.weight(.medium)) }
-            ProgressView(value: Double(val), total: Double(maxV)).tint(Theme.teal)
-        }
-    }
+// MARK: - 查看全部小节弹窗
 
-    private var hardPracticeCard: some View {
-        SurfaceCard(padding: 16) {
+private struct AllSectionsSheet: View {
+    @ObservedObject var session: PracticeSession
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text("单练难点：当前已勾选 \(session.hardChecked.count) 句").font(.callout.weight(.semibold))
+                Text("课程目录 · \(session.course.title)").font(.title3.weight(.heavy)).foregroundStyle(Theme.heading)
                 Spacer()
-                Button("重播所有勾选句") { session.playMarkedHardSentences() }.buttonStyle(.bordered)
-                Button("继续下一步 →") { session.confirmHardAndContinue() }.buttonStyle(.borderedProminent).tint(Theme.orange)
+                Button("关闭") { dismiss() }.toyOutline()
             }
-        }
-    }
-
-    // MARK: - 区间泛听（无逐句字幕的 restSections）
-
-    private var segmentOnlyPanel: some View {
-        ScrollView {
-            VStack {
-                Spacer()
-                SurfaceCard(padding: 26) {
-                    VStack(alignment: .leading, spacing: 18) {
-                        HStack {
-                            BrandBadge(text: "原声区间循环泛听", color: Theme.teal)
-                            BrandBadge(text: "本区间无服务端逐句字幕", color: .secondary)
-                        }
-                        Text("\(session.section.startLabel) – \(session.section.endLabel)")
-                            .font(.system(size: 36, weight: .bold, design: .rounded))
-                        Text("本段时长 \(String(format: "%.1f", Double(session.section.endMs - session.section.startMs)/1000.0)) 秒 · \(session.section.wpm) wpm · 难度 \(session.section.difficulty)")
-                            .font(.callout).foregroundStyle(.secondary)
-
-                        ProgressView(value: min(1, max(0, player.currentAbsMs - Double(session.section.startMs)) / Double(max(1, session.section.endMs - session.section.startMs))))
-                            .tint(Theme.teal)
-
-                        Text(session.lapLabel).font(.callout).foregroundStyle(Theme.orangeDeep)
-
-                        HStack(spacing: 12) {
-                            Button {
-                                session.toggleSegmentPlay()
-                            } label: {
-                                Label(player.isPlaying ? "暂停泛听" : "播放 / 继续", systemImage: player.isPlaying ? "pause.fill" : "play.fill")
-                                    .frame(minWidth: 120)
-                            }.buttonStyle(.borderedProminent).tint(Theme.orange).controlSize(.large)
-
-                            Button { session.startSegmentLap() } label: { Label("从头播本段", systemImage: "arrow.counterclockwise") }
-                                .buttonStyle(.bordered).controlSize(.large)
-
-                            Toggle("循环播放", isOn: $session.segInfiniteLoop).toggleStyle(.switch)
-                            Spacer()
-                            Button("标记本区间已精听") { session.markRestDone() }.buttonStyle(.bordered)
-                        }
-
-                        Divider()
-                        Text("服务端仅提供前 \(session.course.sections.count) 个精编小节的逐句字幕；未下发字幕的时间段不伪造文字。可设置 A/B 区间循环泛听，或在「切换小节」菜单选带字幕的小节。")
-                            .font(.callout).foregroundStyle(.secondary)
-                    }
-                }
-                .frame(maxWidth: 740)
-                Spacer()
-            }
-            .padding(20)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    // MARK: - 右侧三页签面板（逐句 / 全文 / 精讲）
-
-    private var rightPanel: some View {
-        VStack(spacing: 0) {
-            Picker("", selection: Binding(get: { session.rightTab }, set: { session.rightTab = $0 })) {
-                Text("逐句").tag(0)
-                Text("全文").tag(1)
-                Text("精讲").tag(2)
-            }
-            .pickerStyle(.segmented)
-            .padding(10)
-            .background(Theme.surface)
-            .disabled(session.sentences.isEmpty)
-
-            Divider()
-
-            if session.sentences.isEmpty {
-                restSectionList
-            } else if session.rightTab == 0 {
-                sentenceQueueTab
-            } else if session.rightTab == 1 {
-                FullTranscriptPanel(session: session)
-            } else {
-                InlineLessonPanel(session: session)
-            }
-        }
-        .background(Theme.surface2.opacity(0.6))
-    }
-
-    private var restSectionList: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("切换带字幕的精编小节").font(.caption).foregroundStyle(.secondary)
-                ForEach(session.course.sections, id: \.id) { sec in
-                    Button("第 \(sec.n) 节 · \(sec.sentences.count) 句字幕") { session.switchToSection(sec) }
-                        .buttonStyle(.link).font(.callout)
-                }
-            }.padding(14)
-        }
-    }
-
-    private var sentenceQueueTab: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text("句子队列").font(.headline)
-                    Spacer()
-                    Text("\(session.P.s + 1)/\(session.sentences.count)").font(.caption).foregroundStyle(.secondary)
-                }
-                HStack(spacing: 5) {
-                    Image(systemName: "magnifyingglass").font(.caption).foregroundStyle(.secondary)
-                    TextField("搜索本小节句子…", text: $queueFilter).textFieldStyle(.plain).font(.caption)
-                }
-                .padding(.horizontal, 8).padding(.vertical, 5)
-                .background(RoundedRectangle(cornerRadius: 7).fill(Theme.raised))
-                if session.mode == .sevenStep && (session.P.step == 3 || session.P.step == 5) {
-                    Text("勾选难读的句子，点下方按钮单练")
-                        .font(.caption).foregroundStyle(Theme.orangeDeep)
-                    Button("重播勾选的 \(session.hardChecked.count) 句") { session.playMarkedHardSentences() }
-                        .buttonStyle(.borderedProminent).tint(Theme.orange).controlSize(.small)
-                }
-            }
-            .padding(12)
-            .background(Theme.surface)
-
-            Divider()
-
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(spacing: 6) {
-                        ForEach(Array(session.sentences.enumerated()), id: \.offset) { idx, s in
-                            if queueFilter.trimmingCharacters(in: .whitespaces).isEmpty || s.text.localizedCaseInsensitiveContains(queueFilter) {
-                                queueRow(idx, s)
-                                    .id(idx)
-                                    .contentShape(Rectangle())
-                                    .onTapGesture {
-                                        if session.mode == .sevenStep && (session.P.step == 3 || session.P.step == 5) {
-                                            if session.hardChecked.contains(idx) { session.hardChecked.remove(idx) }
-                                            else { session.hardChecked.insert(idx) }
-                                        } else {
-                                            session.jumpToSentence(idx)
-                                        }
-                                    }
+            ScrollView {
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+                    ForEach(session.course.sections, id: \.id) { sec in
+                        Button {
+                            session.switchToSection(sec)
+                            dismiss()
+                        } label: {
+                            HStack {
+                                Text("第 \(sec.n) 节").font(.body.weight(.bold))
+                                Text("\(sec.startLabel)–\(sec.endLabel) · \(sec.sentences.count) 句")
+                                    .font(.caption).foregroundStyle(Theme.textSecondary)
+                                Spacer()
+                                if sec.n == session.section.n {
+                                    Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.brandGreen)
+                                }
                             }
-                        }
-                    }.padding(10)
-                }
-                .onChange(of: session.P.s) { newVal in
-                    withAnimation { proxy.scrollTo(newVal, anchor: .center) }
-                }
-                .onAppear {
-                    if session.P.step == 3 || session.P.step == 5 {
-                        if session.hardChecked.isEmpty { session.initHardChecked() }
+                            .padding(12)
+                            .background(RoundedRectangle(cornerRadius: 14).fill(sec.n == session.section.n ? Theme.greenTint : Theme.softGray))
+                        }.buttonStyle(.plain)
                     }
                 }
-                .onChange(of: session.P.step) { st in
-                    if st == 3 || st == 5 { session.initHardChecked() }
-                }
             }
         }
-    }
-
-    private func queueRow(_ idx: Int, _ s: Sentence) -> some View {
-        let cur = session.P.s == idx
-        let isHardStep = session.mode == .sevenStep && (session.P.step == 3 || session.P.step == 5)
-        let checked = session.hardChecked.contains(idx)
-        let showRowText = session.mode == .freeListen || session.ccOn
-        let saved = app.isPhraseSaved(english: s.text, vid: session.course.id, startMs: s.startMs)
-
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .top, spacing: 8) {
-                if isHardStep {
-                    Image(systemName: checked ? "checkmark.square.fill" : "square")
-                        .foregroundStyle(checked ? Theme.orange : Color.secondary)
-                } else {
-                    Text("\(idx + 1)").font(.caption.weight(cur ? .bold : .regular))
-                        .foregroundStyle(cur ? Theme.orangeDeep : .secondary).frame(width: 20, alignment: .leading)
-                }
-                VStack(alignment: .leading, spacing: 3) {
-                    if showRowText {
-                        Text(s.text).font(.callout).lineLimit(3).foregroundStyle(cur ? Color.primary : Color.secondary)
-                    } else {
-                        Text("字幕已关 · \(s.words.count) 词").font(.callout).foregroundStyle(cur ? Theme.orangeDeep : Color.secondary)
-                    }
-                    Text("\(Fmt.fmtMs(s.startMs)) · \(String(format: "%.1f", Double(s.durMs)/1000))s" + (s.changes.isEmpty ? "" : " · 含 \(s.changes.count) 处音变"))
-                        .font(.caption2).foregroundStyle(.tertiary)
-                }
-                Spacer(minLength: 0)
-            }
-            HStack(spacing: 10) {
-                Spacer()
-                Button("AB") { session.loopSentenceAB(idx) }
-                    .buttonStyle(.borderless).font(.caption2.weight(.semibold)).foregroundStyle(Theme.orangeDeep).help("循环本句区间")
-                Button("精讲") { session.openLessonForSentence(idx) }
-                    .buttonStyle(.borderless).font(.caption2).foregroundStyle(Theme.violet).help("生成这句三卡精讲")
-                Button {
-                    session.P.s = idx
-                    session.toggleCurrentSentencePhrase()
-                } label: {
-                    Image(systemName: saved ? "star.fill" : "star").font(.caption2)
-                }.buttonStyle(.borderless).foregroundStyle(saved ? Theme.amber : Color.secondary).help(saved ? "移出短语库" : "收藏本句到短语库")
-            }
-        }
-        .padding(9)
-        .background(RoundedRectangle(cornerRadius: 9).fill(cur ? Theme.orange.opacity(0.14) : Color.clear))
-        .overlay(alignment: .leading) {
-            if cur { RoundedRectangle(cornerRadius: 2).fill(Theme.orange).frame(width: 3).padding(.vertical, 6) }
-        }
+        .padding(22)
+        .frame(minWidth: 640, minHeight: 460)
     }
 }

@@ -1,0 +1,78 @@
+[1/5] 运行纯逻辑单元测试
+Building for debugging...
+[Using on-disk description]
+[1 / 3]
+[2 / 4] ShadowMac-product
+[4 / 6] ShadowMac-product
+[6 / 6] ShadowMac-product
+Build complete! (3.25秒)
+Test Suite 'All tests' started at 2026-12-28 19:41:05.607.
+Test Suite 'ShadowCoreTests.xctest' started at 2026-12-28 19:41:05.608.
+Test Suite 'CoreTests' started at 2026-12-28 19:41:05.608.
+Test Case '-[ShadowCoreTests.CoreTests testAiTemplatesWordAndSentenceAndSplitLlm]' started.
+Test Case '-[ShadowCoreTests.CoreTests testAiTemplatesWordAndSentenceAndSplitLlm]' passed (0.012 seconds).
+Test Case '-[ShadowCoreTests.CoreTests testDeckBundledLoadsAndResolvesInflections]' started.
+Test Case '-[ShadowCoreTests.CoreTests testDeckBundledLoadsAndResolvesInflections]' passed (0.007 seconds).
+Test Case '-[ShadowCoreTests.CoreTests testLoopConfigPresetsAndClamp]' started.
+Test Case '-[ShadowCoreTests.CoreTests testLoopConfigPresetsAndClamp]' passed (0.001 seconds).
+Test Case '-[ShadowCoreTests.CoreTests testPlanAlternatingDifficultyAndModelDecoding]' started.
+Test Case '-[ShadowCoreTests.CoreTests testPlanAlternatingDifficultyAndModelDecoding]' passed (0.001 seconds).
+Test Case '-[ShadowCoreTests.CoreTests testPracticeStateFullSevenStepsAndQuick]' started.
+Test Case '-[ShadowCoreTests.CoreTests testPracticeStateFullSevenStepsAndQuick]' passed (0.000 seconds).
+Test Case '-[ShadowCoreTests.CoreTests testReviewQueueIntervalsAndMastering]' started.
+Test Case '-[ShadowCoreTests.CoreTests testReviewQueueIntervalsAndMastering]' passed (0.000 seconds).
+Test Case '-[ShadowCoreTests.CoreTests testShadowScoreSilentAndAlignedSpeech]' started.
+Test Case '-[ShadowCoreTests.CoreTests testShadowScoreSilentAndAlignedSpeech]' passed (0.000 seconds).
+Test Suite 'CoreTests' passed at 2026-12-28 19:41:05.632.
+	 Executed 7 tests, with 0 failures (0 unexpected) in 0.022 (0.024) seconds
+Test Suite 'WorkbenchTests' started at 2026-12-28 19:41:05.632.
+Test Case '-[ShadowCoreTests.WorkbenchTests testAttemptLogPerSentenceBestAndCap]' started.
+Test Case '-[ShadowCoreTests.WorkbenchTests testAttemptLogPerSentenceBestAndCap]' passed (0.001 seconds).
+Test Case '-[ShadowCoreTests.WorkbenchTests testExportEncoderBOMAndQuoting]' started.
+Test Case '-[ShadowCoreTests.WorkbenchTests testExportEncoderBOMAndQuoting]' passed (0.000 seconds).
+Test Case '-[ShadowCoreTests.WorkbenchTests testGrowthXPLevelsAndAchievements]' started.
+Test Case '-[ShadowCoreTests.WorkbenchTests testGrowthXPLevelsAndAchievements]' passed (0.001 seconds).
+Test Case '-[ShadowCoreTests.WorkbenchTests testLocalThreeCardLessonAndLLMParsers]' started.
+Test Case '-[ShadowCoreTests.WorkbenchTests testLocalThreeCardLessonAndLLMParsers]' passed (0.011 seconds).
+Test Case '-[ShadowCoreTests.WorkbenchTests testPhraseBookReviewCycleAndPersistence]' started.
+Test Case '-[ShadowCoreTests.WorkbenchTests testPhraseBookReviewCycleAndPersistence]' passed (0.007 seconds).
+Test Suite 'WorkbenchTests' passed at 2026-12-28 19:41:05.653.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.020 (0.021) seconds
+Test Suite 'ShadowCoreTests.xctest' passed at 2026-12-28 19:41:05.653.
+	 Executed 12 tests, with 0 failures (0 unexpected) in 0.042 (0.046) seconds
+Test Suite 'All tests' passed at 2026-12-28 19:41:05.653.
+	 Executed 12 tests, with 0 failures (0 unexpected) in 0.042 (0.047) seconds
+◇ Test run started.
+↳ Testing Library Version: 2503
+↳ Target Platform: arm64e-apple-macos14.0
+✔ Test run with 0 tests in 0 suites passed after 0.001 seconds.
+[2/5] 编译 Release 原生二进制
+Building for production...
+[2 / 10]
+[3 / 11] ShadowCore
+[5 / 12] ShadowCore
+[8 / 9] ShadowMac-product
+[9 / 10] ShadowMac-product
+[12 / 14] ShadowMac-product
+[13 / 14] ShadowMac-product
+Build complete! (26.23秒)
+[3/5] 组装 .app Bundle
+dist/ParrotShadowingMac.app: replacing existing signature
+dist/ParrotShadowingMac.app: valid on disk
+dist/ParrotShadowingMac.app: satisfies its Designated Requirement
+[4/5] 生成 zip 与 DMG
+hdiutil: WARNING: 'hdiutil create -volname -format ...' is deprecated. Please use 'diskutil image create from/blank --volumeName --format ...' instead.
+[5/5] 产物信息
+-rw-r--r-- 1 kael staff 2.3M 2026-12-28 17:25 dist/ParrotShadowingMac-v1.0.0-macOS-arm64.dmg
+-rw-r--r-- 1 kael staff 1.8M 2026-12-28 17:25 dist/ParrotShadowingMac-v1.0.0-macOS-arm64.zip
+-rw-r--r-- 1 kael staff 2.8M 2026-12-28 18:18 dist/ParrotShadowingMac-v1.1.0-macOS-arm64.dmg
+-rw-r--r-- 1 kael staff 2.4M 2026-12-28 18:18 dist/ParrotShadowingMac-v1.1.0-macOS-arm64.zip
+-rw-r--r-- 1 kael staff 3.3M 2026-12-28 19:41 dist/ParrotShadowingMac-v1.2.0-macOS-arm64.dmg
+-rw-r--r-- 1 kael staff 2.8M 2026-12-28 19:41 dist/ParrotShadowingMac-v1.2.0-macOS-arm64.zip
+-rwxr-xr-x 1 kael staff  10M 2026-12-28 19:41 dist/ParrotShadowingMac.app/Contents/MacOS/ParrotShadowingMac
+6680824c7de6d46ef38d284fdbb57a7288809cf8ab69cedea5340248f05c7e0a  dist/ParrotShadowingMac-v1.0.0-macOS-arm64.zip
+058e44d666044828d0f1330c6d1077ed8a8dbaf732b6cf945cd18baf26b071f1  dist/ParrotShadowingMac-v1.1.0-macOS-arm64.zip
+bddd4089eb7bc99b942d63ad1a43664df2ac6e0aed168d0617a18bc7fdc7b7a5  dist/ParrotShadowingMac-v1.2.0-macOS-arm64.zip
+51ca6d6bd31e3c248ab155d128987c398ab801284b8aaf4a2971cfb159ccdae3  dist/ParrotShadowingMac-v1.0.0-macOS-arm64.dmg
+2df3b39bff7ed7e9d01a054f41fd598d7ecb0b0f04576ce7ea4ef225fb60bfa8  dist/ParrotShadowingMac-v1.1.0-macOS-arm64.dmg
+cf4cce7fb35045307b6a697bfb8eee142e568ba4e09feb4d6432f3908f02e374  dist/ParrotShadowingMac-v1.2.0-macOS-arm64.dmg

@@ -8,197 +8,290 @@ private struct LookupTarget: Identifiable {
     let word: String
 }
 
+// MARK: - 单词本（对齐参考 words.jpg：绿色三格统计横幅 + 字母分组白卡词条列表）
+
 struct VocabView: View {
     @EnvironmentObject var app: AppState
     @StateObject private var speaker = SpeechSpeaker()
-    @State private var mode = 0
+    @State private var mode = 0 // 0 我的生词本 / 1 内置词根词库
     @State private var query = ""
+    @State private var onlyFav = false
     @State private var target: LookupTarget? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("生词与内置词库").font(.system(size: 26, weight: .bold))
-                HStack(spacing: 14) {
-                    Picker("模式", selection: $mode) {
-                        Text("我的生词本（\(app.vocab.size)）").tag(0)
-                        Text("内置词根词库（\(app.deck.entries)）").tag(1)
-                    }.pickerStyle(.segmented).frame(width: 340)
-                        HStack(spacing: 6) {
-                        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                        TextField("搜索单词、音标或中文释义…", text: $query).textFieldStyle(.plain)
+            HStack(alignment: .center) {
+                Text("单词本").font(.system(size: 28, weight: .heavy)).foregroundStyle(Theme.heading)
+                Spacer()
+                StreakTimerPill()
+            }
+
+            // 绿色三格统计横幅
+            HStack(spacing: 0) {
+                greenStat("\(app.vocab.size)", "已收藏生词")
+                Rectangle().fill(Color.white.opacity(0.25)).frame(width: 1, height: 40)
+                greenStat("\(app.deck.entries)", "内置词库")
+                Rectangle().fill(Color.white.opacity(0.25)).frame(width: 1, height: 40)
+                greenStat("\(app.vocab.items.values.filter { $0.st >= 5 }.count)", "已掌握")
+            }
+            .padding(.vertical, 20)
+            .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Theme.brandGreen))
+            .shadow(color: Theme.brandGreenDark.opacity(0.25), radius: 12, y: 5)
+
+            // 搜索 + 生词/词库切换 + 导出
+            HStack(spacing: 10) {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass").font(.system(size: 14)).foregroundStyle(Theme.textSecondary)
+                    TextField(mode == 0 ? "搜索生词本里的单词或释义" : "搜索 721 内置词库（单词、音标、词根）", text: $query)
+                        .textFieldStyle(.plain).font(.system(size: 14))
+                    if !query.isEmpty {
+                        Button { query = "" } label: { Image(systemName: "xmark.circle.fill").font(.caption) }
+                            .buttonStyle(.plain).foregroundStyle(.secondary)
                     }
-                    .padding(.horizontal, 10).padding(.vertical, 6)
-                    .background(RoundedRectangle(cornerRadius: 8).fill(Theme.surface))
-                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.stroke))
-                    Menu {
-                        Button("导出 CSV") {
-                            ExportHelper.saveWithPanel(rows: app.exportRows(for: .vocab), format: .csv, defaultName: "鹦鹉跟读_生词本", app: app)
-                        }
-                        Button("导出 TSV") {
-                            ExportHelper.saveWithPanel(rows: app.exportRows(for: .vocab), format: .tsv, defaultName: "鹦鹉跟读_生词本", app: app)
-                        }
-                    } label: { Label("导出", systemImage: "square.and.arrow.up") }.menuStyle(.borderedButton).fixedSize()
                 }
-            }.padding(.horizontal, 26).padding(.top, 22)
+                .padding(.horizontal, 14).padding(.vertical, 10)
+                .background(RoundedRectangle(cornerRadius: 13).fill(Color.white))
+                .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(Theme.borderGray, lineWidth: 1.2))
+
+                HStack(spacing: 2) {
+                    modePill(0, "生词本 \(app.vocab.size)")
+                    modePill(1, "词库 \(app.deck.entries)")
+                }
+                .padding(3).background(RoundedRectangle(cornerRadius: 12).fill(Theme.softGray))
+
+                if mode == 1 {
+                    Button(onlyFav ? "✓ 仅收藏" : "仅收藏") { onlyFav.toggle() }
+                        .toyOutline(onlyFav ? Theme.brandGreenDark : Theme.textSecondary, fontSize: 12)
+                }
+
+                Menu {
+                    Button("导出 CSV") {
+                        ExportHelper.saveWithPanel(rows: app.exportRows(for: .vocab), format: .csv, defaultName: "鹦鹉跟读_生词本", app: app)
+                    }
+                    Button("导出 TSV") {
+                        ExportHelper.saveWithPanel(rows: app.exportRows(for: .vocab), format: .tsv, defaultName: "鹦鹉跟读_生词本", app: app)
+                    }
+                } label: {
+                    Image(systemName: "square.and.arrow.up").font(.system(size: 14)).foregroundStyle(Theme.textSecondary)
+                }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            }
 
             if mode == 0 {
-                myVocabList
+                vocabGroupedList
             } else {
-                deckList
+                deckGroupedList
             }
         }
+        .padding(.horizontal, 28)
+        .padding(.top, 8)
+        .padding(.bottom, 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .sheet(item: $target) { t in
             WordCardSheet(raw: t.word)
+                .environmentObject(app)
         }
+        .onDisappear { speaker.synth.stopSpeaking() }
     }
 
-    @ViewBuilder private var myVocabList: some View {
-        let entries = app.vocab.items.values.sorted { $0.addedTs > $1.addedTs }.filter { v in
-            let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+    private func greenStat(_ v: String, _ label: String) -> some View {
+        VStack(spacing: 4) {
+            Text(v).font(.system(size: 30, weight: .heavy)).foregroundStyle(.white)
+            Text(label).font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.white.opacity(0.88))
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func modePill(_ m: Int, _ title: String) -> some View {
+        Button { mode = m } label: {
+            Text(title).font(.system(size: 12, weight: .bold))
+                .foregroundStyle(mode == m ? Theme.primaryBlueDark : Theme.textSecondary)
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                .background(RoundedRectangle(cornerRadius: 10).fill(mode == m ? Color.white : Color.clear))
+        }.buttonStyle(.plain)
+    }
+
+    private func groupLetter(_ w: String) -> String {
+        guard let first = w.uppercased().first, first.isLetter else { return "#" }
+        return String(first)
+    }
+
+    @ViewBuilder private var vocabGroupedList: some View {
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        let list = app.vocab.items.values.sorted { $0.word.lowercased() < $1.word.lowercased() }.filter { v in
             if q.isEmpty { return true }
             let zh = app.deck.words[v.word]?.zh ?? ""
             return v.word.lowercased().contains(q) || zh.lowercased().contains(q)
         }
-        if entries.isEmpty {
+        if list.isEmpty {
             EmptyStateView(icon: "text.book.closed", title: query.isEmpty ? "生词本还没有单词" : "没有匹配的生词",
-                           subtitle: "在跟读句子中点击任意单词，打开词卡后点「加入生词本」即可收藏",
-                           primaryTitle: "去跟读练一句", primaryAction: { app.selection = .practice })
+                           subtitle: "在跟读句子中点击任意单词，打开词卡后点书签图标即可收藏",
+                           primaryTitle: "去学习选课", primaryAction: { app.selection = .shelf })
         } else {
-            List(entries, id: \.word) { v in
-                let e = app.deck.words[v.word]
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 8) {
-                            Text(v.word).font(.title3.weight(.semibold))
-                            if let p = e?.p, !p.isEmpty { Text("/\(p)/").font(.callout).foregroundStyle(.secondary) }
-                            BrandBadge(text: VocabBook.dueLabel(v.st), color: Theme.orange)
+            let grouped = Dictionary(grouping: list) { groupLetter($0.word) }
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 14) {
+                    ForEach(grouped.keys.sorted(), id: \.self) { letter in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(letter).font(.system(size: 14, weight: .heavy)).foregroundStyle(Theme.brandGreenDark).padding(.leading, 4)
+                            VStack(spacing: 0) {
+                                ForEach(Array(grouped[letter]!.enumerated()), id: \.element.word) { idx, v in
+                                    wordRow(key: v.word, sub: app.deck.words[v.word].map { WordResolver.zhShort($0) } ?? "词库未收录",
+                                            meta: VocabBook.dueLabel(v.st) + " · \(v.at)", inVocab: true,
+                                            onAdvance: v.st < 5 ? { app.vocab.advance(v.word); app.notifyStudyChange() } : nil)
+                                    if idx < (grouped[letter]?.count ?? 1) - 1 {
+                                        Divider().padding(.leading, 16)
+                                    }
+                                }
+                            }
+                            .background(RoundedRectangle(cornerRadius: 20).fill(Color.white))
+                            .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(Theme.borderGray.opacity(0.8)))
                         }
-                        Text(e.flatMap { $0.zh.isEmpty ? nil : WordResolver.zhShort($0) } ?? "词库未收录详细释义").font(.callout).foregroundStyle(.secondary).lineLimit(1)
-                        Text("加入标签：\(v.at)").font(.caption2).foregroundStyle(.tertiary)
                     }
-                    Spacer()
-                    Button("发音") { speaker.speak(v.word) }.buttonStyle(.bordered).controlSize(.small)
-                    if v.st < 5 {
-                        Button("熟记升档") { app.vocab.advance(v.word); app.notifyStudyChange() }.buttonStyle(.bordered).controlSize(.small)
-                    }
-                    Button("词卡详情") { target = LookupTarget(word: v.word) }.buttonStyle(.bordered).controlSize(.small)
-                    Button { app.vocab.remove(v.word); app.notifyStudyChange() } label: { Image(systemName: "trash") }
-                        .buttonStyle(.borderless).foregroundStyle(.secondary)
+                    .padding(.bottom, 70)
                 }
-                .padding(.vertical, 6)
-            }.listStyle(.inset)
+            }
         }
     }
 
-    @ViewBuilder private var deckList: some View {
-        let allKeys = app.deck.words.keys.sorted()
-        let filtered = allKeys.filter { k in
-            let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+    @ViewBuilder private var deckGroupedList: some View {
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        let allKeys = app.deck.words.keys.sorted().filter { k in
+            if onlyFav && !app.vocab.contains(k) { return false }
             if q.isEmpty { return true }
             let e = app.deck.words[k]
             return k.contains(q) || (e?.zh.lowercased().contains(q) ?? false) || (e?.p.contains(q) ?? false)
         }
-        let shown = Array(filtered.prefix(160))
-        VStack(alignment: .leading, spacing: 8) {
-            if filtered.count > 160 {
-                Text("共匹配 \(filtered.count) 条，仅显示前 160 条；请输入关键词精确查找。").font(.caption).foregroundStyle(.secondary)
-                    .padding(.horizontal, 28)
+        let shown = Array(allKeys.prefix(180))
+        let grouped = Dictionary(grouping: shown) { groupLetter($0) }
+        VStack(alignment: .leading, spacing: 6) {
+            if allKeys.count > shown.count {
+                Text("共匹配 \(allKeys.count) 词，显示前 \(shown.count) 个；输入关键词可精确查找。")
+                    .font(.system(size: 11)).foregroundStyle(Theme.textSecondary).padding(.horizontal, 4)
             }
-            List(shown, id: \.self) { k in
-                let e = app.deck.words[k]
-                let inV = app.vocab.contains(k)
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 8) {
-                            Text(k).font(.body.weight(.semibold))
-                            if let p = e?.p, !p.isEmpty { Text("/\(p)/").font(.callout).foregroundStyle(.secondary) }
-                            if let ps = e?.ps, !ps.isEmpty { BrandBadge(text: ps, color: Theme.teal) }
-                            if let r = e?.r, !r.isEmpty { BrandBadge(text: "词根 ×\(r.count)", color: Theme.violet) }
-                            if e?.fx == true { BrandBadge(text: "功能词·注意弱读", color: Theme.amber) }
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 14) {
+                    ForEach(grouped.keys.sorted(), id: \.self) { letter in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(letter).font(.system(size: 14, weight: .heavy)).foregroundStyle(Theme.brandGreenDark).padding(.leading, 4)
+                            VStack(spacing: 0) {
+                                ForEach(Array(grouped[letter]!.enumerated()), id: \.element) { idx, k in
+                                    let e = app.deck.words[k]
+                                    wordRow(key: k,
+                                            sub: e.map { WordResolver.zhShort($0) } ?? "",
+                                            meta: (e?.ps ?? "") + (e?.p.isEmpty == false ? " /\(e!.p)/" : ""),
+                                            inVocab: app.vocab.contains(k), onAdvance: nil)
+                                    if idx < (grouped[letter]?.count ?? 1) - 1 {
+                                        Divider().padding(.leading, 16)
+                                    }
+                                }
+                            }
+                            .background(RoundedRectangle(cornerRadius: 20).fill(Color.white))
+                            .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(Theme.borderGray.opacity(0.8)))
                         }
-                        Text(e.flatMap { $0.zh.isEmpty ? nil : WordResolver.zhShort($0) } ?? "").font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
-                    Spacer()
-                    Button("发音") { speaker.speak(k) }.buttonStyle(.bordered).controlSize(.small)
-                    Button(inV ? "移出生词本" : "收藏生词") {
-                        _ = app.toggleVocab(wordKey: k, atLabel: "今天")
-                    }.buttonStyle(.bordered).tint(inV ? Theme.teal : nil).controlSize(.small)
-                    Button("详情") { target = LookupTarget(word: k) }.buttonStyle(.bordered).controlSize(.small)
-                }.padding(.vertical, 4)
-            }.listStyle(.inset)
+                    .padding(.bottom, 70)
+                }
+            }
         }
     }
+
+    private func wordRow(key: String, sub: String, meta: String, inVocab: Bool, onAdvance: (() -> Void)?) -> some View {
+        HStack(spacing: 14) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(key).font(.system(size: 16, weight: .heavy)).foregroundStyle(Theme.heading)
+                Text(sub.isEmpty ? "词库未收录详细释义" : sub).font(.system(size: 12)).foregroundStyle(Theme.textSecondary).lineLimit(1)
+            }
+            Spacer()
+            if !meta.isEmpty {
+                Text(meta).font(.system(size: 11)).foregroundStyle(Theme.textSecondary).lineLimit(1)
+            }
+            Button { speaker.speak(key) } label: {
+                Image(systemName: "speaker.wave.2.fill").font(.system(size: 13)).foregroundStyle(Theme.primaryBlueDark)
+                    .frame(width: 32, height: 32)
+            }.buttonStyle(.plain)
+            if let adv = onAdvance {
+                Button("升档", action: adv).buttonStyle(.plain).font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.brandGreenDark)
+            }
+            Button {
+                if mode == 0 { app.vocab.remove(key); app.notifyStudyChange() }
+                else { _ = app.toggleVocab(wordKey: key, atLabel: "今天") }
+            } label: {
+                Image(systemName: inVocab ? "bookmark.fill" : "bookmark").font(.system(size: 14))
+                    .foregroundStyle(inVocab ? Theme.brandGreenDark : Theme.textSecondary)
+                    .frame(width: 30, height: 30)
+            }.buttonStyle(.plain)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 11)
+        .contentShape(Rectangle())
+        .onTapGesture { target = LookupTarget(word: key) }
+    }
 }
+
+// MARK: - 学习成长（对齐参考 growth.png：蓝色渐变 Hero + 双白卡路线/怎么学 + 徽章亮点）
 
 struct StatsView: View {
     @EnvironmentObject var app: AppState
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                Text("学习成长").font(.system(size: 26, weight: .bold))
-
-                growthHeroCard
-                levelLadderCard
-                achievementCard
-
-                let mins = app.progress.weekMinutes()
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: 4), spacing: 14) {
-                    kpi("今日专注", "\(app.progress.todayMinutes()) 分钟", Theme.orange)
-                    kpi("近 7 天专注", "\(mins.reduce(0, +)) 分钟", Theme.teal)
-                    kpi("连续学习", "\(app.progress.streak()) 天", Theme.violet)
-                    kpi("累计专注", String(format: "%.1f 小时", Double(app.progress.totalFocusSec) / 3600.0), Theme.amber)
+            VStack(alignment: .leading, spacing: 20) {
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("学习成长").font(.system(size: 28, weight: .heavy)).foregroundStyle(Theme.heading)
+                        Text("你的英语旅程，每天都在稳步变好。").font(.system(size: 13)).foregroundStyle(Theme.textSecondary)
+                    }
+                    Spacer()
+                    StreakTimerPill()
                 }
 
+                growthHeroCard
+
+                HStack(alignment: .top, spacing: 20) {
+                    howToLearnCard
+                    levelRoadmapCard
+                }
+
+                achievementSection
+
                 SurfaceCard {
-                    VStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 12) {
                         HStack {
-                            Text("近 7 天专注时长（分钟）").font(.headline)
+                            Text("近 7 天专注时长").font(.system(size: 16, weight: .heavy)).foregroundStyle(Theme.heading)
                             Spacer()
-                            Text("每日目标 \(ProgressStore.dayTargetMin) 分钟").font(.caption).foregroundStyle(.secondary)
+                            Text("每日目标 \(ProgressStore.dayTargetMin) 分钟").font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
                         }
+                        let mins = app.progress.weekMinutes()
                         GeometryReader { geo in
                             let maxV = max(Double(ProgressStore.dayTargetMin), Double(mins.max() ?? 1)) * 1.15
-                            HStack(alignment: .bottom, spacing: 22) {
+                            HStack(alignment: .bottom, spacing: 20) {
                                 ForEach(0..<7, id: \.self) { i in
                                     VStack(spacing: 6) {
-                                        Text(mins[i] > 0 ? "\(mins[i])" : "")
-                                            .font(.caption).foregroundStyle(.secondary)
-                                        RoundedRectangle(cornerRadius: 6)
-                                            .fill(i == 6 ? Theme.orange : Theme.teal.opacity(0.8))
-                                            .frame(height: max(4, CGFloat(mins[i]) / maxV * (geo.size.height - 32)))
-                                        Text(dayLabel(i)).font(.caption).foregroundStyle(.secondary)
+                                        Text(mins[i] > 0 ? "\(mins[i])m" : "").font(.system(size: 10)).foregroundStyle(Theme.textSecondary)
+                                        RoundedRectangle(cornerRadius: 7)
+                                            .fill(i == 6 ? Theme.brandGreen : Theme.brandGreen.opacity(0.45))
+                                            .frame(height: max(5, CGFloat(mins[i]) / maxV * (geo.size.height - 34)))
+                                        Text(dayLabel(i)).font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
                                     }.frame(maxWidth: .infinity)
                                 }
                             }
-                        }.frame(height: 170)
+                        }.frame(height: 150)
                     }
-                }
-
-                HStack(spacing: 14) {
-                    kpi("已完成小节", "\(app.progress.totalDoneSections) 节", Theme.teal)
-                    kpi("累计录音评分", "\(app.progress.scores.count) 次", Theme.orange)
-                    kpi("平均评分", avgScoreText, Theme.violet)
-                    kpi("生词本 / 复习队列", "\(app.vocab.size) / \(app.review.size)", Theme.amber)
                 }
 
                 SurfaceCard {
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("最近跟读评分（本地节奏模型）").font(.headline)
+                        Text("最近跟读评分（本地节奏模型）").font(.system(size: 16, weight: .heavy)).foregroundStyle(Theme.heading)
                         if app.progress.scores.isEmpty {
-                            Text("还没有跟读评分记录。在第 7 步点击「跟读评分」并朗读后会记录在这里。")
-                                .font(.callout).foregroundStyle(.secondary).padding(.vertical, 12)
+                            Text("还没有跟读评分记录。在工作台点击麦克风按钮并朗读后会记录在这里。")
+                                .font(.system(size: 12.5)).foregroundStyle(Theme.textSecondary).padding(.vertical, 8)
                         } else {
-                            ForEach(Array(app.progress.scores.prefix(20).enumerated()), id: \.offset) { _, r in
+                            ForEach(Array(app.progress.scores.prefix(12).enumerated()), id: \.offset) { _, r in
                                 HStack(spacing: 12) {
                                     BrandBadge(text: r.grade, color: Theme.scoreColor(r.total))
-                                    Text(r.grade != "未检测到人声" ? "\(r.total)" : "未计分").font(.title3.weight(.bold)).frame(width: 52, alignment: .leading)
+                                    Text(r.grade != "未检测到人声" ? "\(r.total)" : "—").font(.title3.weight(.heavy)).frame(width: 40, alignment: .leading)
                                     VStack(alignment: .leading, spacing: 2) {
-                                        Text(r.sentence).font(.callout).lineLimit(1)
-                                        Text("\(r.date) · 节奏 \(r.rhythm) · 完整 \(r.complete) · 流利 \(r.fluency) · 音量 \(r.volume) · 起音 \(r.onset)")
-                                            .font(.caption2).foregroundStyle(.secondary)
+                                        Text(r.sentence).font(.system(size: 13)).foregroundStyle(Theme.heading).lineLimit(1)
+                                        Text("\(r.date) · 节奏 \(r.rhythm) · 完整 \(r.complete) · 流利 \(r.fluency)").font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
                                     }
                                     Spacer()
                                 }.padding(.vertical, 3)
@@ -207,153 +300,185 @@ struct StatsView: View {
                     }
                 }
             }
-            .padding(26)
+            .padding(.horizontal, 28)
+            .padding(.top, 8)
+            .padding(.bottom, 30)
         }
     }
 
-    @ViewBuilder private var growthHeroCard: some View {
+    private var growthHeroCard: some View {
         let g = app.growth
-        ZStack(alignment: .topLeading) {
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(LinearGradient(colors: [Color(hex: g.profile.hexA), Color(hex: g.profile.hexB)],
-                                     startPoint: .topLeading, endPoint: .bottomTrailing))
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(alignment: .center, spacing: 16) {
-                    ZStack {
-                        Circle().fill(Color.white.opacity(0.18)).frame(width: 72, height: 72)
-                        Circle().strokeBorder(Color.white.opacity(0.5), lineWidth: 2).frame(width: 72, height: 72)
-                        Text("Lv.\(g.level)").font(.title2.weight(.heavy)).foregroundStyle(.white)
-                    }
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(g.profile.title).font(.title.weight(.bold)).foregroundStyle(.white)
-                        Text("\(g.profile.englishTitle) · \(g.profile.ability)").font(.callout).foregroundStyle(Color.white.opacity(0.85))
+        return ZStack(alignment: .topLeading) {
+            LinearGradient(colors: [Color(hex: 0x1D4F91), Color(hex: 0x2E80BE)], startPoint: .leading, endPoint: .trailing)
+            // 背景装饰光圈
+            Circle().fill(Color.white.opacity(0.06)).frame(width: 240, height: 240).offset(x: 480, y: -60)
+
+            HStack(spacing: 20) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("当前等级  YOUR CURRENT LEVEL")
+                        .font(.system(size: 10, weight: .heavy)).foregroundStyle(Theme.yellow)
+                    Text("Lv. \(g.level)").font(.system(size: 38, weight: .heavy)).foregroundStyle(.white)
+                    Text(g.profile.title).font(.system(size: 20, weight: .heavy)).foregroundStyle(.white)
+                    Text("\(g.profile.englishTitle) · \(g.profile.ability)")
+                        .font(.system(size: 12)).foregroundStyle(Color.white.opacity(0.85))
+
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(g.level == 10 ? "今日目标：保持语感，自由复习" : "今日目标：开口跟读几句，向下一级迈进")
+                            .font(.system(size: 11, weight: .bold)).foregroundStyle(.white)
                         HStack(spacing: 10) {
-                            BrandBadge(text: "累计 \(g.totalXP) XP", color: Theme.amber, onDark: true)
-                            BrandBadge(text: "今日 +\(g.todayXP) XP", color: Theme.orange, onDark: true)
-                            BrandBadge(text: g.todayCheckedIn ? "今日已打卡（学习即打卡）" : "今日学习即可打卡 +5 XP", color: Theme.teal, onDark: true)
-                        }
-                    }
-                    Spacer()
-                }
-
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text(g.level == 10 ? "已达到最高等级" : "Lv.\(g.level) 升级进度：\(g.currentLevelXP) / \(g.nextLevelXP) XP")
-                            .font(.caption.weight(.medium)).foregroundStyle(.white.opacity(0.92))
-                        Spacer()
-                        Text(g.level == 10 ? "MAX" : "还差 \(g.remainingXP) XP 升级")
-                            .font(.caption).foregroundStyle(.white.opacity(0.85))
-                    }
-                    ProgressView(value: g.levelProgress).tint(Theme.orange)
-                }
-
-                HStack(spacing: 18) {
-                    miniStat("累计专注", "\(g.totalMinutes) 分钟")
-                    miniStat("练过句子", "\(g.practicedSentences) 句")
-                    miniStat("收藏短语", "\(g.phraseCount) 条")
-                    miniStat("完成小节", "\(g.doneSections) 节")
-                    miniStat("缓存精讲", "\(g.lessonCount) 组")
-                }
-            }
-            .padding(22)
-        }
-    }
-
-    private func miniStat(_ t: String, _ v: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(t).font(.caption2).foregroundStyle(.white.opacity(0.78))
-            Text(v).font(.callout.weight(.semibold)).foregroundStyle(.white)
-        }
-    }
-
-    @ViewBuilder private var levelLadderCard: some View {
-        let g = app.growth
-        SurfaceCard {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Label("十级成长路线", systemImage: "map.fill").font(.headline)
-                    Spacer()
-                    Text("升级所需经验：120 XP 起，每级递增 60 XP").font(.caption).foregroundStyle(.secondary)
-                }
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 5), spacing: 8) {
-                    ForEach(GrowthSummary.profiles, id: \.level) { p in
-                        let reached = p.level <= g.level
-                        let current = p.level == g.level
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack {
-                                Text("Lv.\(p.level)").font(.caption.weight(.bold))
-                                Spacer()
-                                if reached {
-                                    Image(systemName: current ? "person.crop.circle.fill.badge.checkmark" : "checkmark.seal.fill")
-                                        .font(.caption).foregroundStyle(current ? Theme.orangeDeep : Color(hex: 0x0E8576))
+                            GeometryReader { geo in
+                                ZStack(alignment: .leading) {
+                                    Capsule().fill(Color.black.opacity(0.28)).frame(height: 8)
+                                    Capsule().fill(Theme.yellow).frame(width: max(8, CGFloat(g.levelProgress) * geo.size.width), height: 8)
                                 }
                             }
-                            Text(p.title).font(.callout.weight(.semibold))
-                            Text(p.englishTitle).font(.system(size: 9)).foregroundStyle(.secondary).lineLimit(1)
+                            .frame(height: 8)
+                            Text("\(g.currentLevelXP) / \(g.nextLevelXP) XP")
+                                .font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.yellow)
                         }
-                        .padding(10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .foregroundStyle(reached ? Color.primary : Color.secondary)
-                        .background(RoundedRectangle(cornerRadius: 9).fill(current ? Theme.orange.opacity(0.14) : (reached ? Theme.teal.opacity(0.08) : Color.primary.opacity(0.04))))
-                        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(current ? Theme.orange : Color.clear, lineWidth: 1.2))
                     }
+                    .padding(.top, 6)
+
+                    HStack(spacing: 16) {
+                        Text("总 XP \(g.totalXP)")
+                        Text("专注 \(g.totalMinutes) 分钟")
+                        Text("练过 \(g.practicedSentences) 句")
+                        Text("连续 \(app.progress.streak()) 天")
+                    }
+                    .font(.system(size: 11, weight: .medium)).foregroundStyle(Color.white.opacity(0.85))
+                    .padding(.top, 2)
+                }
+                Spacer(minLength: 10)
+
+                VStack(spacing: 6) {
+                    ZStack {
+                        Circle().fill(Color.white.opacity(0.12)).frame(width: 138, height: 138)
+                        Circle().strokeBorder(Color.white.opacity(0.25), lineWidth: 2).frame(width: 138, height: 138)
+                        MascotParrot(size: 122)
+                    }
+                    Text(g.todayCheckedIn ? "今日已打卡" : "今天学习即打卡")
+                        .font(.system(size: 10.5, weight: .heavy)).foregroundStyle(Theme.heading)
+                        .padding(.horizontal, 10).padding(.vertical, 4)
+                        .background(Capsule().fill(Theme.yellow))
                 }
             }
+            .padding(26)
         }
+        .background(Color(hex: 0x1D4F91))
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .shadow(color: Color.black.opacity(0.1), radius: 18, y: 8)
     }
 
-    @ViewBuilder private var achievementCard: some View {
+    private var howToLearnCard: some View {
         SurfaceCard {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("怎么学").font(.system(size: 18, weight: .heavy)).foregroundStyle(Theme.heading)
+                Text("每天几句，量变引起质变。").font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
+                tipRow("play.fill", Color(hex: 0x8B5CF6), "完成今日精听", "点句子即播，用 AB 循环吃透难点句") {
+                    app.selection = app.activePractice != nil ? .practice : .shelf
+                }
+                tipRow("arrow.clockwise", Theme.primaryBlue, "复习你的收藏", "去短语库刷闪卡，用中文回忆英文") {
+                    app.selection = .phrases
+                }
+                tipRow("lightbulb.fill", Theme.amber, "养成跟读习惯", "查看快捷键、XP 规则与七步说明") {
+                    app.selection = .guide
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func tipRow(_ icon: String, _ color: Color, _ t: String, _ sub: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 11).fill(color.opacity(0.14)).frame(width: 38, height: 38)
+                    Image(systemName: icon).font(.system(size: 15, weight: .bold)).foregroundStyle(color)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(t).font(.system(size: 14, weight: .heavy)).foregroundStyle(Theme.textPrimary)
+                    Text(sub).font(.system(size: 11.5)).foregroundStyle(Theme.textSecondary).lineLimit(1)
+                }
+                Spacer()
+            }.contentShape(Rectangle())
+        }.buttonStyle(.plain)
+    }
+
+    private var levelRoadmapCard: some View {
+        let g = app.growth
+        return SurfaceCard {
             VStack(alignment: .leading, spacing: 12) {
-                Label("成就徽章（\(app.growth.achievements.filter { $0.unlocked }.count) / \(app.growth.achievements.count) 已解锁）", systemImage: "rosette")
-                    .font(.headline)
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 3), spacing: 12) {
-                    ForEach(app.growth.achievements) { a in
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                Image(systemName: a.icon).font(.title3)
-                                    .foregroundStyle(a.unlocked ? Theme.orange : Color.secondary)
-                                Text(a.title).font(.callout.weight(.semibold))
-                                Spacer()
-                                if a.unlocked { BrandBadge(text: "已达成", color: Theme.teal) }
-                            }
-                            Text(a.detail).font(.caption).foregroundStyle(.secondary)
-                            HStack {
-                                ProgressView(value: Double(a.progress), total: Double(max(1, a.target))).tint(a.unlocked ? Theme.teal : Theme.orange)
-                                Text("\(a.progress)/\(a.target)").font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
-                            }
+                Text("等级路线").font(.system(size: 18, weight: .heavy)).foregroundStyle(Theme.heading)
+                Text("当前称号：Lv.\(g.level) \(g.profile.title)").font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
+
+                ForEach(Array(["每天专注开口几分钟，XP 只涨不跌", "跟读去重句子累计 \(g.practicedSentences) 句（每日前 20 句计 XP）", "下一级还需 \(g.remainingXP) XP，满级 Lv.10"].enumerated()), id: \.offset) { idx, text in
+                    HStack(spacing: 10) {
+                        ZStack {
+                            Circle().fill(Theme.primaryBlueDark).frame(width: 22, height: 22)
+                            Text("\(idx + 1)").font(.system(size: 11, weight: .heavy)).foregroundStyle(.white)
                         }
-                        .padding(12)
-                        .background(RoundedRectangle(cornerRadius: 10).fill(a.unlocked ? Theme.orange.opacity(0.06) : Color.primary.opacity(0.03)))
+                        Text(text).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.textPrimary).lineLimit(2)
+                    }
+                }
+
+                Divider().padding(.vertical, 2)
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 5), spacing: 6) {
+                    ForEach(GrowthSummary.profiles, id: \.level) { p in
+                        let cur = p.level == g.level
+                        let reached = p.level <= g.level
+                        Text("Lv.\(p.level)")
+                            .font(.system(size: 11, weight: .heavy))
+                            .foregroundStyle(cur ? Color.white : (reached ? Theme.primaryBlueDark : Theme.textSecondary))
+                            .frame(maxWidth: .infinity).padding(.vertical, 6)
+                            .background(RoundedRectangle(cornerRadius: 8).fill(cur ? Theme.primaryBlueDark : (reached ? Theme.skyLight.opacity(0.7) : Theme.softGray)))
+                            .help("\(p.title) · \(p.englishTitle)")
                     }
                 }
             }
         }
+        .frame(maxWidth: .infinity)
     }
 
-    private var avgScoreText: String {
-        let valid = app.progress.scores.filter { $0.grade != "未检测到人声" }
-        guard !valid.isEmpty else { return "—" }
-        return String(format: "%.1f 分", Double(valid.map(\.total).reduce(0, +)) / Double(valid.count))
+    private var achievementSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Text("成长亮点").font(.system(size: 19, weight: .heavy)).foregroundStyle(Theme.heading)
+                Text("成就徽章 \(app.growth.achievements.filter { $0.unlocked }.count)/\(app.growth.achievements.count)")
+                    .font(.system(size: 10.5, weight: .bold)).foregroundStyle(Color(hex: 0x8C5A12))
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(Capsule().fill(Theme.yellow.opacity(0.35)))
+            }
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 14) {
+                ForEach(app.growth.achievements) { a in
+                    HStack(spacing: 12) {
+                        ZStack {
+                            Circle().fill(a.unlocked ? Theme.greenTint : Theme.softGray).frame(width: 44, height: 44)
+                            Image(systemName: a.icon).font(.system(size: 19)).foregroundStyle(a.unlocked ? Theme.brandGreenDark : Theme.textSecondary)
+                        }
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(a.title).font(.system(size: 13.5, weight: .heavy)).foregroundStyle(Theme.textPrimary)
+                            Text(a.detail).font(.system(size: 11)).foregroundStyle(Theme.textSecondary).lineLimit(1)
+                            ProgressView(value: Double(a.progress), total: Double(max(1, a.target))).tint(Theme.brandGreen)
+                        }
+                    }
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 20).fill(Color.white))
+                    .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(Theme.borderGray))
+                }
+            }
+        }
     }
 
     private func dayLabel(_ i: Int) -> String {
-        let cal = Calendar.current
-        let d = cal.date(byAdding: .day, value: -(6 - i), to: Date()) ?? Date()
         if i == 6 { return "今天" }
+        let d = Calendar.current.date(byAdding: .day, value: -(6 - i), to: Date()) ?? Date()
         let f = DateFormatter(); f.dateFormat = "M/d"
         return f.string(from: d)
     }
-
-    private func kpi(_ title: String, _ value: String, _ color: Color) -> some View {
-        SurfaceCard(padding: 16) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(title).font(.caption).foregroundStyle(.secondary)
-                Text(value).font(.title2.weight(.bold)).foregroundStyle(color)
-            }
-        }
-    }
 }
+
+// MARK: - 设置（对齐 settings.jpg：绿色小标题分组 + 圆角白面板行 + 右侧下拉胶囊 / 绿 Switch）
 
 struct SettingsView: View {
     @EnvironmentObject var app: AppState
@@ -365,183 +490,171 @@ struct SettingsView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                Text("设置与诊断").font(.system(size: 26, weight: .bold))
+            VStack(alignment: .leading, spacing: 20) {
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("设置").font(.system(size: 11, weight: .heavy)).foregroundStyle(Theme.primaryBlueDark)
+                            .padding(.horizontal, 10).padding(.vertical, 4)
+                            .background(RoundedRectangle(cornerRadius: 7).fill(Theme.skyLight))
+                        Text("设置").font(.system(size: 28, weight: .heavy)).foregroundStyle(Theme.heading)
+                        Text("管理您的学习体验").font(.system(size: 13)).foregroundStyle(Theme.textSecondary)
+                    }
+                    Spacer()
+                    StreakTimerPill()
+                }
 
-                // 服务地址
-                SurfaceCard {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Label("在线数据与音频服务地址", systemImage: "network").font(.headline)
-                        Text("Mac 版无需局域网配对或数据线：默认直接连接已部署在云端的 shadowing-online 服务；也可改成你自己的服务器 IP/域名。")
-                            .font(.callout).foregroundStyle(.secondary)
-                        TextField("http://152.136.109.23:8765", text: $draftBase)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.system(.body, design: .monospaced))
-                        HStack(spacing: 12) {
-                            Button(saving ? "正在保存并测试…" : "保存并校验连接") {
-                                Task { await saveAndTest() }
-                            }.buttonStyle(.borderedProminent).tint(Theme.orange).disabled(saving)
-
-                            Button("恢复默认云端地址") {
-                                draftBase = AppDefaults.defaultBase
-                                Task { await saveAndTest() }
-                            }.buttonStyle(.bordered)
-
-                            Button("仅测试连接") {
-                                Task { await testOnly() }
-                            }.buttonStyle(.link)
-                        }
-                        if !msg.isEmpty {
-                            Text(msg).font(.callout).foregroundStyle(app.health != nil ? Theme.teal : Theme.red).textSelection(.enabled)
-                        }
-                        if let h = app.health {
-                            Divider()
-                            HStack(spacing: 12) {
-                                BrandBadge(text: "服务版本 v\(h.version)", color: Theme.teal)
-                                BrandBadge(text: "语料就绪 \(h.videosReady)/\(h.videosTotal)", color: Theme.teal)
-                                BrandBadge(text: "B站映射 \(h.biliMapped) 门 · 可播 \(h.audioPlayableCount) 门", color: Theme.orange)
-                                BrandBadge(text: h.youtubeReachable ? "服务器可连 YouTube" : "服务器 YouTube 不可达（B站源优先）", color: .secondary)
-                                BrandBadge(text: h.llm.configured ? "LLM 已配置：\(h.llm.model)" : "LLM 未配置（本地模板）", color: Theme.violet)
+                settingGroup(title: "播放", icon: "play.circle.fill") {
+                    settingRow("默认字幕模式", sub: "选择新练习默认的字幕显示方式。") {
+                        pillMenu(value: prefSubModeTitle) {
+                            ForEach(SubtitleDisplayMode.allCases) { m in
+                                Button(m.title) { app.prefs.defaultSubtitleMode = m; app.savePrefs() }
                             }
                         }
                     }
+                    dividerLine()
+                    settingRow("默认速度", sub: "设置新精听练习的默认播放速度。") {
+                        pillMenu(value: String(format: "%.2gx", app.prefs.defaultSpeed)) {
+                            ForEach([0.6, 0.7, 0.8, 0.9, 1.0, 1.15, 1.3, 1.5], id: \.self) { v in
+                                Button(String(format: "%.2gx", v)) { app.prefs.defaultSpeed = Double(v); app.savePrefs() }
+                            }
+                        }
+                    }
+                    dividerLine()
+                    settingRow("字幕字体大小", sub: "调整舞台字幕的字号。") {
+                        HStack(spacing: 6) {
+                            Button("A-") { app.prefs.fontSize = max(20, app.prefs.fontSize - 2); app.savePrefs() }.toyOutline(fontSize: 12)
+                            Text("\(Int(app.prefs.fontSize))").font(.system(size: 13, weight: .bold)).frame(width: 26)
+                            Button("A+") { app.prefs.fontSize = min(40, app.prefs.fontSize + 2); app.savePrefs() }.toyOutline(fontSize: 12)
+                        }
+                    }
+                    dividerLine()
+                    settingRow("查词自动暂停原声", sub: "点击单词查看词卡时自动暂停播放，避免错过原句。") {
+                        Toggle("", isOn: prefPauseWord).labelsHidden().toggleStyle(.switch).tint(Theme.brandGreen)
+                    }
+                    dividerLine()
+                    settingRow("全文阅读默认显示释义", sub: "在「完整」页签中默认在每个英文单词下方显示词库短释义。") {
+                        Toggle("", isOn: prefReaderGloss).labelsHidden().toggleStyle(.switch).tint(Theme.brandGreen)
+                    }
                 }
 
-                // 麦克风权限
-                SurfaceCard {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Label("麦克风权限（第 7 步跟读评分）", systemImage: "mic.fill").font(.headline)
-                        Text(micStatusText.isEmpty ? currentMicText() : micStatusText).font(.callout).foregroundStyle(.secondary)
-                        HStack(spacing: 12) {
-                            Button("请求麦克风权限") {
+                settingGroup(title: "精讲与云端服务", icon: "network") {
+                    settingRow("精讲朗读语速", sub: "三卡精讲中英分段 TTS 的每分钟词数（130–205）。") {
+                        HStack(spacing: 6) {
+                            Button("慢") { app.prefs.lessonSpeechRate = max(130, app.prefs.lessonSpeechRate - 10); app.savePrefs() }.toyOutline(fontSize: 12)
+                            Text("\(Int(app.prefs.lessonSpeechRate))").font(.system(size: 13, weight: .bold)).frame(width: 28)
+                            Button("快") { app.prefs.lessonSpeechRate = min(205, app.prefs.lessonSpeechRate + 10); app.savePrefs() }.toyOutline(fontSize: 12)
+                        }
+                    }
+                    dividerLine()
+                    settingRow("AI 精讲状态", sub: "未配置 LLM 时使用本地词库模板生成三卡，绝不伪造整句译文。") {
+                        BrandBadge(text: app.health?.llm.configured == true ? "LLM 已配置" : "本地模板模式", color: app.health?.llm.configured == true ? Theme.violet : Theme.brandGreen)
+                    }
+                    dividerLine()
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("在线数据与音频服务地址").font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.textPrimary)
+                        Text("默认连接云端服务；也可改成你自己的服务器 IP 或域名。").font(.system(size: 11.5)).foregroundStyle(Theme.textSecondary)
+                        HStack(spacing: 10) {
+                            TextField("http://152.136.109.23:8765", text: $draftBase)
+                                .textFieldStyle(.plain).font(.system(size: 13, design: .monospaced))
+                                .padding(.horizontal, 12).padding(.vertical, 9)
+                                .background(RoundedRectangle(cornerRadius: 11).fill(Color.white))
+                                .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(Theme.borderGray))
+                            Button(saving ? "测试中…" : "保存并校验") { Task { await saveAndTest() } }.toyPrimary(fontSize: 12).disabled(saving)
+                            Button("默认地址") { draftBase = AppDefaults.defaultBase; Task { await saveAndTest() } }.toyOutline(fontSize: 12)
+                            Button("仅测试") { Task { await testOnly() } }.buttonStyle(.plain).font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.primaryBlueDark)
+                        }
+                        if !msg.isEmpty {
+                            Text(msg).font(.system(size: 12)).foregroundStyle(app.health != nil ? Theme.brandGreenDark : Theme.red)
+                        }
+                        if let h = app.health {
+                            HStack(spacing: 8) {
+                                BrandBadge(text: "v\(h.version)", color: Theme.brandGreen)
+                                BrandBadge(text: "语料 \(h.videosReady)/\(h.videosTotal)", color: Theme.brandGreen)
+                                BrandBadge(text: "B站可播 \(h.audioPlayableCount)", color: Theme.primaryBlue)
+                            }
+                        }
+                    }
+                    .padding(16)
+                }
+
+                settingGroup(title: "数据导出（UTF-8 BOM · Excel / Anki 直接导入）", icon: "square.and.arrow.up.fill") {
+                    ForEach(Array(ExportDataKind.allCases.enumerated()), id: \.element.id) { idx, kind in
+                        let count: Int = {
+                            switch kind {
+                            case .vocab: return app.vocab.size
+                            case .phrases: return app.phraseBook.size
+                            case .lessons: return app.lessonStore.count
+                            }
+                        }()
+                        settingRow("\(kind.title)（\(count) 条）", sub: "8 列中文表头：英文、音标、释义、原句语境、补充说明、来源、时间点、类型。") {
+                            HStack(spacing: 8) {
+                                Button("CSV") {
+                                    ExportHelper.saveWithPanel(rows: app.exportRows(for: kind), format: .csv, defaultName: "鹦鹉跟读_\(kind.title)", app: app)
+                                }.toyOutline(fontSize: 12).disabled(count == 0)
+                                Button("TSV") {
+                                    ExportHelper.saveWithPanel(rows: app.exportRows(for: kind), format: .tsv, defaultName: "鹦鹉跟读_\(kind.title)", app: app)
+                                }.toyOutline(fontSize: 12).disabled(count == 0)
+                            }
+                        }
+                        if idx < ExportDataKind.allCases.count - 1 { dividerLine() }
+                    }
+                }
+
+                settingGroup(title: "麦克风与本地数据", icon: "mic.fill") {
+                    settingRow("麦克风权限（跟读评分）", sub: micStatusText.isEmpty ? currentMicText() : micStatusText) {
+                        HStack(spacing: 8) {
+                            Button("请求权限") {
                                 Task {
                                     let ok = await MicRecorder.requestMicPermission()
-                                    micStatusText = ok ? "麦克风权限已授权 ✓ 现在可以在跟读第 7 步开始录音评分了。" : currentMicText()
+                                    micStatusText = ok ? "麦克风已授权 ✓ 可以开始跟读录音了。" : currentMicText()
                                 }
-                            }.buttonStyle(.bordered)
-                            Button("打开 macOS 麦克风隐私设置") {
+                            }.toyOutline(Theme.brandGreenDark, fontSize: 12)
+                            Button("系统设置") {
                                 if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") {
                                     NSWorkspace.shared.open(url)
                                 }
-                            }.buttonStyle(.bordered)
+                            }.toyOutline(fontSize: 12)
+                        }
+                    }
+                    dividerLine()
+                    settingRow("本机学习数据与缓存", sub: "数据保存在 ~/Library/Application Support/ParrotShadowing；卸载 App 不会自动删除。") {
+                        HStack(spacing: 8) {
+                            Button("清音频缓存") {
+                                Task { _ = await AudioCacheManager.shared.clearCache(); app.showToast("已清理音频缓存") }
+                            }.toyOutline(fontSize: 12)
+                            Button("重置数据…", role: .destructive) { confirmReset = true }
+                                .toyOutline(Theme.red, fontSize: 12)
                         }
                     }
                 }
 
-                // 学习偏好（参考 settings 的播放器/字幕/查词配置）
-                SurfaceCard {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Label("学习偏好（自动保存，新练习默认生效）", systemImage: "slider.horizontal.3").font(.headline)
-                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 12) {
-                            HStack {
-                                Text("默认字幕模式").font(.callout)
-                                Spacer()
-                                Picker("", selection: prefSubMode) {
-                                    ForEach(SubtitleDisplayMode.allCases) { Text($0.title).tag($0) }
-                                }.labelsHidden().frame(width: 120)
-                            }
-                            HStack {
-                                Text("默认语速").font(.callout)
-                                Spacer()
-                                Picker("", selection: prefSpeed) {
-                                    ForEach([0.6, 0.7, 0.8, 0.9, 1.0, 1.15, 1.3, 1.5], id: \.self) {
-                                        Text(String(format: "%.2gx", $0)).tag(Double($0))
-                                    }
-                                }.labelsHidden().frame(width: 100)
-                            }
-                            HStack {
-                                Text("正文字号 \(Int(app.prefs.fontSize))").font(.callout)
-                                Spacer()
-                                Stepper("", value: prefFontSize, in: 20...40, step: 2).labelsHidden()
-                            }
-                            HStack {
-                                Text("查词自动暂停原声").font(.callout)
-                                Spacer()
-                                Toggle("", isOn: prefPauseWord).labelsHidden()
-                            }
-                        }
+                settingGroup(title: "键盘快捷键（练习页生效）", icon: "keyboard") {
+                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 12) {
+                        shortcutRow("空格 Space", "播放暂停 / 主控下一步")
+                        shortcutRow("S", "跟读录音并评分")
+                        shortcutRow("R", "重听当前句 / 区间")
+                        shortcutRow("← / →", "上一句 / 下一句")
+                        shortcutRow("C / G", "开关字幕 / 循环词下释义")
+                        shortcutRow("A", "开启或退出 AB 循环")
+                        shortcutRow("[ / ]", "以播放头设 A / B 点")
+                        shortcutRow("P", "生成当前句三卡精讲")
+                        shortcutRow("L", "单句循环 / 遍数设置")
+                        shortcutRow(", / .", "自由精听 ±3 秒微调")
                     }
+                    .padding(16)
                 }
 
-                // 数据导出中心（参考 anki_export CSV / TSV）
-                SurfaceCard {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Label("数据导出（CSV / TSV · UTF-8 BOM · Excel 与 Anki 可直接导入）", systemImage: "square.and.arrow.up.on.square").font(.headline)
-                        Text("中文表头：英文、音标、释义、原句语境、补充说明、来源、时间点、类型。").font(.caption).foregroundStyle(.secondary)
-                        ForEach(ExportDataKind.allCases) { kind in
-                            let count: Int = {
-                                switch kind {
-                                case .vocab: return app.vocab.size
-                                case .phrases: return app.phraseBook.size
-                                case .lessons: return app.lessonStore.count
-                                }
-                            }()
-                            HStack {
-                                Text(kind.title).font(.callout.weight(.medium)).frame(width: 90, alignment: .leading)
-                                Text("\(count) 条").font(.caption).foregroundStyle(.secondary)
-                                Spacer()
-                                Button("导出 CSV") {
-                                    ExportHelper.saveWithPanel(rows: app.exportRows(for: kind), format: .csv, defaultName: "鹦鹉跟读_\(kind.title)", app: app)
-                                }.buttonStyle(.bordered).controlSize(.small).disabled(count == 0)
-                                Button("导出 TSV") {
-                                    ExportHelper.saveWithPanel(rows: app.exportRows(for: kind), format: .tsv, defaultName: "鹦鹉跟读_\(kind.title)", app: app)
-                                }.buttonStyle(.bordered).controlSize(.small).disabled(count == 0)
-                            }
-                        }
-                    }
-                }
-
-                // 快捷键说明
-                SurfaceCard {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Label("Mac 键盘快捷键（跟读练习页生效，输入文字时不拦截）", systemImage: "keyboard").font(.headline)
-                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 8) {
-                            shortcutRow("空格 Space", "主按钮：播放 / 暂停 / 确认下一步 / 结束录音")
-                            shortcutRow("S", "跟读评分：先听原声后自动录音（再按停止）")
-                            shortcutRow("R", "重听当前句 / 重开当前 AB 区间")
-                            shortcutRow("← / →", "上一句 / 下一句")
-                            shortcutRow("C / G", "开关字幕 / 循环英文→词下释义→隐藏")
-                            shortcutRow("A", "开启当前句 AB 循环 / 退出 AB 循环")
-                            shortcutRow("[ / ]", "以当前播放头设置 A 点 / B 点")
-                            shortcutRow("P", "精讲当前句（生成并缓存三卡精讲）")
-                            shortcutRow("L", "七步：遍数设置；自由精听：单句循环")
-                            shortcutRow(", / .", "自由精听位置微调 -3 秒 / +3 秒")
-                        }
-                    }
-                }
-
-                // 本地数据管理
-                SurfaceCard {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Label("本机学习数据（仅保存在本应用沙盒外的专属 Application Support/ParrotShadowing 目录）", systemImage: "internaldrive").font(.headline)
-                        Text("生词本、复习队列、学习进度与评分历史互不丢失；卸载 App 不会自动删除它们。").font(.caption).foregroundStyle(.secondary)
-                        HStack(spacing: 12) {
-                            Button("清理音频缓存") {
-                                Task {
-                                    _ = await AudioCacheManager.shared.clearCache()
-                                    app.showToast("已清理已下载的课程音频缓存")
-                                }
-                            }.buttonStyle(.bordered)
-                            Button("清空评分历史") {
-                                app.progress.scores.removeAll()
-                                app.notifyStudyChange()
-                                app.showToast("已清空评分历史，其余进度保留")
-                            }.buttonStyle(.bordered)
-                            Button("重置学习进度与词库…", role: .destructive) { confirmReset = true }.buttonStyle(.bordered)
-                        }
-                    }
-                }
-
-                Text("鹦鹉跟读 Mac v1.1.0 · 纯 Swift / SwiftUI 原生开发（AppKit 生命周期 + AVFoundation 音频），非网页套壳。")
-                    .font(.caption).foregroundStyle(.tertiary)
+                Text("鹦鹉跟读 Mac v1.2.0 · SwiftUI / AppKit / AVFoundation 原生实现 · UI 布局参考 TideSparrow/shadowing-english (MIT)")
+                    .font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
+                    .frame(maxWidth: .infinity, alignment: .center).padding(.top, 4)
             }
-            .padding(26)
+            .padding(.horizontal, 28).padding(.top, 8).padding(.bottom, 30)
         }
         .onAppear {
             draftBase = app.baseURL
             micStatusText = currentMicText()
         }
-        .confirmationDialog("确定重置全部学习进度、生词本与复习队列？此操作不可撤销。", isPresented: $confirmReset, titleVisibility: .visible) {
+        .confirmationDialog("确定重置全部学习进度、短语、精讲与词库？此操作不可撤销。", isPresented: $confirmReset, titleVisibility: .visible) {
             Button("确认重置", role: .destructive) {
                 app.progress = ProgressStore()
                 app.vocab.restore(from: Data("{}".utf8))
@@ -558,37 +671,75 @@ struct SettingsView: View {
         }
     }
 
-    private var prefSubMode: Binding<SubtitleDisplayMode> {
-        Binding<SubtitleDisplayMode>(get: { self.app.prefs.defaultSubtitleMode },
-                                     set: { self.app.prefs.defaultSubtitleMode = $0; self.app.savePrefs() })
-    }
-    private var prefSpeed: Binding<Double> {
-        Binding<Double>(get: { self.app.prefs.defaultSpeed },
-                        set: { self.app.prefs.defaultSpeed = $0; self.app.savePrefs() })
-    }
-    private var prefFontSize: Binding<Double> {
-        Binding<Double>(get: { self.app.prefs.fontSize },
-                        set: { self.app.prefs.fontSize = $0; self.app.savePrefs() })
-    }
+    private var prefSubModeTitle: String { app.prefs.defaultSubtitleMode.title }
+
     private var prefPauseWord: Binding<Bool> {
         Binding<Bool>(get: { self.app.prefs.pauseOnWordLookup },
                       set: { self.app.prefs.pauseOnWordLookup = $0; self.app.savePrefs() })
     }
 
+    private var prefReaderGloss: Binding<Bool> {
+        Binding<Bool>(get: { self.app.prefs.readerShowGloss },
+                      set: { self.app.prefs.readerShowGloss = $0; self.app.savePrefs() })
+    }
+
+    private func settingGroup<Content: View>(title: String, icon: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label(title, systemImage: icon)
+                .font(.system(size: 13, weight: .heavy)).foregroundStyle(Theme.brandGreenDark)
+                .padding(.leading, 4)
+            VStack(spacing: 0) { content() }
+                .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.white))
+                .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(Theme.borderGray, lineWidth: 1))
+                .shadow(color: Color.black.opacity(0.04), radius: 12, y: 5)
+        }
+    }
+
+    private func settingRow<T: View>(_ title: String, sub: String, @ViewBuilder trailing: () -> T) -> some View {
+        HStack(spacing: 16) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.textPrimary)
+                Text(sub).font(.system(size: 11.5)).foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 12)
+            trailing()
+        }
+        .padding(.horizontal, 20).padding(.vertical, 14)
+    }
+
+    private func dividerLine() -> some View {
+        Divider().padding(.leading, 20)
+    }
+
+    private func pillMenu<Content: View>(value: String, @ViewBuilder content: () -> Content) -> some View {
+        Menu {
+            content()
+        } label: {
+            HStack(spacing: 8) {
+                Text(value).font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.textPrimary)
+                Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.textSecondary)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 9)
+            .background(RoundedRectangle(cornerRadius: 11).fill(Color.white))
+            .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(Theme.borderGray, lineWidth: 1.2))
+        }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+    }
+
     private func currentMicText() -> String {
         switch MicRecorder.micPermissionStatus {
         case .authorized: return "当前状态：已授权，可以直接录音跟读评分。"
-        case .denied, .restricted: return "当前状态：已被拒绝或受限。请点击下方按钮打开系统设置手动开启。"
-        default: return "当前状态：尚未询问权限。第一次点「跟读评分」时系统也会弹出授权框。"
+        case .denied, .restricted: return "当前状态：已被拒绝或受限，请点击右侧打开系统设置开启。"
+        default: return "当前状态：尚未询问权限，第一次点「跟读评分」时系统会弹授权框。"
         }
     }
 
     private func shortcutRow(_ key: String, _ desc: String) -> some View {
         HStack(spacing: 8) {
-            Text(key).font(.system(.caption, design: .rounded).weight(.bold))
-                .padding(.horizontal, 8).padding(.vertical, 3)
-                .background(RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(0.1)))
-            Text(desc).font(.caption).foregroundStyle(.secondary)
+            Text(key).font(.system(size: 11, design: .rounded).weight(.heavy)).foregroundStyle(Theme.textPrimary)
+                .padding(.horizontal, 8).padding(.vertical, 4)
+                .background(RoundedRectangle(cornerRadius: 6).fill(Theme.softGray))
+            Text(desc).font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
         }
     }
 

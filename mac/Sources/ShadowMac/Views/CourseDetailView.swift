@@ -66,12 +66,12 @@ struct CourseDetailView: View {
                                 Button(course.audioPlayable ? "开始七步跟读" : "字幕跟读（音频受限）") {
                                     app.startPractice(full: course, section: first, mode: .sevenStep)
                                 }
-                                .buttonStyle(.borderedProminent).tint(Theme.orange).controlSize(.large)
+                                .toyPrimary(fontSize: 14)
                                 Button {
                                     app.startPractice(full: course, section: first, mode: .freeListen)
                                 } label: {
                                     Label("自由精听（AB/全文/精讲）", systemImage: "slider.horizontal.3")
-                                }.buttonStyle(.bordered).controlSize(.large)
+                                }.toyOutline(Theme.primaryBlueDark, fontSize: 14)
                             }
                             if !course.audioPlayable {
                                 Button("换一门可播放课程") {
