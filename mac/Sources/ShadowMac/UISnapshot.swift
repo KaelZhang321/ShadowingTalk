@@ -173,6 +173,35 @@ enum UISnapshot {
                                                              total: sc.total, valid: sc.valid, grade: sc.grade))
                         }
                         session.lastScore = mockScore(s: curS)
+                        // 跟读对照台 UI 冒烟演示数据（合成波形 + 真实词对齐算法，明确标注非真实麦克风识别）
+                        session.setSubMode(.english)
+                        let refWords = WordAligner.referenceWords(from: curS)
+                        var demoTokens: [RecognizedToken] = []
+                        for (wi, w) in refWords.enumerated() where wi != 1 {
+                            let st = Int(Double(wi) / Double(max(1, refWords.count)) * Double(curS.durMs) * 0.9) + 80
+                            demoTokens.append(RecognizedToken(text: w.lowercased(), startMs: st, endMs: st + 210))
+                        }
+                        demoTokens.append(RecognizedToken(text: "again", startMs: curS.durMs - 120, endMs: curS.durMs + 40))
+                        let al = WordAligner.align(referenceWords: refWords, tokens: demoTokens)
+                        check("词对齐引擎检出漏读词与多读词并保留锚点", al.missingCount == 1 && al.matchedCount >= 1 && !al.extras.isEmpty)
+                        let waveRef: [Double] = (0..<160).map { i in
+                            let env = sin(Double(i) * 0.19) * sin(Double(i) * 0.043 + 0.6)
+                            return min(1.0, abs(env) * 0.85 + 0.06)
+                        }
+                        let waveRec: [Double] = (0..<160).map { i in
+                            let shifted = Double(max(0, i - 4))
+                            let env = sin(shifted * 0.17 + 0.2) * sin(shifted * 0.051 + 0.3)
+                            return min(1.0, abs(env) * 0.78 + 0.05)
+                        }
+                        session.shadowCompare = ShadowCompareData(
+                            id: UUID(), recPath: "",
+                            refWave: waveRef, recWave: waveRec,
+                            refAlignedDurMs: curS.durMs - 120, recAlignedDurMs: Int(Double(curS.durMs) * 1.08),
+                            refActiveSpanMs: curS.durMs - 180, recActiveSpanMs: Int(Double(curS.durMs) * 1.02),
+                            refWavPath: "", alignment: al, matchRate: al.matchRate,
+                            asrStatusText: "UI 冒烟演示数据（非真实麦克风录音）· 词识别匹配非音素级评分",
+                            tips: PronunciationTips.coachingTips(alignment: al, score: session.lastScore, sentence: curS, maxTips: 3)
+                        )
                     }
                     try? await Task.sleep(nanoseconds: 800_000_000)
                     capture("09_score_card", app: app)
@@ -250,11 +279,52 @@ enum UISnapshot {
         for w in NSApp.windows where w.isSheet { w.close() }
         try? await Task.sleep(nanoseconds: 400_000_000)
 
+        // 第 19 屏：自由精听「三遍法 + 选句循环区间」
+        if let session = app.activePractice, session.sentences.count >= 4 {
+            session.stopAll()
+            session.lastScore = nil
+            session.shadowCompare = nil
+            session.rightTab = 0
+            app.selection = .practice
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            session.switchMode(.freeListen)
+            session.applyThreePass(1)
+            check("三遍法第1遍预设词下释义+连续通读", session.subMode == .gloss && session.autoAdvanceSentence)
+            session.applyThreePass(3)
+            check("三遍法第3遍预设隐藏字幕+逐句停", session.subMode == .hidden && !session.autoAdvanceSentence)
+            session.applyThreePass(2) // 英文字幕 + 逐句停，胶囊高亮与实际模式一致
+            session.P.s = 0
+            session.player.setMuted(true)
+            session.beginLoopSelection()
+            let lo = 1, hi = 3
+            session.tapLoopLineForSelection(hi) // 先点后面的句子再点前面的，验证乱序归一
+            session.tapLoopLineForSelection(lo)
+            check("选句循环两步乱序/顺序归一为 [lo, hi]", !session.isSelectingLoopRange || (session.loopSelFirst == lo && session.loopSelLast == hi))
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            capture("19_loop_selection", app: app)
+
+            session.confirmLoopSelection()
+            let expectedRange = IntervalModel.rangeForLines(sentences: session.sentences, first: lo, last: hi, delayMs: session.subtitleDelayMs)
+            check("句选确认开启多句 AB 循环且含句间停顿",
+                  session.abLoopOn && session.abExplicitFirst == lo && session.abExplicitLast == hi &&
+                  session.abA == expectedRange?.startMs && session.abB == expectedRange?.endMs)
+            let aBefore = session.abA
+            if let a = aBefore {
+                session.scrubTimeline(toMs: a + 60)
+                check("区间内进度条定位不篡改 A 边界", session.abLoopOn && session.abA == a)
+            }
+            session.exitLoopAtStart()
+            check("exitLoopAtStart 清空循环并保留 A 定位语义", !session.abLoopOn && session.abA == nil)
+            session.stopAll()
+        } else {
+            check("选句循环测试会话存在", false)
+        }
+
         // 校验截图非空白、哈希互不相同，并且所有功能断言通过
         let values = Array(hashes.values)
         let unique = Set(values).count
         let failedNames = functionalChecks.filter { !$0.1 }.map { $0.0 }
-        let ok = hashes.count >= 18 && unique == hashes.count && pauseCheckPassed && failedNames.isEmpty
+        let ok = hashes.count >= 19 && unique == hashes.count && pauseCheckPassed && failedNames.isEmpty
         print("UI_SNAPSHOT_CAPTURED=\(hashes.count) UNIQUE_HASHES=\(unique) PAUSE_OK=\(pauseCheckPassed) FUNC_FAILED=\(failedNames.joined(separator: "|"))")
         print("UI_SNAPSHOT_RESULT=\(ok ? "PASS" : "FAIL")")
         fflush(stdout)

@@ -520,6 +520,15 @@ struct SettingsView: View {
                         }
                     }
                     dividerLine()
+                    settingRow("字幕时间偏移", sub: "字幕偏早用 +0.1s 推迟、偏晚用 -0.1s 提前（±3s，对齐 0.1s）。区间 A/B 同步平移。") {
+                        HStack(spacing: 6) {
+                            Button("-0.1s") { app.prefs.subtitleDelayMs = IntervalModel.clampSubtitleDelay(app.prefs.subtitleDelayMs - 100); app.savePrefs() }.toyOutline(fontSize: 11)
+                            Text(String(format: "%+.1fs", Double(app.prefs.subtitleDelayMs) / 1000.0))
+                                .font(.system(size: 11.5, weight: .bold, design: .monospaced)).frame(width: 46, alignment: .center)
+                            Button("+0.1s") { app.prefs.subtitleDelayMs = IntervalModel.clampSubtitleDelay(app.prefs.subtitleDelayMs + 100); app.savePrefs() }.toyOutline(fontSize: 11)
+                        }
+                    }
+                    dividerLine()
                     settingRow("字幕字体大小", sub: "调整舞台字幕的字号。") {
                         HStack(spacing: 6) {
                             Button("A-") { app.prefs.fontSize = max(20, app.prefs.fontSize - 2); app.savePrefs() }.toyOutline(fontSize: 12)

@@ -15,7 +15,7 @@ struct PracticeView: View {
     @State private var queueFilter = ""
     @State private var locateNonce = 0
     @State private var showAllSections = false
-    @State private var scoreExpanded = true
+    @State private var scoreExpanded = false
     @State private var onlyChangesFilter = false
     @State private var popMode = false
     @State private var popSub = false
@@ -300,7 +300,7 @@ struct PracticeView: View {
         let s = session.curSentence
         let showText = session.subMode != .hidden && (session.mode == .freeListen || session.ccOn)
         let showGloss = showText && session.subMode == .gloss
-        let absElapsed = player.currentAbsMs - Double(s?.startMs ?? 0)
+        let absElapsed = player.currentAbsMs - Double(session.subtitleDelayMs) - Double(s?.startMs ?? 0)
         let activeWord = (player.isPlaying && showText) ? (s?.wordIndexAt(elapsedMs: absElapsed) ?? -1) : -1
 
         return VStack(spacing: 16) {
@@ -471,6 +471,20 @@ struct PracticeView: View {
                         popItem("隐藏字幕", icon: "eye.slash", checked: session.subMode == .hidden) { session.setSubMode(.hidden); popSub = false }
                         Divider().padding(.vertical, 2)
                         popItem(session.ccOn ? "关闭七步字幕" : "开启七步字幕", icon: "captions.bubble", checked: session.ccOn) { session.toggleCc(); popSub = false }
+                        Divider().padding(.vertical, 2)
+                        HStack(spacing: 6) {
+                            Image(systemName: "clock.arrow.2.circlepath").font(.system(size: 11)).foregroundStyle(Theme.textSecondary).frame(width: 16)
+                            Text("字幕偏移").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textPrimary)
+                            Spacer(minLength: 2)
+                            Button("-0.1s") { session.adjustSubtitleDelay(by: -100) }.toyOutline(fontSize: 10)
+                            Text(String(format: "%+.1fs", Double(session.subtitleDelayMs) / 1000.0))
+                                .font(.system(size: 10.5, weight: .bold, design: .monospaced)).frame(width: 44, alignment: .center)
+                            Button("+0.1s") { session.adjustSubtitleDelay(by: 100) }.toyOutline(fontSize: 10)
+                        }
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        popItem(session.autoAdvanceSentence ? "连续通读已开（播完接下一句）" : "开启连续通读（逐句停关闭）", icon: "forward.frame", checked: session.autoAdvanceSentence) {
+                            session.setAutoAdvanceSentence(!session.autoAdvanceSentence)
+                        }
                     }
                 }
 
@@ -560,6 +574,12 @@ struct PracticeView: View {
                         Divider().padding(.vertical, 2)
                         popItem("以当前播放头设 A ([)", icon: "a.circle") { session.markPlayheadAsA(); popLoop = false }
                         popItem("以当前播放头设 B (])", icon: "b.circle") { session.markPlayheadAsB(); popLoop = false }
+                        popItem("选择句子区间循环…", icon: "text.badge.checkmark", checked: session.isSelectingLoopRange) {
+                            session.beginLoopSelection(); popLoop = false
+                        }
+                        if session.abA != nil {
+                            popItem("导出当前 AB 区间音频 (.m4a)", icon: "square.and.arrow.up") { session.exportABRangeClip(); popLoop = false }
+                        }
                         if session.abA != nil || session.abB != nil {
                             popItem("清除 AB 区间", icon: "xmark.circle") { session.clearABRange(); popLoop = false }
                         }
@@ -870,9 +890,39 @@ struct PracticeView: View {
         .buttonStyle(.plain)
     }
 
+    private var selectionBannerText: String {
+        if session.loopSelAnchor != nil, let f = session.loopSelFirst {
+            return "已选起点第 \(f + 1) 句 · 请再点末句"
+        }
+        if let f = session.loopSelFirst, let l = session.loopSelLast {
+            let lo = min(f, l) + 1, hi = max(f, l) + 1
+            return lo == hi ? "已选第 \(lo) 句（单句循环）" : "已选第 \(lo)–\(hi) 句"
+        }
+        return "请选择循环首句"
+    }
+
     private var sentenceListTab: some View {
         VStack(spacing: 8) {
-            HStack(spacing: 16) {
+            if session.mode == .freeListen {
+                HStack(spacing: 6) {
+                    ForEach(1...3, id: \.self) { pass in
+                        let active = session.threePassStage == pass
+                        Button { session.applyThreePass(pass) } label: {
+                            Text("第\(pass)遍·" + (pass == 1 ? "看懂剧情" : (pass == 2 ? "听清表达" : "开口模仿")))
+                                .font(.system(size: 10.5, weight: .heavy))
+                                .foregroundStyle(active ? Color.white : Theme.brandGreenDark)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 6)
+                                .background(Capsule().fill(active ? Theme.brandGreen : Color(hex: 0xF0FBE8)))
+                                .overlay(Capsule().strokeBorder(active ? Theme.brandGreen : Theme.brandGreen.opacity(0.3), lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                        .help(PracticeSession.threePassDesc(pass))
+                    }
+                }
+            }
+
+            HStack(spacing: 12) {
                 Button {
                     locateNonce += 1
                 } label: {
@@ -899,6 +949,14 @@ struct PracticeView: View {
                     }.buttonStyle(.plain).foregroundStyle(Theme.primaryBlueDark)
                 }
 
+                Button {
+                    session.beginLoopSelection()
+                } label: {
+                    Label("选择区间", systemImage: "text.badge.plus").font(.system(size: 12, weight: .bold))
+                }
+                .buttonStyle(.plain).foregroundStyle(Theme.primaryBlueDark)
+                .help("点选首句与末句组成多句循环，保留句间停顿")
+
                 Spacer(minLength: 4)
 
                 Menu {
@@ -917,6 +975,26 @@ struct PracticeView: View {
                 .menuStyle(.borderlessButton).fixedSize()
             }
             .padding(.horizontal, 2)
+
+            if session.isSelectingLoopRange {
+                VStack(alignment: .leading, spacing: 7) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "info.circle.fill").foregroundStyle(Theme.primaryBlueDark)
+                        Text(selectionBannerText).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Theme.primaryBlueDark)
+                        Spacer(minLength: 0)
+                    }
+                    HStack {
+                        Text("依次点选首句和末句；再点区间外重选。区间包含句间停顿。")
+                            .font(.system(size: 10)).foregroundStyle(Theme.textSecondary)
+                        Spacer(minLength: 6)
+                        Button("取消") { session.cancelLoopSelection() }.toyOutline(fontSize: 10)
+                        Button("开始循环") { session.confirmLoopSelection() }.toyPrimary(fontSize: 10)
+                    }
+                }
+                .padding(9)
+                .background(RoundedRectangle(cornerRadius: 12).fill(Color(hex: 0xE4F2FF)))
+                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color(hex: 0x7DD3FC), lineWidth: 1))
+            }
 
             if session.mode == .sevenStep && (session.P.step == 3 || session.P.step == 5) {
                 HStack {
@@ -981,21 +1059,21 @@ struct PracticeView: View {
         let isHardStep = session.mode == .sevenStep && (session.P.step == 3 || session.P.step == 5)
         let checked = session.hardChecked.contains(idx)
 
-        // AB 区间标签判定（参考 ab-loop.jpg：循环起点卡显示「A · 循环起点」，其余相交卡显示「循环区间」）
-        let aStart = session.abA ?? -1
-        let bEnd = session.abB ?? -1
-        let inAB = aStart >= 0 && bEnd > aStart && s.endMs > aStart && s.startMs < bEnd
-        let isABStart = inAB && (session.sentences.firstIndex { $0.endMs > aStart } == idx)
+        // 参考统一四态标签：A—B · 循环区间 / A · 循环起点 / B · 循环终点 / 循环区间
+        let abLabel = session.loopLabelForCard(idx)
+        let inAB = abLabel != nil
+        let selecting = session.isSelectingLoopRange
+        let inSel = session.isInSelectionRange(idx)
         let highlightAB = session.abLoopOn && inAB
-        let absElapsed = player.currentAbsMs - Double(s.startMs)
+        let absElapsed = player.currentAbsMs - Double(session.subtitleDelayMs) - Double(s.startMs)
         let activeWord = (isCur && player.isPlaying) ? s.wordIndexAt(elapsedMs: absElapsed) : -1
 
-        let cardBg: Color = highlightAB ? Color(hex: 0xEFF8FF) : (isCur ? Color(hex: 0xF4FAFF) : Color.white)
-        let cardStroke: Color = highlightAB ? Color(hex: 0x38BDF8) : (isCur ? Color(hex: 0x7DD3FC) : Color(hex: 0xE8EEF5))
+        let cardBg: Color = inSel ? Color(hex: 0xE4F2FF) : (highlightAB ? Color(hex: 0xEFF8FF) : (isCur ? Color(hex: 0xF4FAFF) : Color.white))
+        let cardStroke: Color = inSel ? Color(hex: 0x0284C7) : (highlightAB ? Color(hex: 0x38BDF8) : (isCur ? Color(hex: 0x7DD3FC) : Color(hex: 0xE8EEF5)))
 
         return VStack(alignment: .leading, spacing: 8) {
-            if inAB && session.abA != nil {
-                Text(isABStart ? "A · 循环起点" : "循环区间")
+            if let abLabel, session.abA != nil {
+                Text(abLabel)
                     .font(.system(size: 11, weight: .heavy))
                     .foregroundStyle(Color(hex: 0x0284C7))
             }
@@ -1007,9 +1085,9 @@ struct PracticeView: View {
                         .font(.system(size: 16)).foregroundStyle(checked ? Theme.brandGreen : Theme.textSecondary)
                 }
                 Button {
-                    session.jumpToSentence(idx)
+                    if selecting { session.tapLoopLineForSelection(idx) } else { session.jumpToSentence(idx) }
                 } label: {
-                    Image(systemName: player.isPlaying && isCur ? "speaker.wave.2.fill" : "play.fill")
+                    Image(systemName: selecting ? "plus.circle.fill" : (player.isPlaying && isCur ? "speaker.wave.2.fill" : "play.fill"))
                         .font(.system(size: 11, weight: .bold))
                         .foregroundStyle(Theme.primaryBlueDark)
                         .frame(width: 30, height: 26)
@@ -1064,6 +1142,11 @@ struct PracticeView: View {
 
                 Menu {
                     Button("循环播放本句 AB") { session.loopSentenceAB(idx) }
+                    Button("导出本句原声片段 (.m4a)") {
+                        session.exportLocalAudioClip(startMs: s.startMs + session.subtitleDelayMs,
+                                                     endMs: s.endMs + session.subtitleDelayMs,
+                                                     defaultName: "句子\(idx + 1)_\(s.startMs)ms")
+                    }
                     Button("生成这句三卡精讲") { session.openLessonForSentence(idx); session.rightTab = 2 }
                     Button("AI 讲整句（语法拆解）") { session.jumpToSentence(idx); session.aiExplainSentence() }
                     Divider()
@@ -1141,10 +1224,12 @@ struct PracticeView: View {
         }
         .padding(12)
         .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(cardBg))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(cardStroke, lineWidth: (highlightAB || isCur) ? 1.5 : 1))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(cardStroke, lineWidth: (inSel || highlightAB || isCur) ? 1.5 : 1))
         .contentShape(Rectangle())
         .onTapGesture {
-            if isHardStep {
+            if selecting {
+                session.tapLoopLineForSelection(idx)
+            } else if isHardStep {
                 if session.hardChecked.contains(idx) { session.hardChecked.remove(idx) }
                 else { session.hardChecked.insert(idx) }
             } else {
@@ -1159,54 +1244,158 @@ struct PracticeView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
                 ZStack {
-                    Circle().fill(Theme.scoreColor(sc.total).opacity(0.14)).frame(width: 56, height: 56)
-                    Circle().strokeBorder(Theme.scoreColor(sc.total), lineWidth: 3).frame(width: 56, height: 56)
-                    Text(sc.valid ? "\(sc.total)" : "—").font(.system(size: 22, weight: .heavy)).foregroundStyle(Theme.scoreColor(sc.total))
+                    Circle().fill(Theme.scoreColor(sc.total).opacity(0.14)).frame(width: 50, height: 50)
+                    Circle().strokeBorder(Theme.scoreColor(sc.total), lineWidth: 3).frame(width: 50, height: 50)
+                    Text(sc.valid ? "\(sc.total)" : "—").font(.system(size: 20, weight: .heavy)).foregroundStyle(Theme.scoreColor(sc.total))
                 }
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("跟读评分 · \(sc.grade)").font(.system(size: 14, weight: .heavy)).foregroundStyle(Theme.heading)
-                    Text("本地节奏/完整度模型，非音素口音评测").font(.system(size: 10)).foregroundStyle(Theme.textSecondary)
+                    Text("跟读对照 · \(sc.grade)").font(.system(size: 14, weight: .heavy)).foregroundStyle(Theme.heading)
+                    Text("本地节奏模型 + 波形对照，非音素口音评测").font(.system(size: 10)).foregroundStyle(Theme.textSecondary)
                     if let s = session.curSentence {
                         Text("\(Fmt.fmtMs(s.startMs)) 这句").font(.system(size: 10)).foregroundStyle(Theme.brandGreenDark)
                     }
                 }
                 Spacer()
-                Button { session.lastScore = nil } label: {
+                Button { session.lastScore = nil; session.shadowCompare = nil } label: {
                     Image(systemName: "xmark").font(.system(size: 11, weight: .bold)).foregroundStyle(.secondary)
                 }.buttonStyle(.plain)
             }
 
-            HStack(spacing: 8) {
-                Button { session.startRecordingImmediately() } label: { Label("重录", systemImage: "mic.fill") }
-                    .toyPrimary(fontSize: 11)
-                Button { session.preview.toggle(path: sc.recPath) } label: {
-                    Text(session.preview.playingPath == sc.recPath ? "停止" : "听录音")
-                }.toyOutline(fontSize: 11)
-                Button("原声") {
-                    if let s = session.curSentence { session.previewSentenceAudio(s) }
-                }.toyOutline(Theme.brandGreenDark, fontSize: 11)
-                Spacer()
-                if let curS = session.curSentence {
-                    let history = app.attemptLog.forSentence(vid: session.course.id, startMs: curS.startMs)
-                    if !history.isEmpty {
-                        Button(scoreExpanded ? "收起历史" : "历史 \(history.count) 次") {
-                            withAnimation { scoreExpanded.toggle() }
-                        }.buttonStyle(.plain).font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.primaryBlueDark)
+            if session.compareLoading {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("正在提取原声片段、对齐波形并做本机词识别…").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.textSecondary)
+                }
+                .padding(8)
+                .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.8)))
+            }
+
+            if let cmp = session.shadowCompare {
+                // 双波形叠加对照（蓝=原声，绿=我的录音；已去头静音对齐）
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 12) {
+                        Label("原声", systemImage: "circle.fill").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.primaryBlue)
+                        Label("我的录音", systemImage: "circle.fill").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.brandGreenDark)
+                        Spacer()
+                        Text("对齐起点").font(.system(size: 10)).foregroundStyle(Theme.textSecondary)
                     }
+                    WaveformOverlayView(ref: cmp.refWave, rec: cmp.recWave)
+                        .frame(height: 72)
+                        .padding(.horizontal, 6)
+                        .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.85)))
+                    Text(String(format: "已去头静音对齐 · 有效发声 原声 %.1fs / 录音 %.1fs（保留真实语速与句中停顿）",
+                                Double(cmp.refActiveSpanMs) / 1000.0, Double(cmp.recActiveSpanMs) / 1000.0))
+                        .font(.system(size: 10)).foregroundStyle(Theme.textSecondary)
+                }
+
+                // 本机词识别匹配 chips（点击已匹配词回听录音词片段；漏读词播英文 TTS 示范）
+                if let al = cmp.alignment {
+                    HStack(spacing: 8) {
+                        Text("词识别匹配 \(cmp.matchRate ?? 0)%").font(.system(size: 11, weight: .heavy)).foregroundStyle(Theme.heading)
+                        Spacer()
+                        Text("绿匹配 · 红漏读 · 黄近似（点词试听）").font(.system(size: 9.5)).foregroundStyle(Theme.textSecondary)
+                    }
+                    FlowLayout(spacing: 6, rowSpacing: 6) {
+                        ForEach(al.words, id: \.index) { w in
+                            Button { session.playWordExcerpt(w) } label: {
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(w.text).font(.system(size: 11.5, weight: .bold)).foregroundStyle(wordChipFg(w.status))
+                                    if w.status != .matched, let rec = w.recognizedText {
+                                        Text("听似 \(rec)").font(.system(size: 8.5)).foregroundStyle(wordChipFg(w.status).opacity(0.85))
+                                    }
+                                }
+                                .padding(.horizontal, 8).padding(.vertical, 4)
+                                .background(RoundedRectangle(cornerRadius: 8).fill(wordChipBg(w.status)))
+                            }
+                            .buttonStyle(.plain)
+                            .help(w.status == .missing ? "未识别到该词，点击听英文示范发音" : "点击回听你在该词时间段的录音片段（±60ms）")
+                        }
+                    }
+                    if !al.extras.isEmpty {
+                        Text("可能多读/重复：\(al.extras.prefix(5).map { $0.text }.joined(separator: " "))")
+                            .font(.system(size: 10, weight: .medium)).foregroundStyle(Color(hex: 0xB45309))
+                    }
+                }
+
+                Text(cmp.asrStatusText).font(.system(size: 9.5)).foregroundStyle(Theme.textSecondary).lineLimit(3)
+
+                if !cmp.tips.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Label("针对性建议", systemImage: "lightbulb.fill").font(.system(size: 10.5, weight: .heavy)).foregroundStyle(Theme.brandGreenDark)
+                            Spacer()
+                            Button { session.speakShadowTips() } label: {
+                                Label("朗读建议", systemImage: "speaker.wave.2.fill").font(.system(size: 10, weight: .bold))
+                            }.buttonStyle(.plain).foregroundStyle(Theme.primaryBlueDark)
+                        }
+                        ForEach(Array(cmp.tips.prefix(3).enumerated()), id: \.offset) { _, t in
+                            Text("• \(t)").font(.system(size: 10.5)).foregroundStyle(Theme.textPrimary).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .padding(8)
+                    .background(RoundedRectangle(cornerRadius: 10).fill(Theme.greenTint.opacity(0.75)))
                 }
             }
 
-            if scoreExpanded, let curS = session.curSentence {
+            HStack(spacing: 6) {
+                Button { session.startRecordingImmediately() } label: { Label("直接重录", systemImage: "mic.fill") }
+                    .toyPrimary(fontSize: 10.5)
+                Button { session.playReferenceClip() } label: { Label("听原声片段", systemImage: "waveform") }
+                    .toyOutline(Theme.brandGreenDark, fontSize: 10.5)
+                Button { session.preview.toggle(path: sc.recPath) } label: {
+                    Text(session.preview.playingPath == sc.recPath ? "停止" : "听录音")
+                }.toyOutline(fontSize: 10.5)
+                Button { session.exportCurrentSentenceClip() } label: { Image(systemName: "square.and.arrow.up") }
+                    .toyOutline(fontSize: 10.5)
+                Spacer(minLength: 2)
+            }
+            HStack {
+                Button { session.startShadowRecording(playOriginalFirst: true) } label: {
+                    Label("先听原声再录（保留字幕设置）", systemImage: "play.circle").font(.system(size: 10.5, weight: .semibold))
+                }.buttonStyle(.plain).foregroundStyle(Theme.primaryBlueDark)
+                Spacer()
+                if session.shadowCompare == nil {
+                    Text("重录后自动生成波形与词级对照").font(.system(size: 9.5)).foregroundStyle(Theme.textSecondary)
+                }
+            }
+
+            if let curS = session.curSentence {
                 let history = app.attemptLog.forSentence(vid: session.course.id, startMs: curS.startMs)
                 if !history.isEmpty {
-                    Divider()
-                    attemptHistoryList(history: history, currentPath: sc.recPath)
+                    Button { withAnimation { scoreExpanded.toggle() } } label: {
+                        HStack {
+                            Label("同句历史 \(history.count) 次", systemImage: "clock.arrow.circlepath")
+                                .font(.system(size: 10.5, weight: .bold)).foregroundStyle(Theme.primaryBlueDark)
+                            Spacer()
+                            Image(systemName: scoreExpanded ? "chevron.up" : "chevron.down")
+                                .font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.textSecondary)
+                        }
+                    }.buttonStyle(.plain)
+                    if scoreExpanded {
+                        attemptHistoryList(history: history, currentPath: sc.recPath)
+                    }
                 }
             }
         }
-        .padding(13)
+        .padding(12)
         .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color(hex: 0xF7FEF2)))
         .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(Theme.brandGreen.opacity(0.4), lineWidth: 1.2))
+    }
+
+    private func wordChipBg(_ st: WordMatchStatus) -> Color {
+        switch st {
+        case .matched: return Color(hex: 0xECFDF5)
+        case .missing: return Color(hex: 0xFEE2E2)
+        case .uncertain: return Color(hex: 0xFEF3C7)
+        }
+    }
+
+    private func wordChipFg(_ st: WordMatchStatus) -> Color {
+        switch st {
+        case .matched: return Theme.brandGreenDark
+        case .missing: return Color(hex: 0xDC2626)
+        case .uncertain: return Color(hex: 0xB45309)
+        }
     }
 
     private func attemptHistoryList(history: [AttemptRecord], currentPath: String) -> some View {
@@ -1242,6 +1431,35 @@ struct PracticeView: View {
                 }
                 .padding(.horizontal, 8).padding(.vertical, 5)
                 .background(RoundedRectangle(cornerRadius: 9).fill(!r.path.isEmpty && r.path == currentPath ? Theme.brandGreen.opacity(0.09) : Color.white.opacity(0.8)))
+            }
+        }
+    }
+}
+
+
+/// 原声（蓝，半透明）与录音（绿）RMS 波形叠加图，统一振幅比例尺便于比较响度与节奏位置
+private struct WaveformOverlayView: View {
+    let ref: [Double]
+    let rec: [Double]
+
+    var body: some View {
+        Canvas { ctx, size in
+            let n = max(ref.count, rec.count, 1)
+            let peak = max(ref.max() ?? 0.01, rec.max() ?? 0.01, 0.05)
+            let slot = size.width / CGFloat(n)
+            let barW = max(1, slot * 0.58)
+            for i in 0..<n {
+                let x = (CGFloat(i) + 0.5) * slot - barW / 2
+                if i < ref.count {
+                    let h = max(2, CGFloat(ref[i] / peak) * size.height * 0.94)
+                    let rect = CGRect(x: x, y: (size.height - h) / 2, width: barW, height: h)
+                    ctx.fill(Path(roundedRect: rect, cornerRadius: barW / 2), with: .color(Theme.primaryBlue.opacity(0.42)))
+                }
+                if i < rec.count {
+                    let h = max(2, CGFloat(rec[i] / peak) * size.height * 0.94)
+                    let rect = CGRect(x: x + barW * 0.18, y: (size.height - h) / 2, width: barW * 0.68, height: h)
+                    ctx.fill(Path(roundedRect: rect, cornerRadius: barW / 2), with: .color(Theme.brandGreenDark.opacity(0.85)))
+                }
             }
         }
     }

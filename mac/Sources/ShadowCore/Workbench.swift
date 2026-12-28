@@ -44,23 +44,29 @@ public struct StudyPrefs: Codable, Equatable {
     public var pauseOnWordLookup: Bool
     public var readerShowGloss: Bool
     public var lessonSpeechRate: Double // NSSpeechSynthesizer 词/分钟，约 140–190
+    public var subtitleDelayMs: Int // 字幕偏移：videoTime = subtitleTime + subtitleDelayMs（参考 subtitleDelayMs）
+    public var autoAdvanceSentence: Bool // 自由精听下连续通读（true）还是逐句停（false）
 
     public init(defaultSubtitleMode: SubtitleDisplayMode = .english,
                 fontSize: Double = 28,
                 defaultSpeed: Double = 1.0,
                 pauseOnWordLookup: Bool = true,
                 readerShowGloss: Bool = true,
-                lessonSpeechRate: Double = 165) {
+                lessonSpeechRate: Double = 165,
+                subtitleDelayMs: Int = 0,
+                autoAdvanceSentence: Bool = false) {
         self.defaultSubtitleMode = defaultSubtitleMode
         self.fontSize = min(40, max(20, fontSize))
         self.defaultSpeed = min(1.5, max(0.6, defaultSpeed))
         self.pauseOnWordLookup = pauseOnWordLookup
         self.readerShowGloss = readerShowGloss
         self.lessonSpeechRate = min(220, max(120, lessonSpeechRate))
+        self.subtitleDelayMs = IntervalModel.clampSubtitleDelay(subtitleDelayMs)
+        self.autoAdvanceSentence = autoAdvanceSentence
     }
 
     enum CodingKeys: String, CodingKey {
-        case defaultSubtitleMode, fontSize, defaultSpeed, pauseOnWordLookup, readerShowGloss, lessonSpeechRate
+        case defaultSubtitleMode, fontSize, defaultSpeed, pauseOnWordLookup, readerShowGloss, lessonSpeechRate, subtitleDelayMs, autoAdvanceSentence
     }
 
     public init(from decoder: Decoder) throws {
@@ -70,7 +76,9 @@ public struct StudyPrefs: Codable, Equatable {
                   defaultSpeed: (try? c.decode(Double.self, forKey: .defaultSpeed)) ?? 1.0,
                   pauseOnWordLookup: (try? c.decode(Bool.self, forKey: .pauseOnWordLookup)) ?? true,
                   readerShowGloss: (try? c.decode(Bool.self, forKey: .readerShowGloss)) ?? true,
-                  lessonSpeechRate: (try? c.decode(Double.self, forKey: .lessonSpeechRate)) ?? 165)
+                  lessonSpeechRate: (try? c.decode(Double.self, forKey: .lessonSpeechRate)) ?? 165,
+                  subtitleDelayMs: (try? c.decode(Int.self, forKey: .subtitleDelayMs)) ?? 0,
+                  autoAdvanceSentence: (try? c.decode(Bool.self, forKey: .autoAdvanceSentence)) ?? false)
     }
 }
 

@@ -1,0 +1,110 @@
+[1/5] 运行纯逻辑单元测试
+Building for debugging...
+[3 / 21] ShadowCore
+[5 / 22] ShadowCore
+[8 / 11] ShadowMac-product
+[12 / 15] ShadowMac-product
+[13 / 15] ShadowMac-product
+[15 / 17] ShadowMac-product
+Build complete! (3.62秒)
+Test Suite 'All tests' started at 2026-12-28 20:06:41.007.
+Test Suite 'ShadowCoreTests.xctest' started at 2026-12-28 20:06:41.010.
+Test Suite 'CoreTests' started at 2026-12-28 20:06:41.010.
+Test Case '-[ShadowCoreTests.CoreTests testAiTemplatesWordAndSentenceAndSplitLlm]' started.
+Test Case '-[ShadowCoreTests.CoreTests testAiTemplatesWordAndSentenceAndSplitLlm]' passed (0.012 seconds).
+Test Case '-[ShadowCoreTests.CoreTests testDeckBundledLoadsAndResolvesInflections]' started.
+Test Case '-[ShadowCoreTests.CoreTests testDeckBundledLoadsAndResolvesInflections]' passed (0.008 seconds).
+Test Case '-[ShadowCoreTests.CoreTests testLoopConfigPresetsAndClamp]' started.
+Test Case '-[ShadowCoreTests.CoreTests testLoopConfigPresetsAndClamp]' passed (0.001 seconds).
+Test Case '-[ShadowCoreTests.CoreTests testPlanAlternatingDifficultyAndModelDecoding]' started.
+Test Case '-[ShadowCoreTests.CoreTests testPlanAlternatingDifficultyAndModelDecoding]' passed (0.001 seconds).
+Test Case '-[ShadowCoreTests.CoreTests testPracticeStateFullSevenStepsAndQuick]' started.
+Test Case '-[ShadowCoreTests.CoreTests testPracticeStateFullSevenStepsAndQuick]' passed (0.000 seconds).
+Test Case '-[ShadowCoreTests.CoreTests testReviewQueueIntervalsAndMastering]' started.
+Test Case '-[ShadowCoreTests.CoreTests testReviewQueueIntervalsAndMastering]' passed (0.000 seconds).
+Test Case '-[ShadowCoreTests.CoreTests testShadowScoreSilentAndAlignedSpeech]' started.
+Test Case '-[ShadowCoreTests.CoreTests testShadowScoreSilentAndAlignedSpeech]' passed (0.000 seconds).
+Test Suite 'CoreTests' passed at 2026-12-28 20:06:41.034.
+	 Executed 7 tests, with 0 failures (0 unexpected) in 0.022 (0.024) seconds
+Test Suite 'IntervalAndPronunciationTests' started at 2026-12-28 20:06:41.034.
+Test Case '-[ShadowCoreTests.IntervalAndPronunciationTests testCoachingTipsLinkSpellingAndSentenceChanges]' started.
+Test Case '-[ShadowCoreTests.IntervalAndPronunciationTests testCoachingTipsLinkSpellingAndSentenceChanges]' passed (0.001 seconds).
+Test Case '-[ShadowCoreTests.IntervalAndPronunciationTests testFourLoopLabelsMatchReference]' started.
+Test Case '-[ShadowCoreTests.IntervalAndPronunciationTests testFourLoopLabelsMatchReference]' passed (0.000 seconds).
+Test Case '-[ShadowCoreTests.IntervalAndPronunciationTests testIntervalOverlapIncludesSentenceGapsAndBExclusive]' started.
+Test Case '-[ShadowCoreTests.IntervalAndPronunciationTests testIntervalOverlapIncludesSentenceGapsAndBExclusive]' passed (0.000 seconds).
+Test Case '-[ShadowCoreTests.IntervalAndPronunciationTests testJumpInsideKeepsLoopOutsideClearsAndHandleDrag]' started.
+Test Case '-[ShadowCoreTests.IntervalAndPronunciationTests testJumpInsideKeepsLoopOutsideClearsAndHandleDrag]' passed (0.000 seconds).
+Test Case '-[ShadowCoreTests.IntervalAndPronunciationTests testRangeForLinesNormalizesOrderAndIncludesTrailingEnd]' started.
+Test Case '-[ShadowCoreTests.IntervalAndPronunciationTests testRangeForLinesNormalizesOrderAndIncludesTrailingEnd]' passed (0.000 seconds).
+Test Case '-[ShadowCoreTests.IntervalAndPronunciationTests testSelectionStateMachineAndLeaveLoopIfOutside]' started.
+Test Case '-[ShadowCoreTests.IntervalAndPronunciationTests testSelectionStateMachineAndLeaveLoopIfOutside]' passed (0.000 seconds).
+Test Case '-[ShadowCoreTests.IntervalAndPronunciationTests testStudyPrefsDecodeLegacyJSONWithNewDefaults]' started.
+Test Case '-[ShadowCoreTests.IntervalAndPronunciationTests testStudyPrefsDecodeLegacyJSONWithNewDefaults]' passed (0.000 seconds).
+Test Case '-[ShadowCoreTests.IntervalAndPronunciationTests testSubtitleDelayShiftsAudioRangeAndClamps]' started.
+Test Case '-[ShadowCoreTests.IntervalAndPronunciationTests testSubtitleDelayShiftsAudioRangeAndClamps]' passed (0.000 seconds).
+Test Case '-[ShadowCoreTests.IntervalAndPronunciationTests testTrimLeadingSilencePreservesConsonantsAndInternalPauses]' started.
+Test Case '-[ShadowCoreTests.IntervalAndPronunciationTests testTrimLeadingSilencePreservesConsonantsAndInternalPauses]' passed (0.001 seconds).
+Test Case '-[ShadowCoreTests.IntervalAndPronunciationTests testWaveformBucketsAndExcerptBoundaries]' started.
+Test Case '-[ShadowCoreTests.IntervalAndPronunciationTests testWaveformBucketsAndExcerptBoundaries]' passed (0.003 seconds).
+Test Case '-[ShadowCoreTests.IntervalAndPronunciationTests testWavRoundTripAndLinearResample]' started.
+Test Case '-[ShadowCoreTests.IntervalAndPronunciationTests testWavRoundTripAndLinearResample]' passed (0.002 seconds).
+Test Case '-[ShadowCoreTests.IntervalAndPronunciationTests testWordAlignmentDetectsMissingUncertainAndExtras]' started.
+Test Case '-[ShadowCoreTests.IntervalAndPronunciationTests testWordAlignmentDetectsMissingUncertainAndExtras]' passed (0.000 seconds).
+Test Suite 'IntervalAndPronunciationTests' passed at 2026-12-28 20:06:41.047.
+	 Executed 12 tests, with 0 failures (0 unexpected) in 0.009 (0.013) seconds
+Test Suite 'WorkbenchTests' started at 2026-12-28 20:06:41.047.
+Test Case '-[ShadowCoreTests.WorkbenchTests testAttemptLogPerSentenceBestAndCap]' started.
+Test Case '-[ShadowCoreTests.WorkbenchTests testAttemptLogPerSentenceBestAndCap]' passed (0.001 seconds).
+Test Case '-[ShadowCoreTests.WorkbenchTests testExportEncoderBOMAndQuoting]' started.
+Test Case '-[ShadowCoreTests.WorkbenchTests testExportEncoderBOMAndQuoting]' passed (0.001 seconds).
+Test Case '-[ShadowCoreTests.WorkbenchTests testGrowthXPLevelsAndAchievements]' started.
+Test Case '-[ShadowCoreTests.WorkbenchTests testGrowthXPLevelsAndAchievements]' passed (0.001 seconds).
+Test Case '-[ShadowCoreTests.WorkbenchTests testLocalThreeCardLessonAndLLMParsers]' started.
+Test Case '-[ShadowCoreTests.WorkbenchTests testLocalThreeCardLessonAndLLMParsers]' passed (0.010 seconds).
+Test Case '-[ShadowCoreTests.WorkbenchTests testPhraseBookReviewCycleAndPersistence]' started.
+Test Case '-[ShadowCoreTests.WorkbenchTests testPhraseBookReviewCycleAndPersistence]' passed (0.009 seconds).
+Test Suite 'WorkbenchTests' passed at 2026-12-28 20:06:41.069.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.021 (0.023) seconds
+Test Suite 'ShadowCoreTests.xctest' passed at 2026-12-28 20:06:41.069.
+	 Executed 24 tests, with 0 failures (0 unexpected) in 0.053 (0.060) seconds
+Test Suite 'All tests' passed at 2026-12-28 20:06:41.069.
+	 Executed 24 tests, with 0 failures (0 unexpected) in 0.053 (0.062) seconds
+◇ Test run started.
+↳ Testing Library Version: 2503
+↳ Target Platform: arm64e-apple-macos14.0
+✔ Test run with 0 tests in 0 suites passed after 0.001 seconds.
+[2/5] 编译 Release 原生二进制
+Building for production...
+[2 / 10]
+[3 / 11] ShadowCore
+[5 / 12] ShadowCore
+[8 / 9] ShadowMac-product
+[9 / 10] ShadowMac-product
+[12 / 14] ShadowMac-product
+[13 / 14] ShadowMac-product
+Build complete! (29.88秒)
+[3/5] 组装 .app Bundle
+dist/ParrotShadowingMac.app: replacing existing signature
+dist/ParrotShadowingMac.app: valid on disk
+dist/ParrotShadowingMac.app: satisfies its Designated Requirement
+[4/5] 生成 zip 与 DMG
+hdiutil: WARNING: 'hdiutil create -volname -format ...' is deprecated. Please use 'diskutil image create from/blank --volumeName --format ...' instead.
+[5/5] 产物信息
+-rw-r--r-- 1 kael staff 2.3M 2026-12-28 17:25 dist/ParrotShadowingMac-v1.0.0-macOS-arm64.dmg
+-rw-r--r-- 1 kael staff 1.8M 2026-12-28 17:25 dist/ParrotShadowingMac-v1.0.0-macOS-arm64.zip
+-rw-r--r-- 1 kael staff 2.8M 2026-12-28 18:18 dist/ParrotShadowingMac-v1.1.0-macOS-arm64.dmg
+-rw-r--r-- 1 kael staff 2.4M 2026-12-28 18:18 dist/ParrotShadowingMac-v1.1.0-macOS-arm64.zip
+-rw-r--r-- 1 kael staff 3.3M 2026-12-28 19:41 dist/ParrotShadowingMac-v1.2.0-macOS-arm64.dmg
+-rw-r--r-- 1 kael staff 2.8M 2026-12-28 19:41 dist/ParrotShadowingMac-v1.2.0-macOS-arm64.zip
+-rw-r--r-- 1 kael staff 3.5M 2026-12-28 20:07 dist/ParrotShadowingMac-v1.3.0-macOS-arm64.dmg
+-rw-r--r-- 1 kael staff 2.9M 2026-12-28 20:07 dist/ParrotShadowingMac-v1.3.0-macOS-arm64.zip
+-rwxr-xr-x 1 kael staff  11M 2026-12-28 20:07 dist/ParrotShadowingMac.app/Contents/MacOS/ParrotShadowingMac
+6680824c7de6d46ef38d284fdbb57a7288809cf8ab69cedea5340248f05c7e0a  dist/ParrotShadowingMac-v1.0.0-macOS-arm64.zip
+058e44d666044828d0f1330c6d1077ed8a8dbaf732b6cf945cd18baf26b071f1  dist/ParrotShadowingMac-v1.1.0-macOS-arm64.zip
+bddd4089eb7bc99b942d63ad1a43664df2ac6e0aed168d0617a18bc7fdc7b7a5  dist/ParrotShadowingMac-v1.2.0-macOS-arm64.zip
+7eabba6c8bccc4f6791c67a6cdca319df278288c39450920b5ac32d4c5f3dd4f  dist/ParrotShadowingMac-v1.3.0-macOS-arm64.zip
+51ca6d6bd31e3c248ab155d128987c398ab801284b8aaf4a2971cfb159ccdae3  dist/ParrotShadowingMac-v1.0.0-macOS-arm64.dmg
+2df3b39bff7ed7e9d01a054f41fd598d7ecb0b0f04576ce7ea4ef225fb60bfa8  dist/ParrotShadowingMac-v1.1.0-macOS-arm64.dmg
+cf4cce7fb35045307b6a697bfb8eee142e568ba4e09feb4d6432f3908f02e374  dist/ParrotShadowingMac-v1.2.0-macOS-arm64.dmg
+d1d08e77c0875f946279445ab234f88c1f4d7e1d2d287a5027ac37aafa69eb13  dist/ParrotShadowingMac-v1.3.0-macOS-arm64.dmg

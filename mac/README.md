@@ -2,19 +2,19 @@
 
 与「鹦鹉跟读 TV」同源的 **macOS 原生桌面客户端**：纯 **Swift + SwiftUI / AppKit + AVFoundation** 编写，不使用 Electron、WebView 网页套壳或 Python 打包。
 
-- 当前版本：**`1.2.0`**（`CFBundleVersion = 3`，`CFBundleIdentifier = com.fubao.shadow.mac`）
+- 当前版本：**`1.3.0`**（`CFBundleVersion = 4`，`CFBundleIdentifier = com.fubao.shadow.mac`）
 - 系统要求：**macOS 13.0+**，**Apple Silicon（arm64）**
 - 默认云端服务：`http://152.136.109.23:8765`（可在「设置与诊断」里改为自己的服务器地址并测试连通）
 - v1.1.0 在保留 v1.0 云端语料与七步跟读核心之上，吸收开源参考项目 [`TideSparrow/shadowing-english`](https://github.com/TideSparrow/shadowing-english)（MIT License）的 UI、布局、操作与功能理念，用原生 SwiftUI 重新设计实现，**不是搬运 Flutter 代码**。
 
 ## 下载与安装
 
-最新版 v1.2.0 发布在独立 GitHub Release **`mac-v1.2.0`**（与历史 TV 包、Mac 1.0.0 和 Mac 1.1.0 分开，互不覆盖）：
+最新版 v1.3.0 发布在独立 GitHub Release **`mac-v1.3.0`**（与历史 TV 包、Mac 1.0.0 / 1.1.0 / 1.2.0 分开，互不覆盖）：
 
-- `ParrotShadowingMac-v1.2.0-macOS-arm64.dmg`（推荐）：打开后把 `ParrotShadowingMac.app` 拖入 `Applications`。
-- `ParrotShadowingMac-v1.2.0-macOS-arm64.zip`：解压后把 App 拖入「应用程序」。
+- `ParrotShadowingMac-v1.3.0-macOS-arm64.dmg`（推荐）：打开后把 `ParrotShadowingMac.app` 拖入 `Applications`。
+- `ParrotShadowingMac-v1.3.0-macOS-arm64.zip`：解压后把 App 拖入「应用程序」。
 
-> 历史版本保留位置：Mac 1.1.0 在 Release `mac-v1.1.0`，Mac 1.0.0 在原 Release `v1.4.0` 资产中。
+> 历史版本保留位置：Mac 1.2.0 在 `mac-v1.2.0`，Mac 1.1.0 在 `mac-v1.1.0`，Mac 1.0.0 在原 Release `v1.4.0` 资产中。
 
 > **首次打开提示**：当前安装包使用本机 ad-hoc 签名（`codesign -s -`），未购买 Apple Developer 证书做公证。macOS Gatekeeper 首次可能提示「无法验证开发者」。处理方式：在 Finder 中**右键 App → 打开**，或执行：
 >
@@ -22,7 +22,25 @@
 > xattr -dr com.apple.quarantine /Applications/ParrotShadowingMac.app
 > ```
 >
-> 应用不打包在沙盒内（保留本地文件读写与局域网/公网 HTTP 明文访问能力）。学习数据保存在 `~/Library/Application Support/ParrotShadowing/`，录音保存在其下 `recordings/`，课程音频缓存保存在 `~/Library/Caches/ParrotShadowing/`。麦克风权限首次录音时由系统弹窗申请。
+> 应用不打包在沙盒内（保留本地文件读写与局域网/公网 HTTP 明文访问能力）。学习数据保存在 `~/Library/Application Support/ParrotShadowing/`，录音保存在其下 `recordings/`，课程音频缓存保存在 `~/Library/Caches/ParrotShadowing/`。麦克风权限与「语音识别」权限首次跟读词级匹配时由系统弹窗申请（也可只用波形对照与节奏评分）。
+
+## v1.3.0：区间定义、片段截取、学习模式与跟读闭环整合优化
+
+本版基于参考项目 `TideSparrow/shadowing-english` 的**源码逐行核查**（MIT License），针对「学习的视频如何定义区间、如何截取、学习模式怎么组织、跟读怎么练与反馈」四个维度做机制整合，而不只是改 UI。
+
+### 1. 四维度源码级对照评估
+
+| 维度 | 参考项目真实机制（源码证据） | Mac v1.2.0 短板 | Mac v1.3.0 整合方案 |
+|---|---|---|---|
+| **如何定义区间** | 以本地整集视频为单位；区间为连续毫秒半开区间 `[loopStartMs, loopEndMs)`（B 排他），与句子覆盖双向推导：`videoEndMsForLine(i) > start && videoStartMsForLine(i) < end`（`player_ab_timeline.dart` / `player_subtitle_list.dart`）；支持 `setLoopLines` 点选首末句、拖动 A/B 手柄时预览（动 A 看 `start`、动 B 看 `end-1`）、`subtitleDelayMs` 字幕偏移（`videoTime = subtitleTime + delay`）、`leaveLoopIfOutside`（点循环外才退出）、`exitLoopAtStart`（清循环回 A 点）；卡片四态标签（`A—B · 循环区间` / `A · 循环起点` / `B · 循环终点` / `循环区间`） | 区间绑定服务端预切小节；`scrubTimeline` 在 AB 开启时直接把拖动位置当成新 A 点篡改边界；点循环内句子也退出 AB；标签只有 2 种；无字幕偏移 | 新增纯逻辑 `IntervalModel`：统一半开毫秒区间与句子重叠推导、显式句选锚点优先、两步乱序点选归一、四态标签；`ABTimelineView` 重做三行（本轮进度 / 全片独立蓝 A 蓝 B 手柄拖动预览并松手循环 / 精确边界）；进度条在区间内只定位不改 A、区间外才退出循环；点句保留重叠区间；`exitLoopAtStart`；字幕偏移 ±3s（0.1s 步进，持久化到 `prefs.json` 与设置页），同步平移 AB、音频截取、词高亮 |
+| **如何截取** | `desktop_ffmpeg.dart` 查找 Bundle ffmpeg → PATH → Homebrew；命令 `ffmpeg -ss <start> -i <src> -t <dur> -vn -ac 1 -ar 16000 -c:a pcm_s16le out.wav`，30s 超时；限制单段 ≤60 秒、≤120 词；**不支持远程视频 URL 提取原声**，无通用用户片段导出 | 只有 AVPlayer 流式区间播放，没有物理片段导出；参考原声与录音对照依赖整流播放 | 音频本已落盘本地 `.m4a`，条件比参考更好：不依赖外部 ffmpeg，直接用系统 `AVAssetReader` + `AVAssetReaderAudioMixOutput` 精确解码/混音/重采样为 **16kHz 单声道 PCM16 WAV**（≤60s 限制，确定性参数键缓存到 `Application Support/ParrotShadowing/clips/ref_wav/`，重复取用零解码开销）；`AVAssetExportSession` 把**本句 / 当前 AB 区间**导出为独立 `.m4a` 音频文件（句子 `···` 菜单、循环菜单、评分卡导出按钮；未缓存到本机时如实提示先播放缓存） |
+| **学习模式** | `how_to_learn_content.dart`「三遍法」：①看懂剧情（双语字幕、完整看、不暂停不查词）→ ②听清表达（英文字幕、逐句精听、重播收藏）→ ③开口模仿（英文或无字幕、每次 3–5 句朗读）；字幕模式双语/单英/单中/隐藏；主播放器为连续流式播放，单句循环退化为当前行；源码核查 **`isShadowing` 开关基本只是 UI 状态 + 埋点 + toast**（`player_video_panel.dart` 仅声明与传参），真正跟读闭环在独立的 `PronunciationAssessmentDialog` | 自由精听每句播完必停，无连续通读与三遍法；切字幕模式靠手点 | 不推翻七步状态机，在自由精听右栏顶部加**三遍法胶囊**一键预设：第 1 遍（词下释义 + 连续通读自动接下一句）、第 2 遍（英文 + 逐句停）、第 3 遍（隐藏字幕 + 逐句停，供开口模仿）；字幕菜单另提供独立的「连续通读 / 逐句停」开关（默认逐句停，保留原有精听习惯） |
+| **如何跟读** | 弹窗打开先暂停视频与 TTS；抽 16k WAV 后 `trimLeadingSilence`（10ms 帧能量均值平方 > 90000、连续 3 帧有效，保留 **40ms pre-roll** 护弱辅音，只去头静音、保留真实语速与句中停顿）→ 192 桶原声/录音叠加波形与分别回放；云端**腾讯 SOE（付费 Key）**给出总分/准确度/流利度/完整度、词 `MatchTag`（多读/漏读/错读）、音素时间戳，词级 `audio.excerpt(paddingMs:)` 只回放该词录音片段，~40 条音素要领，阈值 60 分需复习；另有可选付费豆包音频点评 | 节奏评分把录音包络拉伸对齐，无叠加波形；无漏词/错词定位与点词片段回放；`beginRecordingNow` 强制 `ccOn=true` 破坏盲跟读 | 在右栏原位升级**跟读对照台**（不另起弹窗，保留 `单句/完整/精讲` 三键）：<br>① `AudioSignal` 原生实现 10ms 帧 + 连续 3 帧 + 40ms pre-roll 去头静音与统一比例尺双波形叠加（蓝=原声、绿=录音，显示各自有效发声秒数，保留句中停顿）；<br>② 用免费、优先端侧离线的 `SFSpeechRecognizer`（en-US）做本机词识别，`WordAligner`（Needleman-Wunsch + 部分前缀替换代价 0.6）输出匹配率、绿（匹配）/红（漏读）/黄（近似）词 chips 与「可能多读」列表；<br>③ 点匹配/近似词从录音 WAV 切 `±60ms` 片段精确回放；**漏读词不借用邻近录音冒充**，直接英文 TTS 示范；<br>④ `PronunciationTips` 结合识别结果、语料 `changes` 连读音变与拼写规则给建议，支持中文 TTS「朗读建议」；<br>⑤ 原声片段优先播放已抽取的本地 WAV（零 seek 延迟）；盲跟读不再强制亮字幕；五维节奏分与同句录音历史保留（折叠展开） |
+
+### 2. 诚实边界与取舍
+- **词识别匹配 ≠ 音素评分**：本版词 chips 反映系统语音识别把你说的话识别成了哪些词，适合发现漏词、多读、明显错词与节奏偏差，不能等同于腾讯 SOE 的声素级发音分数；五维分仍为本地节奏/包络模型，界面已分别标注。
+- **不伪造降级结果**：未授权语音识别、设备无可用识别模型、录音过短或 22s 识别超时，会自动退回「叠加波形 + 有效发声时长」对照并写明原因；原声未缓存到本机时只画录音波形并说明，不拿合成波形冒充。
+- **导出的是音频片段而非视频画面**：参考项目 `ffmpeg` 原声抽取同样带 `-vn` 只取音轨；本版 `.m4a` 导出面向听力复盘与跟读练习，不生成带画面的 MP4。
 
 ## v1.2.0：按参考项目桌面端样式、布局与排版全面重构 UI
 
@@ -152,11 +170,16 @@ mac/
 │   │   ├── Study.swift                  # ReviewQueue / VocabBook / ProgressStore / Plan
 │   │   ├── ShadowScore.swift            # 50ms 包络五维节奏评分算法
 │   │   ├── Deck.swift                   # Anki 词库、词形还原、本地 AI 模板与 LLM 分段
-│   │   ├── Workbench.swift              # v1.1：偏好、短语本、录音历史、三卡精讲与导出编码
+│   │   ├── Workbench.swift              # v1.1/v1.3：偏好(含字幕偏移/连续通读)、短语本、录音历史、三卡精讲与导出编码
+│   │   ├── IntervalModel.swift          # v1.3：半开毫秒区间、重叠推导、选句状态机、手柄边界与预览点
+│   │   ├── PronunciationSupport.swift   # v1.3：去头静音、192 桶波形、WAV 编解码、词对齐 DP 与发音要领库
 │   │   ├── Growth.swift                 # v1.1：每日封顶 XP、十级称号与成就徽章
 │   │   └── Resources/anki_deck.json     # 内置 721 词条（与 TV assets 一致）
 │   └── ShadowMac/                       # 原生 GUI 可执行程序
-│       ├── AudioEngine.swift            # SegmentPlayer(AVPlayer 区间连续循环) / MicRecorder
+│       ├── AudioEngine.swift            # SegmentPlayer(AVPlayer 区间连续循环) / MicRecorder / 指定片段播放器
+│       ├── ClipExtractor.swift          # v1.3：AVAssetReader 抽 16k 单声道 WAV + AVAssetExportSession 导出 m4a
+│       ├── SpeechTranscriber.swift      # v1.3：SFSpeechRecognizer 本机词识别（优先端侧、22s 超时保护）
+│       ├── ShadowCompareEngine.swift    # v1.3：原声与录音去头静音波形 + 词匹配并行构建
 │       ├── PracticeSession.swift        # 双模式会话编排、AB 循环、短语、精讲生成与缓存
 │       ├── LessonNarrator.swift         # 中英分段 TTS 朗读、导出保存面板、原声片段试听
 │       ├── AppState.swift               # 全局状态、全部 JSON 持久化与导出数据组装
@@ -164,9 +187,9 @@ mac/
 │       │                                # LessonViews、PhrasesView、WordCardView、VocabAndSettingsViews 等原生视图
 │       ├── SelfCheck.swift              # --selfcheck 云端/播放器/循环/精讲/短语/导出全链路自检
 │       └── UISnapshot.swift             # --ui-snapshot 18 屏真实窗口渲染与功能冒烟断言
-├── Tests/ShadowCoreTests/               # CoreTests(7) + WorkbenchTests(5) = 12 组 XCTest
+├── Tests/ShadowCoreTests/               # CoreTests(7) + WorkbenchTests(5) + IntervalAndPronunciation(12) = 24 项 XCTest
 ├── THIRD_PARTY_NOTICES.md               # TideSparrow/shadowing-english MIT 许可证声明
-└── tools/build_app.sh                   # 单测 → Release → .app → 签名 → v1.2.0 zip + dmg
+└── tools/build_app.sh                   # 单测 → Release → .app → 签名 → v1.3.0 zip + dmg
 ```
 
 持久化文件（均在 `~/Library/Application Support/ParrotShadowing/`）：`progress.json`、`review.json`、`vocab.json`、`phrases.json`、`lessons.json`、`attempts.json`、`prefs.json`、`growth.json`。录音文件存于同目录 `recordings/`。测试模式（`--selfcheck` / `--ui-snapshot`）会把数据目录和录音目录都重定向到 `/tmp/parrot_shadow_test_support` 并在退出时清理，不触碰真实用户数据。
@@ -179,7 +202,7 @@ mac/
 # 单测（外层沙箱环境中需加 --disable-sandbox；本机终端直接运行可省略）
 swift test --disable-sandbox
 
-# 完整构建 + 打包 dist/ParrotShadowingMac.app、v1.2.0 zip、dmg（不会删除本地旧版安装包）
+# 完整构建 + 打包 dist/ParrotShadowingMac.app、v1.3.0 zip、dmg（不会删除本地旧版安装包）
 ./tools/build_app.sh
 ```
 
@@ -193,20 +216,23 @@ APP=dist/ParrotShadowingMac.app/Contents/MacOS/ParrotShadowingMac
 # 1) 云端健康/语料/音频缓存/AVPlayer seek 与解码/区间连续循环/词库/三卡缓存与协议解析/短语排期/导出 BOM 自检
 "$APP" --selfcheck
 
-# 2) 18 屏真实 GUI 截图 + 功能冒烟（输出 /tmp/parrot_ui_shots，校验 18 个 SHA-256 唯一与全部断言）
+# 2) 19 屏真实 GUI 截图 + 功能冒烟（输出 /tmp/parrot_ui_shots，校验 19 个 SHA-256 唯一与全部断言）
 "$APP" --ui-snapshot
 ```
 
-## 实测验证结论（v1.2.0）
+## 实测验证结论（v1.3.0）
 
-- **单元测试**：12/12 通过（CoreTests 7 + WorkbenchTests 5），Release 编译 **0 error / 0 warning**。
-- **包内 `--selfcheck`：PASS**（退出码 0）。云端健康与 764 门课程目录、音频缓存与 `AVPlayer` 精确 seek/解码、区间连续循环、三卡缓存幂等与 LLM 协议解析、短语排期、CSV UTF-8 BOM 导出全部通过。
-- **包内 `--ui-snapshot`：PASS**（退出码 0）。**18 张**真实窗口截图（首页、学习语料册、课程详情、七步工作台、自由精听词下释义、全文阅读器、内嵌精讲、词卡弹窗、评分与录音历史卡、明日复习、短语库、单词本、精讲库网格、成长页、怎么学、设置页、短语中文提示蓝框复习闪卡、精讲大弹窗）SHA-256 哈希全部唯一（`UNIQUE_HASHES=18`），切走再切回工作台不自动恢复播放（`PAUSE_OK=true`），6 项 `UI_FUNC_CHECK` 断言全部 PASS（`FUNC_FAILED=` 为空）。18 张截图已逐张人工目检并归档到 [`docs/screenshots-v1.2/`](docs/screenshots-v1.2/)，原始日志见 [`docs/test-artifacts/`](docs/test-artifacts/)。
+- **单元测试**：**24/24 通过**（CoreTests 7 + WorkbenchTests 5 + 新增 IntervalAndPronunciationTests 12，覆盖半开区间重叠/B 排他、乱序句选与四态标签、循环外退出与区间内保留、手柄最小间距与预览点、字幕偏移钳制、去头静音 40ms pre-roll 不裁弱起音、内部停顿保留、WAV 编解码往返与重采样、词对齐漏读/近似/多读/大小写撇号归一、发音建议与语料音变联动、旧 `prefs.json` 向后兼容解码）。Release 编译 **0 error / 0 warning**。
+- **包内 `--selfcheck`：PASS**（退出码 0，`docs/test-artifacts/selfcheck_v1.3.0.log`）。除原有云端 764 门课程、缓存、AVPlayer seek/解码与 repeatRange 循环外，新增两项真实物理截取检查通过：
+  - `AVAssetReader` 抽取本地 `.m4a` 区间 1236ms → 实际 1235ms、19,770 个 16kHz 单声道采样、WAV 可完整读回（误差 1ms，不依赖 ffmpeg）；
+  - `AVAssetExportSession` 导出 `.m4a` 片段时长 1.300s（预期 1.236s，容器帧对齐误差内，<0.6s 阈值）且文件校验有效。
+- **包内 `--ui-snapshot`：PASS**（退出码 0，`docs/test-artifacts/ui_snapshot_v1.3.0.log`）。**19 张**真实窗口截图 SHA-256 全部唯一（`UNIQUE_HASHES=19`），`PAUSE_OK=true`，**13 项 `UI_FUNC_CHECK` 全部 PASS**（含真实 AB 循环 `iterations>=2`、三遍法第 1/3 遍字幕与通读预设、词对齐漏读+多读识别、乱序选句两步归一 `[2,4]`、确认后开启含句间停顿的多句 AB 循环、区间内拖动进度不改 A、`exitLoopAtStart` 清循环）。截图已逐张目检（修正窄区间 A/B 手柄重叠、三遍法高亮一致性）并归档到 [`docs/screenshots-v1.3/`](docs/screenshots-v1.3/)；测试数据与缓存目录全部隔离在 `/tmp`，未触碰真实 `Application Support/ParrotShadowing`。
+- **本机安装**：`v1.3.0 (4)` 已替换安装到 `/Applications/ParrotShadowingMac.app` 并通过 `codesign --verify --deep --strict` 后启动运行。
 
 ## 未覆盖与已知边界
 
 - 未做 Apple 公证（Notarization）与 Developer ID 签名；不支持 Intel Mac（如需 Intel 可自行源码构建 universal binary）。
-- 跟读评分是**本地节奏/能量包络模型**，不是音素级发音准确度评测；自动化环境未代替真人做麦克风朗读测试（真人使用需授权麦克风）。
+- 跟读评分是**本地节奏/能量包络模型**，不是音素级发音准确度评测；v1.3.0 新增的词级 chips 来自系统 `SFSpeechRecognizer` 的词识别匹配（优先端侧，取决于 macOS 语言模型与口音清晰度），**同样不等于声素级发音评测**。自动化环境未代替真人做麦克风朗读（09 截图中的波形与词 chips 为明确标注「UI 冒烟演示数据」的合成演示数据），真人使用需授权麦克风与语音识别权限。
 - 服务端当前 `llm.configured=false`，三卡精讲默认走本地词库模板，因此「整句自然译文」只有接入真实 LLM 后才会由模型生成；本地模板展示逐词词义参考并明示非通顺译文。服务端逐句数据本身不含整句中文翻译与全量词义字段，客户端不伪造。
 - 短语默认中文释义为本地词库逐词短释义拼接（如 `在 · 事实`），属于词义参考而非地道短语翻译，用户可在短语库「编辑」中自行修改补充。
 - 桌面快捷键基于标准 Mac 键盘；当前安装包为 arm64。

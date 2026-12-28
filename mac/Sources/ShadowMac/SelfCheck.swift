@@ -127,6 +127,32 @@ enum SelfCheck {
             loopPlayer.stop()
             check(loops >= 2 && stillLooping, "SegmentPlayer 区间连续循环（repeatRange）",
                   "区间 \(loopA)-\(loopB)ms，用时 \(String(format: "%.2f", Date().timeIntervalSince(tLoop0)))s 完成 \(loops) 轮循环")
+
+            // 3b) 本地物理区间截取（16k 单声道 PCM WAV）与 m4a 片段导出
+            do {
+                let clipB = min(sent.endMs, sent.startMs + 2600)
+                let extracted = try await ClipExtractor.extract16kMono(source: localURL, startMs: sent.startMs, endMs: clipB, cacheKey: nil)
+                let parsedWav = FileManager.default.fileExists(atPath: extracted.wavPath)
+                    ? (try? Data(contentsOf: URL(fileURLWithPath: extracted.wavPath))).flatMap { AudioSignal.parseWavPCM16($0) } : nil
+                let durOk = abs(extracted.durationMs - (clipB - sent.startMs)) <= 300
+                check(extracted.sampleRate == 16000 && extracted.samples.count > 1000 && durOk && parsedWav?.sampleRate == 16000 && (parsedWav?.samples.count ?? 0) == extracted.samples.count,
+                      "本地物理区间截取 16k 单声道 PCM（不依赖 ffmpeg）",
+                      "目标 \(clipB - sent.startMs)ms，实际 \(extracted.durationMs)ms，样本数 \(extracted.samples.count)，wav=\(extracted.wavPath)")
+
+                let expURL = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("parrot_selfcheck_clip_\(Int(Date().timeIntervalSince1970)).m4a")
+                _ = try await ClipExtractor.exportM4A(source: localURL, startMs: sent.startMs, endMs: clipB, to: expURL)
+                let expAsset = AVURLAsset(url: expURL)
+                let expDur = CMTimeGetSeconds(try await expAsset.load(.duration))
+                let expSize = (try? FileManager.default.attributesOfItem(atPath: expURL.path)[.size] as? Int) ?? 0
+                try? FileManager.default.removeItem(at: expURL)
+                let expectedSec = Double(clipB - sent.startMs) / 1000.0
+                check(expSize > 500 && expDur.isFinite && abs(expDur - expectedSec) < 0.6,
+                      "导出独立 m4a 原声区间片段（AVAssetExportSession）",
+                      "导出时长 \(String(format: "%.3f", expDur))s / 预期 \(String(format: "%.3f", expectedSec))s，大小 \(expSize) B")
+            } catch {
+                check(false, "本地物理区间截取与导出", error.localizedDescription)
+                return false
+            }
         } catch {
             check(false, "AVPlayer 在线流自检", error.localizedDescription)
             return false

@@ -109,6 +109,7 @@ final class AppState: ObservableObject {
         fileDir = dir
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         MicRecorder.outputDirectory = dir.appendingPathComponent("recordings", isDirectory: true)
+        ClipExtractor.workDirectory = dir.appendingPathComponent("clips", isDirectory: true)
 
         baseURL = UserDefaults.standard.string(forKey: "shadow.serverBase") ?? AppDefaults.defaultBase
         if let d = try? Data(contentsOf: dir.appendingPathComponent("progress.json")),

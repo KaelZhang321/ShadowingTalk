@@ -23,6 +23,25 @@ final class PracticeSession: ObservableObject {
     @Published var abA: Int?
     @Published var abB: Int?
     @Published var abLoopOn = false
+    @Published var abExplicitFirst: Int?
+    @Published var abExplicitLast: Int?
+    @Published var isSelectingLoopRange = false
+    @Published var loopSelFirst: Int?
+    @Published var loopSelLast: Int?
+    @Published var loopSelAnchor: Int?
+
+    // 学习模式与字幕同步（v1.3.0 对齐参考：subtitleDelayMs、三遍学习法、连续通读/逐句停）
+    @Published var subtitleDelayMs: Int = 0
+    @Published var autoAdvanceSentence: Bool = false
+    @Published var threePassStage: Int = 0
+
+    // 跟读对照台（v1.3.0：去头静音叠加波形 + 本机词匹配 + 词片段回放）
+    @Published var shadowCompare: ShadowCompareData?
+    @Published var compareLoading = false
+    let wordSpeaker = SpeechSpeaker()
+    private let tipSynth = NSSpeechSynthesizer()
+    private var compareToken = 0
+    private var abHandleSnapshot: (a: Int?, b: Int?, on: Bool)?
 
     // 三卡精讲
     @Published var activeLesson: IntensiveLesson?
@@ -97,6 +116,9 @@ final class PracticeSession: ObservableObject {
         self.subMode = initialCc ? (mode == .freeListen ? app.prefs.defaultSubtitleMode : .english) : .hidden
         self.fontSize = app.prefs.fontSize
         self.speed = Float(app.prefs.defaultSpeed)
+        self.subtitleDelayMs = app.prefs.subtitleDelayMs
+        self.autoAdvanceSentence = app.prefs.autoAdvanceSentence
+        if mode == .freeListen { self.threePassStage = 2 }
         if let cached = self.curSentence.flatMap({ s -> IntensiveLesson? in
             app.lessonStore.lesson(id: LessonBuilder.sourceID(vid: full.id, startMs: s.startMs, endMs: s.endMs,
                                                               english: s.text, context: self.contextAround(initialS)))
@@ -139,7 +161,9 @@ final class PracticeSession: ObservableObject {
     func stopAll() {
         scheduleTask?.cancel(); scheduleTask = nil
         focusTimer?.invalidate(); focusTimer = nil
-        abLoopOn = false
+        abLoopOn = false; abExplicitFirst = nil; abExplicitLast = nil
+        isSelectingLoopRange = false; loopSelAnchor = nil
+        compareToken += 1; compareLoading = false
         flushFocus()
         if recorder.isRecording { _ = recorder.stop() }
         P.recording = false
@@ -468,7 +492,7 @@ final class PracticeSession: ObservableObject {
         guard !P.recording else { app.showToast("录音中，先结束录音再重听"); return }
         guard streamReady else { retryStream(); return }
         if mode == .freeListen {
-            if abLoopOn, let a = abA, let b = abB { startABLoop(a: a, b: b); return }
+            if abLoopOn, let a = abA, let b = abB { startABLoop(a: a, b: b, explicitFirst: abExplicitFirst, explicitLast: abExplicitLast); return }
             playFreeCurrent(); return
         }
         if section.sentences.isEmpty {
@@ -527,7 +551,23 @@ final class PracticeSession: ObservableObject {
 
     private func afterFreeSentenceSwitch() {
         let wasActive = player.isPlaying || P.playing
-        stopABLoop(silent: true)
+        // 参考 leaveLoopIfOutside：点在循环区间外才解除 AB；点在区间内则保留 AB 并定位到该句
+        if abLoopOn, let cur = curSentence,
+           IntervalModel.shouldKeepLoopOnJump(sentence: cur, startMs: abA, endMs: abB, delayMs: subtitleDelayMs),
+           let a = abA, let b = abB {
+            if wasActive {
+                epoch += 1; scheduleTask?.cancel()
+                P.playing = true; P.paused = false
+                player.seek(toAbsMs: max(a, min(cur.startMs + subtitleDelayMs, b - 150)))
+                lapLabel = "区间内定位第 \(P.s + 1) 句 · 循环 \(Fmt.fmtTenths(a))–\(Fmt.fmtTenths(b))"
+            } else {
+                P.paused = false
+                lapLabel = "已选第 \(P.s + 1) 句（位于 AB 区间内）· 空格继续"
+            }
+            return
+        }
+        if abLoopOn { abLoopOn = false; abExplicitFirst = nil; abExplicitLast = nil; player.stopRepeat() }
+        threePassStage = threePassStage == 3 ? 3 : (threePassStage == 0 ? 0 : threePassStage)
         if wasActive { playFreeCurrent() } else {
             P.paused = false
             lapLabel = "已选第 \(P.s + 1) 句 · 按空格播放"
@@ -628,7 +668,9 @@ final class PracticeSession: ObservableObject {
 
     // MARK: - 跟读录音与评分
 
-    func startShadowRecording() {
+    func startShadowRecording() { startShadowRecording(playOriginalFirst: true) }
+
+    func startShadowRecording(playOriginalFirst: Bool) {
         if P.recording { finishRecordingAndScore(); return }
         guard !sentences.isEmpty, let s = curSentence else { return }
 
@@ -649,8 +691,8 @@ final class PracticeSession: ObservableObject {
             epoch += 1; scheduleTask?.cancel()
             shadowPending = true
 
-            if streamReady, !proxyPath.isEmpty {
-                // 先播一遍原声，播完自动开始录音（Mac 上也可直接开始录，这里提供清晰流程）
+            if streamReady, !proxyPath.isEmpty, playOriginalFirst {
+                // 先播一遍原声，播完自动开始录音（也可直接开始录）
                 lapLabel = "先听原声，播完自动开始你的跟读录音…"
                 playRange(startMs: s.startMs, endMs: s.endMs) {}
             } else {
@@ -676,7 +718,10 @@ final class PracticeSession: ObservableObject {
         player.pause()
         preview.stop()
         P.beginRecording()
-        P.cc = true; ccOn = true; subMode = .english
+        // 尊重当前字幕显隐（支持隐藏字幕盲跟读，不强制亮字幕）；词匹配以录音为准
+        compareToken += 1
+        shadowCompare = nil
+        compareLoading = false
         if let err = recorder.start(maxSeconds: 30) {
             P.endRecording()
             lapLabel = err
@@ -702,6 +747,22 @@ final class PracticeSession: ObservableObject {
         app.recordAttempt(vid: course.id, sec: section.n, si: P.s, s: s, path: r.path, durMs: r.durMs, sc: sc)
         lapLabel = sc.valid ? "跟读评分完成：\(sc.total) 分 · \(sc.grade)" : "未检测到人声 · 可重新录音"
         saveProgressSnapshot()
+        launchCompareBuild(s: s, rec: r, score: sc)
+    }
+
+    func launchCompareBuild(s: Sentence, rec: MicRecorder.RecordingResult, score: ShadowScore.Result) {
+        compareToken += 1
+        let myToken = compareToken
+        compareLoading = true
+        let cacheKey = "\(course.id)_\(s.startMs + subtitleDelayMs)_\(s.endMs + subtitleDelayMs)"
+        let local = localAudioURL ?? localCacheHit()
+        let delay = subtitleDelayMs
+        Task { [weak self] in
+            let built = await ShadowCompareEngine.build(s: s, rec: rec, score: score, localAudio: local, delayMs: delay, cacheKey: cacheKey)
+            guard let self, self.compareToken == myToken, self.curSentence?.startMs == s.startMs else { return }
+            self.shadowCompare = built
+            self.compareLoading = false
+        }
     }
 
     // MARK: - 单词与 AI
@@ -800,7 +861,7 @@ extension PracticeSession {
             return
         }
         if urlPreview.isPlaying { urlPreview.pause(); return }
-        urlPreview.prepareAndPlay(url: url, startMs: s.startMs, endMs: s.endMs, speed: 1.0) {}
+        urlPreview.prepareAndPlay(url: url, startMs: max(0, s.startMs + subtitleDelayMs), endMs: max(1, s.endMs + subtitleDelayMs), speed: 1.0) {}
     }
 
     func previewRangeAudio(startMs: Int, endMs: Int) {
@@ -824,12 +885,15 @@ extension PracticeSession {
         epoch += 1
         scheduleTask?.cancel(); scheduleTask = nil
         replayOnce = false; shadowPending = false; hardChain = []
-        abLoopOn = false; abA = nil; abB = nil; loopCurrentSentence = false
+        abLoopOn = false; abA = nil; abB = nil; abExplicitFirst = nil; abExplicitLast = nil; loopCurrentSentence = false
+        isSelectingLoopRange = false; loopSelAnchor = nil
+        compareToken += 1; shadowCompare = nil; compareLoading = false
         urlPreview.stop()
         player.stop()
         P.playing = false; P.paused = false; P.recording = false
         mode = newMode
         if newMode == .freeListen {
+            threePassStage = 2
             subMode = app.prefs.defaultSubtitleMode == .hidden ? .english : app.prefs.defaultSubtitleMode
             ccOn = true; P.cc = true
             lapLabel = sentences.isEmpty ? "原声区间精听 · 空格播放/暂停" : "自由精听 · 点句即播，空格暂停"
@@ -863,7 +927,8 @@ extension PracticeSession {
     }
 
     private func freeRange(for s: Sentence) -> (Int, Int) {
-        (max(0, s.startMs - Self.leadMs), max(s.startMs + 200, s.endMs + Self.tailMs))
+        let r = IntervalModel.paddedRange(for: s, leadMs: Self.leadMs, tailMs: Self.tailMs, delayMs: subtitleDelayMs)
+        return (r.startMs, r.endMs)
     }
 
     func playFreeCurrent() {
@@ -874,13 +939,26 @@ extension PracticeSession {
         if abLoopOn, let a = abA, let b = abB { startABLoop(a: a, b: b); return }
         let (r0, r1) = freeRange(for: s)
         P.playing = true; P.paused = false; P.recording = false
+        let playEpoch = epoch
         player.prepareAndPlay(url: url, startMs: r0, endMs: r1, speed: speed, repeatRange: loopCurrentSentence) { [weak self] in
-            guard let self else { return }
+            guard let self, self.epoch == playEpoch else { return }
             if self.loopCurrentSentence { return } // repeatRange 模式下由 SegmentPlayer 内部循环
+            // 连续通读（对齐参考连续流式 tick 自动推进下一行）：未开循环且开启 autoAdvanceSentence 时自动接下一句
+            if self.autoAdvanceSentence, !self.abLoopOn, self.mode == .freeListen, self.P.s + 1 < self.sentences.count {
+                self.P.s += 1
+                self.P.repeatCount = 0
+                self.saveProgressSnapshot()
+                self.lapLabel = "连续通读 · 第 \(self.P.s + 1)/\(self.sentences.count) 句"
+                self.playFreeCurrent()
+                return
+            }
             self.P.playing = false; self.P.paused = true
-            self.lapLabel = "本句播放完成 · 空格重听"
+            self.lapLabel = (self.autoAdvanceSentence && self.P.s + 1 >= self.sentences.count) ? "本节连续通读完成 · 空格重听" : "本句播放完成 · 空格重听"
         }
-        lapLabel = loopCurrentSentence ? "单句循环中 · 第 \(max(1, player.loopIteration + 1)) 遍" : "自由精听 · 播放第 \(P.s + 1) 句"
+        if abLoopOn { lapLabel = "AB 循环中 · \(Fmt.fmtTenths(abA ?? 0)) – \(Fmt.fmtTenths(abB ?? 0))" }
+        else if loopCurrentSentence { lapLabel = "单句循环中 · 第 \(max(1, player.loopIteration + 1)) 遍" }
+        else if autoAdvanceSentence { lapLabel = "连续通读 · 第 \(P.s + 1)/\(sentences.count) 句" }
+        else { lapLabel = "自由精听 · 播放第 \(P.s + 1) 句" }
     }
 
     func toggleFreePlay() {
@@ -907,14 +985,16 @@ extension PracticeSession {
         playFreeCurrent()
     }
 
-    func startABLoop(a: Int, b: Int) {
+    func startABLoop(a: Int, b: Int, explicitFirst: Int? = nil, explicitLast: Int? = nil) {
         guard streamReady, let url = effectiveAudioURL() else { retryStream(); return }
-        let lo = min(a, b - 200), hi = max(b, lo + 200)
-        let clampedA = max(section.startMs - 2000, lo)
-        let clampedB = min(max(clampedA + 200, hi), max(timelineMaxMs + 5000, hi))
+        let durBound = player.durationSec > 0 ? Int(player.durationSec * 1000) : max(timelineMaxMs + 60_000, b + 10_000)
+        let clampedA = max(0, min(max(0, durBound - 200), min(a, b)))
+        let clampedB = min(max(clampedA + 200, max(a, b)), max(clampedA + 200, durBound))
         epoch += 1; scheduleTask?.cancel()
         abA = clampedA; abB = clampedB
+        abExplicitFirst = explicitFirst; abExplicitLast = explicitLast
         abLoopOn = true; loopCurrentSentence = false
+        isSelectingLoopRange = false; loopSelAnchor = nil
         mode = .freeListen
         P.playing = true; P.paused = false
         player.prepareAndPlay(url: url, startMs: clampedA, endMs: clampedB, speed: speed, repeatRange: true) {}
@@ -926,12 +1006,12 @@ extension PracticeSession {
         let s = sentences[idx]
         P.s = idx
         saveProgressSnapshot()
-        startABLoop(a: s.startMs, b: s.endMs)
+        startABLoop(a: s.startMs + subtitleDelayMs, b: s.endMs + subtitleDelayMs, explicitFirst: idx, explicitLast: idx)
     }
 
     func toggleABLoop() {
-        if abLoopOn { stopABLoop() } else {
-            if let s = curSentence { startABLoop(a: s.startMs, b: s.endMs) }
+        if abLoopOn { exitLoopAtStart() } else {
+            if let s = curSentence { startABLoop(a: s.startMs + subtitleDelayMs, b: s.endMs + subtitleDelayMs, explicitFirst: P.s, explicitLast: P.s) }
             else { startABLoop(a: section.startMs, b: min(section.endMs, section.startMs + 6000)) }
         }
     }
@@ -946,9 +1026,27 @@ extension PracticeSession {
         }
     }
 
+    /// 参考 exitLoopAtStart：退出 AB 循环并把播放头定位回 A 点（不再迷失在上次播到的位置）
+    func exitLoopAtStart() {
+        let start = abA
+        stopABLoop(silent: true)
+        abA = nil; abB = nil
+        abExplicitFirst = nil; abExplicitLast = nil
+        if let start {
+            player.seek(toAbsMs: max(0, start))
+            player.pause()
+            P.playing = false; P.paused = true
+            lapLabel = "已退出 AB 循环 · 回到 \(Fmt.fmtTenths(start))"
+        } else {
+            lapLabel = "已退出 AB 循环"
+        }
+    }
+
     func clearABRange() {
         abLoopOn = false
         abA = nil; abB = nil
+        abExplicitFirst = nil; abExplicitLast = nil
+        isSelectingLoopRange = false; loopSelAnchor = nil
         player.stopRepeat()
         player.pause()
         P.playing = false; P.paused = true
@@ -958,6 +1056,7 @@ extension PracticeSession {
     func updateABRange(a: Int, b: Int) {
         let lo = max(0, min(a, b - 200)), hi = max(lo + 200, b)
         abA = lo; abB = hi
+        abExplicitFirst = nil; abExplicitLast = nil
         if abLoopOn { startABLoop(a: lo, b: hi) }
     }
 
@@ -979,34 +1078,272 @@ extension PracticeSession {
         app.showToast("已设 B 点：\(Fmt.fmtTenths(b))")
     }
 
-    /// 时间轴拖动定位（仅自由精听）：暂停自动推进，定位到小节内指定绝对毫秒，保持松开后续播由按钮控制
+    /// 时间轴拖动定位：AB 开启时拖动点落在区间内只在循环内 seek（绝不篡改 A 边界）；
+    /// 落在区间外则像参考 leaveLoopIfOutside 一样自动退出循环并跳过去。
     func scrubTimeline(toMs ms: Int) {
         guard let url = effectiveAudioURL() else { return }
-        let clamped = max(section.startMs, min(ms, max(section.startMs, section.endMs - 100)))
+        let hiLimit = max(timelineMaxMs, player.durationSec > 0 ? Int(player.durationSec * 1000) - 100 : timelineMaxMs)
+        let clamped = max(0, min(ms, max(timelineMinMs, hiLimit)))
         let wasPlaying = player.isPlaying
-        let endLimit = (abLoopOn ? abB : nil) ?? (section.endMs + Self.tailMs)
-        if abLoopOn {
-            startABLoop(a: max(min(clamped, endLimit - 200), section.startMs), b: endLimit)
-        } else {
-            player.prepareAndPlay(url: url, startMs: clamped, endMs: endLimit, speed: speed, repeatRange: false) { [weak self] in
-                self?.P.playing = false
-                self?.P.paused = true
+        if abLoopOn, let a = abA, let b = abB, b > a {
+            if IntervalModel.shouldExitLoopOnSeek(targetMs: clamped, startMs: a, endMs: b) {
+                abLoopOn = false
+                abExplicitFirst = nil; abExplicitLast = nil
+                player.stopRepeat()
+                player.prepareAndPlay(url: url, startMs: clamped, endMs: max(clamped + 500, hiLimit), speed: speed, repeatRange: false) { [weak self] in
+                    self?.P.playing = false; self?.P.paused = true
+                }
+                if !wasPlaying { player.pause(); P.playing = false; P.paused = true } else { P.playing = true; P.paused = false }
+                lapLabel = "已离开 AB 循环区间 · 自由播放"
+                return
             }
-            if !wasPlaying {
-                player.pause()
-                P.playing = false; P.paused = true
-            } else {
-                P.playing = true; P.paused = false
-            }
+            // 区间内 seek：segStartSec 保持 A 不变，下一轮仍从 A 循环
+            player.seek(toAbsMs: max(a, min(clamped, b - 100)))
+            P.playing = player.isPlaying; P.paused = !player.isPlaying
+            return
         }
+        let endLimit = max(clamped + 500, timelineMaxMs + Self.tailMs)
+        player.prepareAndPlay(url: url, startMs: clamped, endMs: endLimit, speed: speed, repeatRange: false) { [weak self] in
+            self?.P.playing = false; self?.P.paused = true
+        }
+        if !wasPlaying {
+            player.pause()
+            P.playing = false; P.paused = true
+        } else {
+            P.playing = true; P.paused = false
+        }
+    }
+
+    /// 拖动 A/B 圆点手柄：实时暂停预览边界（A 预览起点、B 预览终点前一刻），松手后按新边界循环
+    func previewABHandle(isStart: Bool, newMs: Int) {
+        if abHandleSnapshot == nil { abHandleSnapshot = (abA, abB, abLoopOn) }
+        let curA = abA ?? timelineMinMs
+        let curB = abB ?? max(curA + 1000, timelineMaxMs)
+        let adj = IntervalModel.adjustedRange(movingA: isStart, newValue: newMs, currentA: curA, currentB: curB,
+                                              minMs: max(0, timelineMinMs), maxMs: max(timelineMaxMs, curB))
+        abA = adj.startMs; abB = adj.endMs
+        abExplicitFirst = nil; abExplicitLast = nil
+        player.pause(); P.playing = false; P.paused = true
+        player.seek(toAbsMs: IntervalModel.previewTargetMs(startMs: adj.startMs, endMs: adj.endMs, movedStart: isStart))
+        player.pause()
+        lapLabel = "预览边界 \(isStart ? "A" : "B")：\(Fmt.fmtTenths(adj.startMs)) – \(Fmt.fmtTenths(adj.endMs))"
+    }
+
+    func commitABHandle() {
+        guard abHandleSnapshot != nil, let a = abA, let b = abB, b > a else { abHandleSnapshot = nil; return }
+        abHandleSnapshot = nil
+        startABLoop(a: a, b: b)
     }
 
     func fineSeek(byDeltaMs delta: Int) {
         guard mode == .freeListen else { return }
         let target = Int(player.currentAbsMs) + delta
-        let end = (abLoopOn ? abB : nil) ?? max(section.endMs + Self.tailMs, target + 1000)
-        player.seek(toAbsMs: target, endMs: end)
+        if abLoopOn, let a = abA, let b = abB {
+            if IntervalModel.shouldExitLoopOnSeek(targetMs: target, startMs: a, endMs: b) {
+                abLoopOn = false; abExplicitFirst = nil; abExplicitLast = nil; player.stopRepeat()
+            }
+        }
+        player.seek(toAbsMs: target, endMs: (abLoopOn ? abB : nil) ?? max(timelineMaxMs + Self.tailMs, target + 1000))
         P.paused = !player.isPlaying
+    }
+
+    // MARK: - 选择句子区间循环（参考「选择循环区间」两步点选）
+
+    var loopLineRange: (first: Int, last: Int)? {
+        IntervalModel.effectiveLoopLineRange(sentences: sentences, startMs: abA, endMs: abB,
+                                             explicitFirst: abExplicitFirst, explicitLast: abExplicitLast,
+                                             delayMs: subtitleDelayMs)
+    }
+
+    func loopLabelForCard(_ idx: Int) -> String? {
+        IntervalModel.loopLabel(forIndex: idx, sentences: sentences, startMs: abA, endMs: abB,
+                                explicitFirst: abExplicitFirst, explicitLast: abExplicitLast, delayMs: subtitleDelayMs)
+    }
+
+    func isInSelectionRange(_ idx: Int) -> Bool {
+        guard isSelectingLoopRange, let f = loopSelFirst, let l = loopSelLast else { return false }
+        return idx >= min(f, l) && idx <= max(f, l)
+    }
+
+    func beginLoopSelection() {
+        if mode != .freeListen { switchMode(.freeListen) }
+        player.pause(); P.playing = false; P.paused = true
+        urlPreview.stop()
+        isSelectingLoopRange = true
+        if subMode == .hidden { setSubMode(.english) } // 参考：隐藏字幕进入选区间自动恢复显示
+        loopSelFirst = nil; loopSelLast = nil; loopSelAnchor = nil // 不预置锚点，保证用户第一下点的就是首句
+        lapLabel = "选择循环区间：点击首句，再点击末句"
+    }
+
+    func tapLoopLineForSelection(_ idx: Int) {
+        guard isSelectingLoopRange, (0..<sentences.count).contains(idx) else { return }
+        let st = IntervalModel.selectionStep(anchor: loopSelAnchor, first: loopSelFirst, last: loopSelLast, tap: idx)
+        loopSelAnchor = st.anchor; loopSelFirst = st.first; loopSelLast = st.last
+        P.s = idx
+        let r = IntervalModel.rangeForLines(sentences: sentences, first: st.first, last: st.last, delayMs: subtitleDelayMs)
+        let durTxt = r.map { String(format: "%.1f 秒", Double($0.endMs - $0.startMs) / 1000.0) } ?? ""
+        lapLabel = st.anchor == nil
+            ? "已选 \(st.last - st.first + 1) 句（\(durTxt)）· 点「开始循环」或继续点新起点"
+            : "起点第 \(idx + 1) 句 · 再点结束句确定范围"
+    }
+
+    func confirmLoopSelection() {
+        guard let f = loopSelFirst, let l = loopSelLast,
+              let r = IntervalModel.rangeForLines(sentences: sentences, first: f, last: l, delayMs: subtitleDelayMs) else {
+            app.showToast("请先点击选择要循环的句子")
+            return
+        }
+        let lo = min(f, l), hi = max(f, l)
+        isSelectingLoopRange = false; loopSelAnchor = nil
+        P.s = lo
+        saveProgressSnapshot()
+        startABLoop(a: r.startMs, b: r.endMs, explicitFirst: lo, explicitLast: hi)
+        app.showToast("已开启 \(hi - lo + 1) 句连续区间循环")
+    }
+
+    func cancelLoopSelection() {
+        isSelectingLoopRange = false; loopSelAnchor = nil
+        lapLabel = "自由精听 · 点句即播"
+    }
+
+    // MARK: - 字幕偏移、连续通读与三遍学习法
+
+    func adjustSubtitleDelay(by deltaMs: Int) {
+        let next = IntervalModel.clampSubtitleDelay(subtitleDelayMs + deltaMs)
+        guard next != subtitleDelayMs else { app.showToast("字幕偏移已到 ±3.0s 边界"); return }
+        let diff = next - subtitleDelayMs
+        subtitleDelayMs = next
+        app.prefs.subtitleDelayMs = next
+        app.savePrefs()
+        if abLoopOn, let a = abA, let b = abB {
+            startABLoop(a: max(0, a + diff), b: max(a + diff + 200, b + diff), explicitFirst: abExplicitFirst, explicitLast: abExplicitLast)
+        }
+        app.showToast(next == 0 ? "字幕偏移已归零" : "字幕时间偏移 \(next > 0 ? "+" : "")\(String(format: "%.1f", Double(next) / 1000.0))s（音频点播放区间同步平移）")
+    }
+
+    func setAutoAdvanceSentence(_ on: Bool) {
+        autoAdvanceSentence = on
+        app.prefs.autoAdvanceSentence = on
+        app.savePrefs()
+        app.showToast(on ? "已开启连续通读：播完当前句自动接下一整句" : "已切回逐句精听：每句播完暂停，便于反复琢磨")
+    }
+
+    static func threePassTitle(_ pass: Int) -> String {
+        switch pass {
+        case 1: return "第 1 遍 · 看懂剧情"
+        case 2: return "第 2 遍 · 听清表达"
+        case 3: return "第 3 遍 · 开口模仿"
+        default: return "自由精听"
+        }
+    }
+
+    static func threePassDesc(_ pass: Int) -> String {
+        switch pass {
+        case 1: return "词下释义 + 连续通读，先不暂停不查词，弄清这段在讲什么"
+        case 2: return "英文字幕 + 逐句精听，听不清的句子反复听或圈选区间循环"
+        case 3: return "隐藏字幕 + 跟读模仿，每次挑 3～5 个重点句录音对照"
+        default: return "自由精听"
+        }
+    }
+
+    func applyThreePass(_ pass: Int) {
+        if mode != .freeListen { switchMode(.freeListen) }
+        threePassStage = pass
+        epoch += 1; scheduleTask?.cancel()
+        switch pass {
+        case 1:
+            setSubMode(.gloss)
+            setAutoAdvanceSentence(true)
+        case 2:
+            setSubMode(.english)
+            setAutoAdvanceSentence(false)
+        case 3:
+            setSubMode(.hidden)
+            setAutoAdvanceSentence(false)
+        default:
+            threePassStage = 0
+        }
+        lapLabel = "已应用「\(Self.threePassTitle(pass))」：\(Self.threePassDesc(pass))"
+        app.showToast("\(Self.threePassTitle(pass)) · \(Self.threePassDesc(pass))")
+    }
+
+    // MARK: - 区间原声物理导出与词级回放
+
+    func exportCurrentSentenceClip() {
+        guard let s = curSentence else { app.showToast("当前无字幕句子可导出"); return }
+        let a = s.startMs + subtitleDelayMs, b = s.endMs + subtitleDelayMs
+        let name = "句子\(P.s + 1)_\(s.startMs)ms"
+        exportLocalAudioClip(startMs: a, endMs: b, defaultName: name)
+    }
+
+    func exportABRangeClip() {
+        guard let a = abA, let b = abB, b > a else { app.showToast("请先设置 AB 区间"); return }
+        exportLocalAudioClip(startMs: a, endMs: b, defaultName: "AB区间_\(a)_\(b)")
+    }
+
+    func exportLocalAudioClip(startMs: Int, endMs: Int, defaultName: String) {
+        guard let local = localAudioURL ?? localCacheHit() else {
+            app.showToast("原声尚未缓存到本机：请先完整播放一次本课程缓存音频，再导出精确片段")
+            return
+        }
+        let panel = NSSavePanel()
+        panel.title = "导出原声音频片段（m4a）"
+        panel.nameFieldStringValue = "\(course.id)_\(defaultName).m4a"
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let dest = panel.url else { return }
+        Task { [weak self] in
+            do {
+                _ = try await ClipExtractor.exportM4A(source: local, startMs: startMs, endMs: endMs, to: dest)
+                self?.app.showToast("已导出原声片段到 \(dest.lastPathComponent)")
+            } catch {
+                self?.app.showToast(error.localizedDescription)
+            }
+        }
+    }
+
+    func playWordExcerpt(_ w: AlignedRefWord) {
+        // 漏读或词时间不可用：用英文 TTS 示范该词读音，绝不拿邻近词的录音冒充
+        if w.status == .missing || w.audioRange == nil || shadowCompare == nil {
+            wordSpeaker.synth.rate = 152
+            wordSpeaker.speak(w.text)
+            app.showToast("示范读音（未识别到该词）：\(w.text)")
+            return
+        }
+        guard let range = w.audioRange else { return }
+        let recPath = shadowCompare!.recPath
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: recPath)),
+              let parsed = AudioSignal.parseWavPCM16(data) else {
+            wordSpeaker.synth.rate = 152
+            wordSpeaker.speak(w.text)
+            return
+        }
+        do {
+            let path = try ClipExtractor.writeWordExcerpt(samples: parsed.samples, sampleRate: parsed.sampleRate,
+                                                          startMs: range.startMs, endMs: range.endMs,
+                                                          paddingMs: 60, tag: w.text)
+            preview.play(path: path)
+        } catch {
+            app.showToast("片段回放失败：\(error.localizedDescription)")
+        }
+    }
+
+    func speakShadowTips() {
+        let tips = shadowCompare?.tips ?? lastScore?.tips ?? []
+        guard !tips.isEmpty else { app.showToast("暂无跟读建议，先录一遍跟读"); return }
+        if tipSynth.isSpeaking { tipSynth.stopSpeaking() }
+        if let zh = NSSpeechSynthesizer.availableVoices.first(where: { $0.rawValue.contains("zh_CN") || $0.rawValue.contains("zh-CN") }) {
+            tipSynth.setVoice(zh)
+        }
+        tipSynth.rate = 175
+        tipSynth.startSpeaking(tips.joined(separator: "；"))
+    }
+
+    func playReferenceClip() {
+        if let cmp = shadowCompare, !cmp.refWavPath.isEmpty, FileManager.default.fileExists(atPath: cmp.refWavPath) {
+            preview.play(path: cmp.refWavPath) // 精确截取的本地原声片段，零 seek 延迟
+            return
+        }
+        if let s = curSentence { previewSentenceAudio(s) }
     }
 
     // MARK: - 短语收藏与播放

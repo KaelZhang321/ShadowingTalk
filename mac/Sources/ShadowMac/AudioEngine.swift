@@ -463,5 +463,13 @@ final class AudioPreviewPlayer: ObservableObject {
         player = p; playingPath = path
     }
 
+    func play(path: String) {
+        guard !path.isEmpty, let p = try? AVAudioPlayer(contentsOf: URL(fileURLWithPath: path)) else { return }
+        player?.stop()
+        p.currentTime = 0
+        p.play()
+        player = p; playingPath = path
+    }
+
     func stop() { player?.stop(); playingPath = "" }
 }
