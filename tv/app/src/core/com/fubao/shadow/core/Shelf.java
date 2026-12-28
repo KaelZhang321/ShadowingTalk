@@ -68,6 +68,37 @@ public final class Shelf {
         return n;
     }
 
+    /** 课程卡片音频角标文案。 */
+    public static final String BADGE_PLAYABLE = "可跟读音频", BADGE_TEXT_ONLY = "仅字幕练习";
+
+    public static String audioBadge(Model.Video v) {
+        return v != null && v.audioPlayable ? BADGE_PLAYABLE : BADGE_TEXT_ONLY;
+    }
+
+    /**
+     * 为「换一门可播放课程」挑选目标：优先在当前筛选列表 preferred 中 fromId 之后找（环绕一圈、排除自身），
+     * 找不到再在 fallback 中按同样规则找；仍无则返回 null。
+     */
+    public static Model.Video nextPlayable(List<Model.Video> preferred, String fromId, List<Model.Video> fallback) {
+        Model.Video v = nextPlayableIn(preferred, fromId);
+        return v != null ? v : nextPlayableIn(fallback, fromId);
+    }
+
+    private static Model.Video nextPlayableIn(List<Model.Video> list, String fromId) {
+        if (list == null || list.isEmpty()) return null;
+        int start = 0;
+        if (fromId != null) {
+            for (int i = 0; i < list.size(); i++) {
+                if (list.get(i) != null && fromId.equals(list.get(i).id)) { start = i + 1; break; }
+            }
+        }
+        for (int k = 0; k < list.size(); k++) {
+            Model.Video v = list.get((start + k) % list.size());
+            if (v != null && v.audioPlayable && (fromId == null || !fromId.equals(v.id))) return v;
+        }
+        return null;
+    }
+
     /** 筛选：src = ALL 或频道名；level / dur / topic = ALL 或具体值。 */
     public static List<Model.Video> list(Model.Corpus c, String src, String level, String dur, String topic) {
         return list(c, src, level, dur, topic, false);

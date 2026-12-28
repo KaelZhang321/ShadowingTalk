@@ -291,5 +291,23 @@ public class DataTest {
         assertEquals(0, Shelf.list(c, Shelf.ALL, Shelf.ALL, "20′+", Shelf.ALL, true).size());
         // 5 参数旧接口保持默认不过滤音频
         assertEquals(3, Shelf.list(c, Shelf.ALL, Shelf.ALL, Shelf.ALL, Shelf.ALL).size());
+
+        // 角标与「换一门可播放课程」目标选择
+        assertEquals("可跟读音频", Shelf.audioBadge(c.videos.get(0)));
+        assertEquals("仅字幕练习", Shelf.audioBadge(c.videos.get(1)));
+        assertEquals("仅字幕练习", Shelf.audioBadge(null));
+        Model.Video next = Shelf.nextPlayable(all, "v2", all);
+        assertNotNull(next);
+        assertEquals("v3", next.id);   // v2 之后紧邻的可播课是 v3
+        next = Shelf.nextPlayable(all, "v3", all);
+        assertEquals("v1", next.id);   // v3 之后到底，环绕回 v1
+        // 偏好列表内无可播课（例如来源筛选后全是无音频课）→ 回退 fallback 全集
+        List<Model.Video> onlyUnplayable = Shelf.list(c, "TED", "A2", Shelf.ALL, Shelf.ALL, false);
+        assertEquals(1, onlyUnplayable.size());
+        Model.Video fb = Shelf.nextPlayable(onlyUnplayable, "v2", all);
+        assertNotNull(fb);
+        assertEquals("v3", fb.id);
+        // 全部不可播 → null
+        assertNull(Shelf.nextPlayable(onlyUnplayable, "v2", onlyUnplayable));
     }
 }

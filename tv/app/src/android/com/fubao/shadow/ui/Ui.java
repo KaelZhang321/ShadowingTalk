@@ -137,6 +137,7 @@ public final class Ui {
     public String streamVid = null;
     public boolean streamReady = false, streamPreparing = false, streamFailed = false;
     public String streamErr = "";
+    public boolean streamAudioUnavailable = false;   // 本次失败属于课程无音频源（502 audio_unavailable / 目录 audioPlayable=false）
     public int audioResolveMs = -1, audioPrepareMs = -1, firstAudioMs = -1, streamErrorCount = 0;
     public int streamReopenCount = 0;
     public long streamOpenAt = 0;
@@ -463,7 +464,7 @@ public final class Ui {
             practiceEnteredAt = now();
             epoch++;
             gen++;
-            foc = 1; // 主操作按钮（节点顺序：0 重听 / 1 主操作 / 2 跟读评分 / 3 更多）
+            foc = (curVideo != null && !curVideo.audioPlayable) ? 6 : 1; // 6 = 无音频横幅首按钮「换一门可播放课程」（前 6 节点固定为胶囊+上下句）
             host.invalidate();
             traceState();
             startStep();
@@ -571,6 +572,7 @@ public final class Ui {
 
     private void startStreamOpen(final String vid, Runnable onReady) {
         streamVid = vid; streamReady = false; streamFailed = false; streamPreparing = true; streamErr = "";
+        streamAudioUnavailable = false;
         streamOpenAt = now(); pendingReady = onReady; pendingReadyVid = onReady == null ? null : vid;
         final int myReq = ++streamReq;
         traceEvt("stream_request\",\"vid\":\"" + esc(vid) + "\"");
@@ -596,10 +598,12 @@ public final class Ui {
                     @Override public void onError(int token, String msg) {
                         if (myReq != streamReq) return;
                         streamPreparing = false; streamReady = false; streamFailed = true; streamErr = msg;
+                        Model.Video cv = corpus != null ? corpus.byId(vid) : curVideo;
+                        streamAudioUnavailable = cv != null && !cv.audioPlayable;
                         streamErrorCount++; lastNetErr = "stream: " + msg;
                         P.playing = false; P.paused = false;
                         if ("listen".equals(cur)) { listenOn = false; listenPaused = false; listenFocusPause(); }
-                        toast("在线流播放出错 · 按 OK 重试");
+                        toast(streamAudioUnavailable ? "本课程暂无音频源 · 可换一门可播放课程" : "在线流播放出错 · 按 OK 重试");
                         host.invalidate(); traceState();
                     }
                 });
@@ -607,10 +611,12 @@ public final class Ui {
             @Override public void fail(String err) {
                 if (myReq != streamReq) return;
                 streamPreparing = false; streamReady = false; streamFailed = true; streamErr = err;
+                Model.Video cv = corpus != null ? corpus.byId(vid) : curVideo;
+                streamAudioUnavailable = OnlineApi.isAudioUnavailable(err) || (cv != null && !cv.audioPlayable);
                 streamErrorCount++; lastNetErr = "stream: " + err;
                 P.playing = false; P.paused = false;
                 if ("listen".equals(cur)) { listenOn = false; listenPaused = false; listenFocusPause(); }
-                toast("在线取流失败 · 按 OK 重试");
+                toast(streamAudioUnavailable ? "本课程暂无音频源 · 可换一门可播放课程" : "在线取流失败 · 按 OK 重试");
                 host.invalidate(); traceState();
             }
         });
@@ -2203,6 +2209,52 @@ public final class Ui {
         });
     }
 
+    /** 跟读主屏是否展示「无音频源 / 取流失败」提示卡（可换一门可播放课程或重试）。 */
+    public boolean showAudioBanner() {
+        return curVideo != null && (!curVideo.audioPlayable || streamFailed);
+    }
+
+    /** 无音频 / 取流失败的中文友好说明（不暴露 what=1 extra=-1004 或裸 HTTP 码）。 */
+    public String audioNoticeText() {
+        if (streamAudioUnavailable || (curVideo != null && !curVideo.audioPlayable)) {
+            return "云服务器无法访问 YouTube，且本课程未映射 B 站音频；字幕可正常看，原声暂不可播。";
+        }
+        String friendly = OnlineApi.friendlyStreamErr(streamErr, true);
+        return "在线音频流暂时加载失败（" + shortTxt(friendly, 28) + "），可重试或换一门可播放课程。";
+    }
+
+    /** 换一门可播放课程：优先当前语料册筛选条件下的下一门可播课，无则回退全库可播课并直接开练第 1 节。 */
+    public void switchToPlayable() {
+        if (corpus == null) return;
+        final String fromId = curVideo != null ? curVideo.id : null;
+        List<Model.Video> prefAll = Shelf.list(corpus, shelfSrc, shelfLevel, shelfDur, shelfTopic, true);
+        List<Model.Video> prefVis = new ArrayList<Model.Video>();
+        for (Model.Video v : prefAll) if (levelAllowsLevel(v.level)) prefVis.add(v);
+        List<Model.Video> allPlay = Shelf.list(corpus, Shelf.ALL, Shelf.ALL, Shelf.ALL, Shelf.ALL, true);
+        Model.Video target = Shelf.nextPlayable(prefVis, fromId, allPlay);
+        if (target == null) target = Shelf.nextPlayable(prefAll, fromId, allPlay);
+        if (target == null) {
+            toast("当前在线服务暂无可播放音频的课程，请稍后再试");
+            host.invalidate();
+            return;
+        }
+        traceEvt("switch_playable\",\"from\":\"" + esc(fromId == null ? "" : fromId) + "\",\"to\":\"" + esc(target.id) + "\"");
+        openReal(target);
+    }
+
+    /** 手动重试当前课程音频（清掉旧失败状态并重新请求 /api/stream）。 */
+    public void retryAudioStream() {
+        if (curVideo == null) return;
+        final String vid = curVideo.id;
+        toast("正在重新取流…");
+        startStreamOpen(vid, new Runnable() {
+            @Override public void run() {
+                if ("practice".equals(cur) && curVideo != null && vid.equals(curVideo.id)) startStep();
+            }
+        });
+        host.invalidate(); traceState();
+    }
+
     public void applyStartSection(Model.Video v, int idx, int sIdx, int step) {
         if (v == null || v.sections == null || idx < 0 || idx >= v.sections.length) return;
         curVideo = v; secIdx = idx; ensureSec();
@@ -2623,6 +2675,8 @@ public final class Ui {
             case "filterDur": shelfDur = e.data; pageScroll = 0; host.invalidate(); traceState(); break;
             case "filterTopic": shelfTopic = e.data; pageScroll = 0; host.invalidate(); traceState(); break;
             case "filterAudio": shelfOnlyPlayable = Shelf.PLAYABLE.equals(e.data); pageScroll = 0; host.invalidate(); traceState(); break;
+            case "switchPlayable": switchToPlayable(); break;
+            case "retryAudio": retryAudioStream(); break;
             case "levelTest": openLevelTest(); break;
             case "levelPick": pickLevel(parseInt(e.data, 1)); break;
             case "levelPlay": playLevelSentence(parseInt(e.data, 0)); break;
@@ -2810,7 +2864,8 @@ public final class Ui {
                     + " prepareMs=" + audioPrepareMs + " firstAudioMs=" + firstAudioMs + " streamErr=" + (streamErr == null ? "" : streamErr.replace(' ', '_'))
                     + " recOk=" + (lastRec != null && lastRec.ok) + " recMs=" + (lastRec != null ? lastRec.durMs : 0)
                     + " shadow=" + (shadowPending ? 1 : 0) + " recPurpose=" + recPurpose + " score=" + (lastScore == null ? -1 : lastScore.total)
-                    + " quick=" + (P.quick ? 1 : 0) + " stepNo=" + P.stepNo() + "/" + P.stepTotal() + " stepName=" + stepLabel(P.step);
+                    + " quick=" + (P.quick ? 1 : 0) + " stepNo=" + P.stepNo() + "/" + P.stepTotal() + " stepName=" + stepLabel(P.step)
+                    + " audioPlayable=" + (curVideo == null || curVideo.audioPlayable) + " audioWarn=" + (showAudioBanner() ? 1 : 0);
             case "hard": return "items=" + hardCount + " checked=" + hardCheckedCount();
             case "compare": return "recOk=" + (lastRec != null && lastRec.ok) + " recMs=" + (lastRec != null ? lastRec.durMs : 0)
                     + " onsetMs=" + (lastRec != null ? lastRec.onsetMs : -1) + " pauseRatio=" + (lastRec != null ? String.format(java.util.Locale.US, "%.2f", lastRec.pauseRatio) : "0")

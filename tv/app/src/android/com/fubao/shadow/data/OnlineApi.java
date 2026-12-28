@@ -309,7 +309,13 @@ public final class OnlineApi {
                     s.expiresInSec = Json.integer(m, "expiresInSec", 0);
                     s.cached = Json.bool(m, "cached");
                     s.proxy = Json.str(m, "proxy");
-                    if (!s.proxy.isEmpty()) s.url = base() + s.proxy; // 经在线服务中继拉流：同一局域网，Range 透传，不落地文件
+                    String src = Json.str(m, "source");
+                    // 兼容旧服务端：不可用时返回 200 + available:false，这里统一转成 audio_unavailable 失败
+                    if ((m != null && m.containsKey("available") && !Json.bool(m, "available"))
+                            || "unavailable".equals(src) || "youtube_unreachable".equals(Json.str(m, "error"))) {
+                        throw new IOException("audio_unavailable: 本课程暂未接入可播放音频源");
+                    }
+                    if (!s.proxy.isEmpty()) s.url = base() + s.proxy; // 经在线服务中继拉流：Range 透传，不落地文件
                     if (s.url.isEmpty()) throw new IOException("no stream url");
                     postOk(cb, s);
                 } catch (Exception e) { postFail(cb, msg(e)); }
@@ -384,6 +390,19 @@ public final class OnlineApi {
             }
         }
         return b.toString();
+    }
+
+    /** 判断取流/播放错误是否为「课程无音频源」（502 audio_unavailable 或旧版 youtube_unreachable）。 */
+    public static boolean isAudioUnavailable(String err) {
+        return err != null && (err.contains("audio_unavailable") || err.contains("youtube_unreachable"));
+    }
+
+    /** 把 502 / MediaPlayer 原始报错转成电视端可读的中文提示；非无源错误返回原文。 */
+    public static String friendlyStreamErr(String err, boolean audioPlayable) {
+        if (isAudioUnavailable(err) || !audioPlayable) {
+            return "本课程暂无可用音频源（云服务器无法访问 YouTube，且未映射哔哩哔哩音频）";
+        }
+        return err == null || err.trim().isEmpty() ? "在线音频流加载失败" : err;
     }
 
     private static String msg(Exception e) {

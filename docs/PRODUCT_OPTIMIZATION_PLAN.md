@@ -128,7 +128,12 @@
 #### P1-2 音频可用性前置到 UI，消除"点了没声音"
 - 服务端 `/api/catalog` 与 `/api/video` 已提供 `audioSource`，并新增精确可播标记 `audioPlayable`（映射命中或 YouTube 可达时为 true）与 `meta.audioPlayableCount`（已部署云端，实测 64 true / 700 false）。
 - **已完成「仅看可播放」筛选**：在课程网格页（在线语料册）左侧筛选栏新增第 5 行「音频」（胶囊 `全部` / `仅看可播放`，action=`filterAudio`），默认关闭、会话内保持、遥控器 ‹↓› 可达、‹←→› 切换 + ‹OK› 应用；组合来源/分级/时长/主题与档位隐藏过滤，结果为空时给出切回「全部」提示；`info` 追加 `onlyPlayable=` / `playableTotal=`（原有字段顺序不变）。首页（home）在线服务卡片与语料册快捷卡展示「音频可播 N」并引导到语料册筛选。
-- 待做（P1-2 剩余）：课程卡片「可跟读音频 / 仅字幕练习」角标；进入无音频课程时的开练前提示 + 「换一门可播放课程」按钮，以及 502 `audio_unavailable` 友好文案。
+- **已完成 P1-2 剩余项（2026-12-28）**：
+  1. **卡片角标**：语料册封面左下角加「可跟读音频」（青）/「仅字幕练习」（琥珀）角标，与右下时长不重叠；`Shelf.audioBadge()` 统一文案。视频小节地图页头部也展示该标签。
+  2. **开练前提示 + 换课按钮**：视频分段页右侧栏对无音频课程展示原因卡（云服务器不可达 YouTube 且未映射 B 站音频）和「换一门可播放课程」按钮；跟读主屏在无音频源或取流失败时，将右下「本步要点」卡切换为提示卡（中文说明 +「换一门可播放课程」主按钮 +「重试当前课程音频」），状态胶囊显示「无音频源 · 仅字幕练习」，进入无音频课时焦点自动落在换课按钮上，句子队列照常可浏览字幕。
+  3. **换课选片规则**：`Shelf.nextPlayable(preferred, fromId, fallback)` 优先在当前语料册筛选条件（含档位可见性）内从当前课程之后取下一门可播课（环绕一圈），无则回退全库可播课；全部不可播时提示。action=`switchPlayable` / `retryAudio`，事件 `EVT switch_playable`。
+  4. **502 与 `/api/stream` 友好化**：服务端 `/api/stream` 对 `available:false` 由 HTTP 200 改为直接返回 **502** `{"error":"audio_unavailable","audioPlayable":false,"detail":...}`（公网实测约 47 ms 返回）；客户端 `OnlineApi.fetchStream` 同时兼容旧版 200 `available:false` 与 502 `audio_unavailable`，提供 `isAudioUnavailable()` / `friendlyStreamErr()`，UI 不再向用户展示 `what=1 extra=...` 原始播放器错误码。跟读页 `info` 追加 `audioPlayable=` / `audioWarn=`，原有 `na[:6]` 与节点顺序保持不变。
+  - 验证：纯 Java 单测 **50/50**（扩展 `onlyPlayableFilter` 覆盖角标与 `nextPlayable` 环绕/回退/null），APK 构建通过；服务端已部署云端并验证未映射 502 / 已映射 200 / 现有 80 站点 `/` 与 `/admin/` 200。**实机 adb 仍离线**（`192.168.31.149` / `192.168.1.6` offline、ping 不通），未做电视实机 e2e，待电视回网后安装验证。
 
 #### P1-3 服务端音频链路加固
 - `bili_audio_url()` 直链缓存加容量上限（LRU，如 200 条）与到期前异步预刷新，避免并发抖动。

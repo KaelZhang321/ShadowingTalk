@@ -869,7 +869,13 @@ class Handler(BaseHTTPRequestHandler):
                 if vid not in VIDEO_IDS:
                     code = 404; self._send(404, {'error': 'unknown video', 'videoId': vid})
                 else:
-                    self._send(200, stream_info(vid))
+                    info = stream_info(vid)
+                    if info.get('available') is False:
+                        self._send(502, {'error': 'audio_unavailable',
+                                         'detail': 'YouTube 不可达且该课程尚未映射哔哩哔哩音频源',
+                                         'videoId': vid, 'audioPlayable': False})
+                    else:
+                        self._send(200, info)
             elif path.startswith('/api/audio/'):
                 vid = path[len('/api/audio/'):]
                 code = self._serve_audio(vid)

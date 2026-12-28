@@ -766,6 +766,11 @@ public final class Pages {
             k.fillRound(x + cw - 12 - dw, yy + th - 38, dw, 26, 8, 0xCC0A1119);
             k.icon("clock", x + cw - 12 - dw + 14, yy + th - 25, 13, Theme.INK);
             k.textL(dur, x + cw - 12 - dw + 24, yy + th - 25, 14, Theme.INK, true);
+            // 左下角音频角标：可跟读音频（青）/ 仅字幕练习（琥珀），不遮挡标题与时长
+            String abTxt = Shelf.audioBadge(v);
+            float abW = k.textW(abTxt, 14, true) + 24;
+            k.fillRound(x + 12, yy + th - 38, abW, 26, 8, v.audioPlayable ? 0xE6102E2B : 0xE62A2212);
+            k.textC(abTxt, x + 12 + abW / 2f, yy + th - 25, 14, v.audioPlayable ? Theme.TEAL : Theme.AMBER, true);
             k.textEll(Fmt.capFirst(v.title), x + 18, yy + th + 32, 20, Theme.INK, true, cw - 36);
             String sub2 = (spk(v).isEmpty() ? "" : spk(v) + " · ")
                     + v.totalSections + " 节 · " + v.totalSentences + " 句";
@@ -834,7 +839,8 @@ public final class Pages {
         float rx = 1156, rw = 620;
         card(rx, 190, rw, 740, 22);
         float ix = rx + 28, iw = rw - 56;
-        chip("当前小节 · 第 " + (ui.secIdx + 1) + " 节", ix, 212, 28, T_ORG, Theme.ORANGE, 14);
+        float hcx = chip("当前小节 · 第 " + (ui.secIdx + 1) + " 节", ix, 212, 28, T_ORG, Theme.ORANGE, 14) + 10;
+        chip(Shelf.audioBadge(v), hcx, 212, 28, v.audioPlayable ? T_BG : T_AMB, v.audioPlayable ? Theme.TEAL : Theme.AMBER, 14);
         float th = k.wrap(Fmt.capFirst(v.title), ix, 252, iw, 25, Theme.INK, true, 1.22f, 2);
         k.textEll(spk(v) + " · " + v.channel, ix, Math.max(252 + th + 20, 340), 18, Theme.INK2, false, iw);
         k.line(ix, 370, ix + iw, 370, Theme.LINE, 1f);
@@ -858,9 +864,20 @@ public final class Pages {
                 k.textEll("其余 " + v.restSections.length + " 节为纯音乐 / 无字幕（不在小节地图内）", ix, ry + 6, 15, Theme.MUTED, false, iw);
             }
         }
+        if (!v.audioPlayable) {
+            // 开练前提示：无可用音频源，字幕/小节结构仍可查看，并提供一键换可播放课程
+            k.fillRound(ix, 622, iw, 70, 14, T_AMB);
+            k.strokeRound(ix, 622, iw, 70, 14, Theme.alpha(Theme.AMBER, 110), 1f);
+            k.textL("暂无可用原声音频 · 仅字幕练习", ix + 18, 648, 16, Theme.AMBER, true);
+            k.textEll("云服务器不可达 YouTube，且未映射 B 站音频", ix + 18, 676, 14, Theme.INK2, false, iw - 36);
+        }
         btnI("play", "startCurrentSeg", "", "开练这一节 · 第 1 句", "开练这一节 · 第 1 句", ix, 704, iw, 58, true, false, "", Node.SCROLL_NONE, 16, 21);
         btnI("prompt", "openSection", "", "看本节句子清单", "看本节句子清单", ix, 774, iw, 54, false, false, "", Node.SCROLL_NONE, 16, 20);
-        k.textL("OK 开练本节，或先看句子清单再挑句", ix, 858, 15.5f, Theme.MUTED, false);
+        if (!v.audioPlayable) {
+            btnI("headphones", "switchPlayable", "", "换一门可播放课程", "换一门可播放课程", ix, 842, iw, 56, false, true, "", Node.SCROLL_NONE, 16, 20);
+        } else {
+            k.textL("OK 开练本节，或先看句子清单再挑句", ix, 858, 15.5f, Theme.MUTED, false);
+        }
         hint("‹←→↑↓› 选小节 / 面板按钮 · ‹OK› 开练本节（自动步从第 1 步开播） · ‹返回› 语料册");
     }
 
@@ -1060,8 +1077,11 @@ public final class Pages {
         } else if (ui.wordMode) {
             status = "选词模式 · ←→ 移动 · OK 查词 · ↑ 退出";
             statusCol = Theme.ORANGE; statusBg = T_ORG;
+        } else if (ui.streamAudioUnavailable || !v.audioPlayable) {
+            status = "无音频源 · 仅字幕练习";
+            statusCol = Theme.AMBER; statusBg = T_AMB;
         } else if (ui.streamFailed) {
-            status = "在线流失败 · 按 OK 重试";
+            status = "音频流失败 · 按 OK 重试";
             statusCol = Theme.RED; statusBg = T_RED;
         } else if (ui.streamPreparing) {
             status = "正在在线取流…";
@@ -1160,6 +1180,19 @@ public final class Pages {
             } else chg = "本句无预标音变 · 按意群平稳读出";
             k.textEll(chg, rx + 26, ry + 202, 16, Theme.AMBER, false, rw - 52);
             k.textL("语速 " + String.format(Locale.US, "%.1f", ui.P.speed) + "x · " + Math.max(1, Math.round(ui.curSec.wpm)) + " wpm", rx + 26, ry + 230, 15, Theme.MUTED, false);
+        }
+        if (ui.showAudioBanner()) {
+            // 无音频源 / 取流失败时覆盖右下「本步要点」卡为提示卡；追加在原 6 个节点之后，保持 na[:6] 不变
+            k.fillRound(rx, ry, rw, rh, 22, 0xFF18232F);
+            k.strokeRound(rx, ry, rw, rh, 22, Theme.AMBER, 1.6f);
+            k.textL(v.audioPlayable ? "音频流加载失败" : "本课程暂无音频源", rx + 26, ry + 34, 20, Theme.AMBER, true);
+            float aw = chipW("仅字幕练习", 26, 13) ;
+            chip("仅字幕练习", rx + rw - 26 - aw, ry + 14, 26, T_AMB, Theme.AMBER, 13);
+            k.wrap(ui.audioNoticeText(), rx + 26, ry + 48, rw - 52, 15.5f, Theme.INK2, false, 1.32f, 2);
+            btnI("headphones", "switchPlayable", "", "换一门可播放课程", "换一门可播放课程",
+                    rx + 26, ry + 136, rw - 52, 50, true, false, "", Node.SCROLL_NONE, 16, 19);
+            btn("retryAudio", "", "重试当前课程音频", "重试当前课程音频",
+                    rx + 26, ry + 194, rw - 52, 46, false, false, "", Node.SCROLL_NONE, 16, 17);
         }
         hint("‹←→› 切句 / 选胶囊 · ‹↑› 选词 · ‹OK› 确认 · 「跟读评分」听原声后自动录音并出分 · 「更多」字幕/语速/选词/AI/复读/语音 · ‹V› 语音指令 · ‹返回›");
     }

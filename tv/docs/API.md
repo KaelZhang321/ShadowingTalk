@@ -58,7 +58,14 @@
 
 - `resolveMs/requestMs`：本次调用耗时（缓存命中或新起拉流线程均在 0–5 ms 量级）。
 - `cached`：是否已有完整内存缓冲；`bufferKB`：当前已缓冲 KB。
-- 客户端解析后即使用 `base() + proxy` 作为 `MediaPlayer` 数据源。
+- 客户端解析后即使用 `base() + proxy` 作为 `MediaPlayer` 数据源（`proxy` 非空时拼到 `base()` 后，不直连外部源站）。
+- 已映射哔哩哔哩音频时立即返回 `200`、`source:"bilibili"`、`bvid`、`mime:"audio/mp4"`。
+- **音频源不可用时返回 HTTP 502**（2026-12-28 起由 200 `available:false` 收紧，客户端同时兼容两种）：
+  ```json
+  {"error":"audio_unavailable","detail":"YouTube 不可达且该课程尚未映射哔哩哔哩音频源",
+   "videoId":"Y681hXWwhQY","audioPlayable":false}
+  ```
+  客户端据此在跟读主屏显示「无音频源 · 仅字幕练习」提示卡与「换一门可播放课程」按钮，不把 502 代理地址交给 `MediaPlayer` 盲播。
 
 ## 5. `GET /api/audio/<videoId>`
 
