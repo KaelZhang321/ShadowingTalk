@@ -2,7 +2,7 @@
 
 [![Latest Release](https://img.shields.io/github/v/release/KaelZhang321/shadowing-tv?label=release)](https://github.com/KaelZhang321/shadowing-tv/releases/latest) [![Downloads](https://img.shields.io/github/downloads/KaelZhang321/shadowing-tv/total)](https://github.com/KaelZhang321/shadowing-tv/releases)
 
-[English](README.md) | [简体中文](#简体中文) · [Project Site](https://KaelZhang321.github.io/shadowing-tv/) · [Latest Release / 下载 APK](https://github.com/KaelZhang321/shadowing-tv/releases/latest) · [APK (raw)](tv/dist/shadowing-tv.apk)
+[English](README.md) | [简体中文](#简体中文) · [Project Site](https://KaelZhang321.github.io/shadowing-tv/) · [Latest Release / 下载 APK](https://github.com/KaelZhang321/shadowing-tv/releases/latest) · [APK (raw)](tv/dist/shadowing-tv.apk) · **Mac 原生版**：[mac/README.md](mac/README.md)（[DMG 下载](https://github.com/KaelZhang321/shadowing-tv/releases/download/v1.4.0/ParrotShadowingMac-v1.0.0-macOS-arm64.dmg)）
 
 A native **Android TV** shadowing (repeat-after-speech) English learning app with a companion
 online corpus service. Built for the 10-foot living-room experience: remote-control navigation,
@@ -107,6 +107,7 @@ Set `BILI_DISABLED=1` to force YouTube-only, or `BILI_MAP_JSON=/path/to/map.json
 | `tv/tools/` | APK build, unit-test runner, e2e & LLM fallback harness, mock LLM |
 | `tv/docs/` | Product README, API spec, test report, 53 UI screenshots |
 | `tv/dist/` | Signed v1.4.0 APK |
+| `mac/` | Native macOS client (Swift / SwiftUI / AVFoundation) sharing the same 7-step & scoring core ([mac/README.md](mac/README.md)) |
 | `server/app.py` | Online corpus / streaming / LLM proxy service |
 | `tools/` | Corpus sync, whole-sentence segmentation, A/B evaluator, brand asset generator |
 | `index.html`, `assets/` | Bilingual GitHub Pages landing site |
@@ -152,4 +153,10 @@ adb install -r tv/dist/shadowing-tv.apk   # 电视开机自动连云端；设置
 (cd tv && ./tools/run_unit_tests.sh)      # 66 项单元测试（含五向键空间寻焦与屏幕键盘 IP 输入）
 ```
 
-详细构建、API 与测试说明见 [`tv/docs/`](tv/docs/README.md)。源码采用 MIT 协议；课程名称、封面、字幕与音频归原作者及平台所有，本项目不分发这些内容。
+详细构建、API 与测试说明见 [`tv/docs/`](tv/docs/README.md)。
+
+### Mac 原生桌面版（macOS 13+ / Apple Silicon）
+
+另附纯 Swift / SwiftUI / AVFoundation 原生实现的 Mac 客户端（非网页套壳）：连接同一云端服务，支持语料册筛选、七步跟读与快练、点击查词与 Mac 原生朗读、麦克风录音节奏评分、词根词库、间隔复习与音频本机离线缓存。安装包（DMG / zip）已发布在 Release `v1.4.0`，构建与使用说明见 [`mac/README.md`](mac/README.md)。
+
+源码采用 MIT 协议；课程名称、封面、字幕与音频归原作者及平台所有，本项目不分发这些内容。
