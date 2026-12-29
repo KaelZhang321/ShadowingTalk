@@ -60,6 +60,7 @@ final class AppState: ObservableObject {
     @Published var engineMode: String // "local" = 本机独立引擎（默认），"remote" = 连接远端服务器
     let localEngine = LocalEngine()
     let importModel = CustomImportModel()
+    lazy var prefetch: CoursePrefetchManager = CoursePrefetchManager(app: self)
     @Published var health: HealthInfo?
     @Published var healthLoading = false
     @Published var catalog: [Video] = []
@@ -639,6 +640,7 @@ final class AppState: ObservableObject {
             let v = try await fetchFullVideo(lite, forceRefresh: true)
             // 合并 lite 的 audioPlayable/audioSource 与全文的小节
             detailCourse = v
+            prefetch.onCourseOpened(v)
         } catch {
             detailError = error.localizedDescription
         }
@@ -706,6 +708,7 @@ final class AppState: ObservableObject {
         selection = .practice
         saveLastSession(LastSession(vid: full.id, sec: section.n, s: s.P.s, step: s.P.step, quick: s.P.quick, isRest: section.sentences.isEmpty, restIndex: 0))
         s.onEnter()
+        prefetch.onStudyStarted(full)
     }
 
     func resumeLast() async {

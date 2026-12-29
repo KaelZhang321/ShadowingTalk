@@ -7,7 +7,7 @@
 > **Shadow & Talk — 把每一句听透，再开口说出来。**
 > 自 v1.7.0 起，Mac 桌面客户端正式启用新品牌 **ShadowingTalk**、全新「绿鹦鹉 + 语音声波气泡」应用图标与 `ShadowingTalk.app` 软件包命名（中文副标「鹦鹉跟读」保留）。与「鹦鹉跟读 TV」同源：界面、播放、录音与评分用 **Swift + SwiftUI / AppKit + AVFoundation** 原生编写，不使用 Electron 或 WebView 套壳；内置本机独立引擎运行时（仅监听 `127.0.0.1` 回环地址）。
 
-- 当前版本：**`1.7.0`**（`CFBundleVersion = 16`）
+- 当前版本：**`1.8.0`**（`CFBundleVersion = 17`）
 - 应用包名：**`ShadowingTalk.app`**，可执行文件：**`Contents/MacOS/ShadowingTalk`**，`CFBundleDisplayName = ShadowingTalk`
 - Bundle Identifier：**`com.fubao.shadow.mac`**（保持不变，确保系统偏好 `shadow.learningTrack`、代理设置等无缝继承）
 - 系统要求：**macOS 13.0+**，**Apple Silicon（arm64）**
@@ -32,16 +32,16 @@
 
 ## 下载与安装
 
-最新版 **v1.7.0（ShadowingTalk）** 发布在独立 GitHub Release **`mac-v1.7.0`**（与历史 TV 包、Mac 1.0.0 ～ 1.6.7 共 15 个历史 Release 分开，永久保留不覆盖）：
+最新版 **v1.8.0（ShadowingTalk）** 发布在独立 GitHub Release **`mac-v1.8.0`**（与全部 16 个历史 Release 分开，永久保留不覆盖）：
 
-- [`ShadowingTalk-v1.7.0-macOS-arm64.dmg`](https://github.com/KaelZhang321/shadowing-tv/releases/download/mac-v1.7.0/ShadowingTalk-v1.7.0-macOS-arm64.dmg)（推荐，约 67 MB）：打开后把 `ShadowingTalk.app` 拖入 `Applications`（镜像内已带 `/Applications` 快捷方式）。
-  - 大小：`70,577,573 B`
-  - SHA-256：`896afed05fdff2dd9beef34a13d53a27a9ccf0663c839d4a2a8832a03ac39360`
-- [`ShadowingTalk-v1.7.0-macOS-arm64.zip`](https://github.com/KaelZhang321/shadowing-tv/releases/download/mac-v1.7.0/ShadowingTalk-v1.7.0-macOS-arm64.zip)（约 63 MB）：解压后把 `ShadowingTalk.app` 拖入「应用程序」。
-  - 大小：`65,626,397 B`
-  - SHA-256：`178b68dc7289196cd2e1bf868b342c41914d8f14365a6e7f0c985bc5465a37ae`
+- [`ShadowingTalk-v1.8.0-macOS-arm64.dmg`](https://github.com/KaelZhang321/shadowing-tv/releases/download/mac-v1.8.0/ShadowingTalk-v1.8.0-macOS-arm64.dmg)（推荐，约 67.6 MB）：打开后把 `ShadowingTalk.app` 拖入 `Applications`（镜像内已带 `/Applications` 快捷方式）。
+  - 大小：`70,927,402 B`
+  - SHA-256：`0f4aa52f8ec08e6f4335a201e9fee3ef1e35979d4897556bd34d5992c547defc`
+- [`ShadowingTalk-v1.8.0-macOS-arm64.zip`](https://github.com/KaelZhang321/shadowing-tv/releases/download/mac-v1.8.0/ShadowingTalk-v1.8.0-macOS-arm64.zip)（约 62.9 MB）：解压后把 `ShadowingTalk.app` 拖入「应用程序」。
+  - 大小：`65,933,936 B`
+  - SHA-256：`38da3cc4108c1146cc203e9c6b12eca028bbdc0f5998b2aaa3dcde8eec31a5c2`
 
-> 历史版本保留位置：Mac 1.6.7 在 `mac-v1.6.7`（旧包名 `ParrotShadowingMac-v1.6.7-*`），Mac 1.6.6 在 `mac-v1.6.6`，Mac 1.6.5 在 `mac-v1.6.5`，Mac 1.6.4 在 `mac-v1.6.4`，Mac 1.6.3 在 `mac-v1.6.3`，Mac 1.6.2 在 `mac-v1.6.2`，Mac 1.6.1 在 `mac-v1.6.1`，Mac 1.6.0 在 `mac-v1.6.0`，Mac 1.5.0 在 `mac-v1.5.0`，Mac 1.4.0 在 `mac-v1.4.0`，Mac 1.3.1 在 `mac-v1.3.1`，Mac 1.3.0 在 `mac-v1.3.0`，Mac 1.2.0 在 `mac-v1.2.0`，Mac 1.1.0 在 `mac-v1.1.0`，Mac 1.0.0 在原 Release `v1.4.0` 资产中。
+> 历史版本保留位置：Mac 1.7.0 在 `mac-v1.7.0`（首个 `ShadowingTalk` 品牌包），Mac 1.6.7 在 `mac-v1.6.7`（旧包名 `ParrotShadowingMac-v1.6.7-*`），Mac 1.6.6 在 `mac-v1.6.6`，Mac 1.6.5 在 `mac-v1.6.5`，Mac 1.6.4 在 `mac-v1.6.4`，Mac 1.6.3 在 `mac-v1.6.3`，Mac 1.6.2 在 `mac-v1.6.2`，Mac 1.6.1 在 `mac-v1.6.1`，Mac 1.6.0 在 `mac-v1.6.0`，Mac 1.5.0 在 `mac-v1.5.0`，Mac 1.4.0 在 `mac-v1.4.0`，Mac 1.3.1 在 `mac-v1.3.1`，Mac 1.3.0 在 `mac-v1.3.0`，Mac 1.2.0 在 `mac-v1.2.0`，Mac 1.1.0 在 `mac-v1.1.0`，Mac 1.0.0 在原 Release `v1.4.0` 资产中。
 
 > **给其他 Mac 安装**：拷过去 `.dmg`（或 `.zip`）即可，**对方不需要安装任何其它应用**。硬性前提：**Apple Silicon（arm64）+ macOS 13.0 及以上**（Intel Mac 不支持）。首次打开因未做 Apple 公证可能提示「无法验证开发者」：在 Finder 中**右键 App → 打开**，或执行：
 >
@@ -51,20 +51,48 @@
 
 > **权限说明**：本包为 ad-hoc 签名（`codesign -s -`），非沙盒运行（保留本机数据目录读写与内嵌本地服务子进程能力）。首次使用麦克风跟读或导入「无英文字幕」的链接需要本机语音识别时，系统会弹窗请求「麦克风」与「语音识别」权限，点击允许即可（在「系统设置 → 隐私与安全性」中也可手动开启）。所有数据保存在 `~/Library/Application Support/ParrotShadowing/`，本机引擎数据与自定义课程保存在其下 `local_engine/`。
 
-## 界面预览（v1.7.0 全新品牌与图标实拍，共 37 屏）
+## 界面预览（v1.8.0 实拍截图，共 38 屏）
 
-以下截图全部由 v1.7.0 正式签名包通过 `--ui-snapshot` 真实窗口渲染抓取（每屏左上角侧栏与窗口标题均为 ShadowingTalk 新品牌）：
+以下截图由 v1.8.0 正式签名包通过 `--ui-snapshot` 真实窗口渲染抓取（含全新「重新生成学习素材」弹窗）：
 
 <table>
-<tr><td align="center"><a href="docs/screenshots-v1.7/01_home.png"><img src="docs/screenshots-v1.7/01_home.png" alt="首页 · ShadowingTalk 新品牌头 + 我的学习书架 + 三档优先排序" /></a><br /><sub>首页 · ShadowingTalk 新品牌头 + 我的学习书架 + 三档优先排序</sub></td><td align="center"><a href="docs/screenshots-v1.7/38_home_priority_shelf.png"><img src="docs/screenshots-v1.7/38_home_priority_shelf.png" alt="首页书架（正在学 / 收藏 / 最近学习页签）" /></a><br /><sub>首页书架（正在学 / 收藏 / 最近学习页签）</sub></td></tr>
-<tr><td align="center"><a href="docs/screenshots-v1.7/02_shelf.png"><img src="docs/screenshots-v1.7/02_shelf.png" alt="语料册 · 全部/正在学/收藏/最近学习筛选" /></a><br /><sub>语料册 · 全部/正在学/收藏/最近学习筛选</sub></td><td align="center"><a href="docs/screenshots-v1.7/03_course_detail.png"><img src="docs/screenshots-v1.7/03_course_detail.png" alt="课程完整目录 · 统一小节卡片与中文预览" /></a><br /><sub>课程完整目录 · 统一小节卡片与中文预览</sub></td></tr>
-<tr><td align="center"><a href="docs/screenshots-v1.7/37_course_detail_full.png"><img src="docs/screenshots-v1.7/37_course_detail_full.png" alt="长课全文 20 节字幕 + 第 4 节「正在学」标记" /></a><br /><sub>长课全文 20 节字幕 + 第 4 节「正在学」标记</sub></td><td align="center"><a href="docs/screenshots-v1.7/04_practice.png"><img src="docs/screenshots-v1.7/04_practice.png" alt="100LS 跟读主屏 · 字幕与词下释义" /></a><br /><sub>100LS 跟读主屏 · 字幕与词下释义</sub></td></tr>
-<tr><td align="center"><a href="docs/screenshots-v1.7/23_ls100_zh_stage.png"><img src="docs/screenshots-v1.7/23_ls100_zh_stage.png" alt="100LS 第 2 遍 · 中文字幕就绪闸门" /></a><br /><sub>100LS 第 2 遍 · 中文字幕就绪闸门</sub></td><td align="center"><a href="docs/screenshots-v1.7/22_ls100_video_mosaic.png"><img src="docs/screenshots-v1.7/22_ls100_video_mosaic.png" alt="原视频画面与字幕马赛克" /></a><br /><sub>原视频画面与字幕马赛克</sub></td></tr>
-<tr><td align="center"><a href="docs/screenshots-v1.7/25_soe_score_card.png"><img src="docs/screenshots-v1.7/25_soe_score_card.png" alt="腾讯云 SOE 发音评测成绩卡" /></a><br /><sub>腾讯云 SOE 发音评测成绩卡</sub></td><td align="center"><a href="docs/screenshots-v1.7/24_ai_deep_sheet.png"><img src="docs/screenshots-v1.7/24_ai_deep_sheet.png" alt="AI 深解精讲面板" /></a><br /><sub>AI 深解精讲面板</sub></td></tr>
-<tr><td align="center"><a href="docs/screenshots-v1.7/35_lesson_liaison.png"><img src="docs/screenshots-v1.7/35_lesson_liaison.png" alt="连读精讲 · 绿浪线/紫线/红尾标字母" /></a><br /><sub>连读精讲 · 绿浪线/紫线/红尾标字母</sub></td><td align="center"><a href="docs/screenshots-v1.7/27_settings_llm_soe.png"><img src="docs/screenshots-v1.7/27_settings_llm_soe.png" alt="设置页 · LLM 与 SOE 配置" /></a><br /><sub>设置页 · LLM 与 SOE 配置</sub></td></tr>
+<tr><td align="center"><a href="docs/screenshots-v1.8/01_home.png"><img src="docs/screenshots-v1.8/01_home.png" alt="首页 · ShadowingTalk 新品牌头 + 我的学习书架 + 三档优先排序" /></a><br /><sub>首页 · ShadowingTalk 新品牌头 + 我的学习书架 + 三档优先排序</sub></td><td align="center"><a href="docs/screenshots-v1.8/38_home_priority_shelf.png"><img src="docs/screenshots-v1.8/38_home_priority_shelf.png" alt="首页书架（正在学 / 收藏 / 最近学习页签）" /></a><br /><sub>首页书架（正在学 / 收藏 / 最近学习页签）</sub></td></tr>
+<tr><td align="center"><a href="docs/screenshots-v1.8/02_shelf.png"><img src="docs/screenshots-v1.8/02_shelf.png" alt="语料册 · 全部/正在学/收藏/最近学习筛选" /></a><br /><sub>语料册 · 全部/正在学/收藏/最近学习筛选</sub></td><td align="center"><a href="docs/screenshots-v1.8/03_course_detail.png"><img src="docs/screenshots-v1.8/03_course_detail.png" alt="课程完整目录 · 统一小节卡片与中文预览" /></a><br /><sub>课程完整目录 · 统一小节卡片与中文预览</sub></td></tr>
+<tr><td align="center"><a href="docs/screenshots-v1.8/37_course_detail_full.png"><img src="docs/screenshots-v1.8/37_course_detail_full.png" alt="长课全文 20 节字幕 + 第 4 节「正在学」标记" /></a><br /><sub>长课全文 20 节字幕 + 第 4 节「正在学」标记</sub></td><td align="center"><a href="docs/screenshots-v1.8/04_practice.png"><img src="docs/screenshots-v1.8/04_practice.png" alt="100LS 跟读主屏 · 字幕与词下释义" /></a><br /><sub>100LS 跟读主屏 · 字幕与词下释义</sub></td></tr>
+<tr><td align="center"><a href="docs/screenshots-v1.8/23_ls100_zh_stage.png"><img src="docs/screenshots-v1.8/23_ls100_zh_stage.png" alt="100LS 第 2 遍 · 中文字幕就绪闸门" /></a><br /><sub>100LS 第 2 遍 · 中文字幕就绪闸门</sub></td><td align="center"><a href="docs/screenshots-v1.8/22_ls100_video_mosaic.png"><img src="docs/screenshots-v1.8/22_ls100_video_mosaic.png" alt="原视频画面与字幕马赛克" /></a><br /><sub>原视频画面与字幕马赛克</sub></td></tr>
+<tr><td align="center"><a href="docs/screenshots-v1.8/25_soe_score_card.png"><img src="docs/screenshots-v1.8/25_soe_score_card.png" alt="腾讯云 SOE 发音评测成绩卡" /></a><br /><sub>腾讯云 SOE 发音评测成绩卡</sub></td><td align="center"><a href="docs/screenshots-v1.8/24_ai_deep_sheet.png"><img src="docs/screenshots-v1.8/24_ai_deep_sheet.png" alt="AI 深解精讲面板" /></a><br /><sub>AI 深解精讲面板</sub></td></tr>
+<tr><td align="center"><a href="docs/screenshots-v1.8/35_lesson_liaison.png"><img src="docs/screenshots-v1.8/35_lesson_liaison.png" alt="连读精讲 · 绿浪线/紫线/红尾标字母" /></a><br /><sub>连读精讲 · 绿浪线/紫线/红尾标字母</sub></td><td align="center"><a href="docs/screenshots-v1.8/27_settings_llm_soe.png"><img src="docs/screenshots-v1.8/27_settings_llm_soe.png" alt="设置页 · LLM 与 SOE 配置" /></a><br /><sub>设置页 · LLM 与 SOE 配置</sub></td></tr>
 </table>
 
-全部 **37 张**高清截图见 [`docs/screenshots-v1.7/`](docs/screenshots-v1.7/)。
+全部 **38 张**高清截图见 [`docs/screenshots-v1.8/`](docs/screenshots-v1.8/)（含新增第 39 号文件 `39_regenerate_material_sheet.png` 弹窗实拍）。
+
+## v1.8.0：学习后智能预取、「重新生成学习素材」与 0.8 秒假分段根治
+
+1. **学习后后台智能预取（音频 / 字幕 / 后续课程）**
+   - 打开课程详情或开始练习后，后台低优先级串行自动处理：本机课程全文缓存 → 当前课音频下载到 Mac 本地缓存（`~/Library/Caches/ParrotShadowing/audio/`，下次秒开）→ 本机引擎后台预下载音频落地到服务端磁盘并补齐中文（本机 Ollama 翻译模型，逐句落盘持久化）→ 按学习列表「在学 → 我收藏 → 其他」排序预取当前课之后的后续课程字幕与音频（自动回绕、去重）。
+   - 课程目录页新增「学习素材与智能预取」卡片：实时显示本机音频缓存进度、服务端音频落地与中文就绪状态、后续课程预取进度，并提供「立即预取」按钮与三个开关（自动预取当前课 / 预取后续课程 / 预取数量 0～5 门）。
+2. **课程学习列表页「重新生成学习素材」（本地模型 / 远端大模型 + 缓存到本地或服务器）**
+   - 详情页右上角操作区与「逐句精听目录」工具栏均有「重新生成学习素材」入口，弹窗分四步：
+     - **英文字幕引擎**：① 内置算法重切（重拉官方 CC + ASR 词级时间，新分句算法治理碎段）；② 本地 Whisper 模型（本机 faster-whisper 离线识别）；③ 大模型语义断句精修（LLM 只输出词序号区间，服务端映射回真实词级时间戳，语义断句准且不会编造时间轴）。
+     - **处理内容**：英文字幕重切、中文字幕（可强制重翻）、AI 精讲学习卡（释义 / 语法 / 发音 / 技巧；支持指定小节优先或整课范围）。
+     - **模型来源**：本地 Ollama（断句模型默认 `qwen2.5:14b` 等，中文翻译推荐 `hy-mt2:latest`）或远端大模型（默认服务端已配 DeepSeek / OpenAI 兼容接口，也可临时填 Base URL / 模型 / API Key；Key 仅作本次任务参数使用、不写日志、不改全局配置、不入课程数据）。
+     - **缓存位置**：勾选缓存到本地（Mac 磁盘缓存 + 本机引擎立即生效）与缓存到服务器（持久化写入 `course_overrides.json` 覆盖库，重启自动恢复，电视端 `/api/video` 同步受益）；还可额外推送成果到另一台远端服务器，并同时预缓存音频到服务端。
+   - 生成的 AI 精讲学习卡写入课程 `aiLessons` 字段，课程目录页出现「AI 精讲学习卡」横幅，可一键查看释义 / 语法 / 发音 / 技巧详情。
+3. **根治「第一节末尾 0.8 秒分段」与词级时间雪崩**
+   - **根因**：YouTube ASR json3 的多词片段（如 `' I just'`）被旧 `read_asr_words` 整体归一化成粘连词 `'ijust'`；贪心前向对齐一旦跳配到数秒后的同名短词，后续几十词时间整体雪崩；旧句窗又用字幕条显示时间 `cue0/cue1` 硬截断并把重叠句强行压短，却写死 `durMs=max(700,…)`，造成「14 个词挤在 0.84 秒、词时间全部堆在同一毫秒」的假分段。
+   - **算法修复**（`tools/fetch_youtube_corpus.py` 与 `server/subtitle_pipeline.py`）：
+     - 多词 ASR 片段拆成单词并按字符比例分配真实时间；
+     - 用**时间带状单调 Needleman-Wunsch 全局对齐**（索引半带宽 `W=48`）替代贪心游标，未锚定词在锚点间自然插值，严格单调；
+     - 句首句尾只取词级发声时间，脱离 `cue0/cue1` 硬截断；区分「完整短感叹句（如 `Hey, everybody.` 保留独立）」与「非完整悬空碎片（如省略号、连词收尾）」精细合并，杜绝凑时长假分段；首节过短（<3 句且 <12s）与末节过短（<15s 或 <3 句）自动并入相邻节；
+     - `durMs` 恒等于 `endMs - startMs`。
+   - **存量语料定点清洗**（`tools/repair_corpus_timing.py`）：对全库 764 门内置语料筛出 301 门受影响课程重跑，**296 门在线重切成功、5 门离线抛光兜底**；清洗后全库 **`durMs` 不一致 = 0、词挤压扎堆（间隔 <12ms 占比 ≥40%）= 0、句间重叠 = 0**。实测原问题课程 `XOZBrmODt6c` 首节末尾 0.84s / 14 词碎片恢复为 3～4 秒自然完整句，全课 `<1.2s` 且词数 ≥6 的异常句为 **0**。自定义导入课程与用户学习进度不受影响。
+
+- **v1.8.0 构建与实测结论**：
+  - `swift test --disable-sandbox` **81/81 PASS**（新增 `CoursePrefetchPlannerTests` 3 项）；服务端 Python 单测 `python3 -m unittest discover -s server -p 'test_*.py'` **19/19 OK**（含闭区间→全局半开区间无缝覆盖、相邻半开区间不串联合并、单词碎片合并、覆盖库重启恢复、LLM mock 端到端等）。
+  - `./tools/build_app.sh` 构建并二次签名核验 `codesign --verify --deep --strict` 通过，`1.8.0 (17)`，`CFBundleExecutable=ShadowingTalk`，`SERVER_VERSION` 保持 `1.6.0`；DMG 挂载核验含 `ShadowingTalk.app` 与 `Applications -> /Applications` 软链接。
+  - 最终包内二进制 `--selfcheck` **PASS**、`--mode-audit` **60/60 PASS**、`--ui-snapshot` **38 屏 38 个唯一哈希 PASS**（新增 `39_regenerate_material_sheet.png` 弹窗实拍，全部截图见 `docs/screenshots-v1.8/`）。测试日志见 `docs/test-artifacts/*v1.8.0*` 与 `live_llm_regen_v1.8.0.log`。
+  - 实装 `/Applications/ShadowingTalk.app` 实测：内嵌引擎 4 秒就绪（766 门含用户 2 门自定义导入课完整继承，用户 `progress.json` SHA-256 前后完全一致）；服务端预取任务把 B 站课程音频 2.0 MB 落地磁盘并补齐中文 33/33；本地 Ollama `qwen3:8b` + `hy-mt2` 真实重生成跑通「LLM 语义断句 + 中文翻译 + AI 精讲卡」全链路（47 句、`shortBelow1_15s=0`、无单词碎片、`durMs` 不一致 0、精讲卡 8 张），覆盖库重启后自动恢复，测试后已清理恢复预置原版语料。
+  - 产物：`ShadowingTalk-v1.8.0-macOS-arm64.zip` **65,933,936 B**（SHA-256 `38da3cc4108c1146cc203e9c6b12eca028bbdc0f5998b2aaa3dcde8eec31a5c2`）、`ShadowingTalk-v1.8.0-macOS-arm64.dmg` **70,927,402 B**（SHA-256 `0f4aa52f8ec08e6f4335a201e9fee3ef1e35979d4897556bd34d5992c547defc`）。
 
 ## v1.7.0：品牌焕新 ShadowingTalk、全新 App 图标、包名优化与 README/截图全量更新
 
@@ -80,7 +108,7 @@
 
 - **v1.7.0 构建与实测结论**：
   - `swift test --disable-sandbox` **78/78 PASS**；`./tools/build_app.sh` 退出码 **0**，正式包 `codesign --verify --deep --strict` 通过，`1.7.0 (16)`，`CFBundleExecutable=ShadowingTalk`，`SERVER_VERSION` 保持 `1.6.0`。
-  - 最终包内二进制 `--selfcheck` **PASS**、`--mode-audit` **60/60 PASS**、`--ui-snapshot` **37 屏 37 个唯一哈希 PASS**（`docs/screenshots-v1.7/` 37 张全新品牌截图，已目检首页品牌头、侧栏与设置页底部 Logo 卡）。测试日志见 `docs/test-artifacts/*_v1.7.0.log` 与 `sha256_v1.7.0.txt`。
+  - 最终包内二进制 `--selfcheck` **PASS**、`--mode-audit` **60/60 PASS**、`--ui-snapshot` **37 屏 37 个唯一哈希 PASS**（`docs/screenshots-v1.8/` 37 张全新品牌截图，已目检首页品牌头、侧栏与设置页底部 Logo 卡）。测试日志见 `docs/test-artifacts/*_v1.7.0.log` 与 `sha256_v1.7.0.txt`。
   - 产物：`ShadowingTalk-v1.7.0-macOS-arm64.zip` **65,626,397 B**（SHA-256 `178b68dc7289196cd2e1bf868b342c41914d8f14365a6e7f0c985bc5465a37ae`）、`ShadowingTalk-v1.7.0-macOS-arm64.dmg` **70,577,573 B**（SHA-256 `896afed05fdff2dd9beef34a13d53a27a9ccf0663c839d4a2a8832a03ac39360`）。
   - 实装 `/Applications/ShadowingTalk.app` 启动验证：引擎 4 秒就绪、`videosReady=766`、偏好 `ls100` 不变，旧 `ParrotShadowingMac.app` 已备份至废纸篓，DMG 挂载内 `ShadowingTalk.app` 与 `/Applications` 软链接及签名均核验通过。
 

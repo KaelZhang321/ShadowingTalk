@@ -14,7 +14,7 @@
   python3 tools/fetch_youtube_corpus.py --cache /tmp/ytcorpus --out data/youtube_corpus.json
   python3 tools/fetch_youtube_corpus.py --refresh          # 重新下载字幕
 """
-import argparse, json, os, re, subprocess, sys, time, unicodedata
+import argparse, bisect, json, os, re, subprocess, sys, time, unicodedata
 from datetime import datetime, timezone, timedelta
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -224,26 +224,55 @@ def read_human_events(path):
 
 
 def read_asr_words(path):
+    """读取 ASR json3 词流：按空格拆分多词 seg（如 ' I just'），按词长比例分配段内时间并给出 end。
+
+    旧版直接把整段 utf8 送进 normalize_word，会把 ' I just' 粘成 'ijust'，导致后续人工字幕对齐
+    跳配到 3.4 秒后的下一个 'I'，引发全局时间轴雪崩漂移。
+    """
     if not os.path.exists(path):
         return []
     d = load_json(path)
-    out = []
+    raw_items = []  # (t_ms, clean_disp, norm, est_dur_ms)
     for e in d.get("events", []):
         segs = e.get("segs")
         if not segs:
             continue
-        base = int(e.get("tStartMs", 0))
+        base = int(e.get("tStartMs", 0) or 0)
+        # 先收集该事件内非空、非音效的 seg 及其 offset
+        entries = []
         for s in segs:
             raw = (s.get("utf8") or "").strip()
-            if not raw:
+            if not raw or raw.startswith("[") or raw.startswith("("):
                 continue
-            if raw.startswith("[") or raw.startswith("(") or raw == "\n":
+            off = s.get("tOffsetMs")
+            entries.append((None if off is None else base + int(off), raw))
+        for idx, (t_abs, raw) in enumerate(entries):
+            pieces = [p for p in raw.split() if p.strip()]
+            if not pieces:
                 continue
-            nw = normalize_word(raw)
-            if not nw:
-                continue
-            out.append({"w": nw, "t": base + int(s.get("tOffsetMs") or 0)})
-    out.sort(key=lambda x: x["t"])
+            next_t = next((entries[k][0] for k in range(idx + 1, len(entries)) if entries[k][0] is not None), None)
+            st = t_abs if t_abs is not None else (raw_items[-1][3] if raw_items else base)
+            span = (next_t - st) if next_t is not None and next_t > st else max(220, sum(len(p) for p in pieces) * 82)
+            total_chars = sum(max(1, len(p)) for p in pieces)
+            acc = 0
+            for p in pieces:
+                clean = clean_text(p)
+                nw = normalize_word(clean)
+                if nw and any(ch.isalnum() for ch in nw):
+                    share = span * (max(1, len(p)) / total_chars)
+                    pt = int(round(st + span * (acc / total_chars)))
+                    raw_items.append((pt, clean, nw, max(120, min(650, share * 0.88))))
+                acc += max(1, len(p))
+    raw_items.sort(key=lambda x: x[0])
+    out = []
+    for idx, (t, w, nw, dur) in enumerate(raw_items):
+        # 相邻完全同毫秒词拉开最小间隔，避免时间重叠
+        if out and t < out[-1]["t"] + 20:
+            t = out[-1]["t"] + 20
+        end_est = t + int(dur)
+        if idx + 1 < len(raw_items):
+            end_est = min(max(t + 60, end_est), raw_items[idx + 1][0]) if raw_items[idx + 1][0] > t else t + int(dur)
+        out.append({"w": w, "norm": nw, "t": t, "end": end_est})
     return out
 
 
@@ -462,52 +491,140 @@ def cue_tokens(events):
 
 
 def global_align(toks, asr_words):
-    """用 ASR 词级时间戳为整段词流打绝对时间（单调带状贪心 + 插值回退）。
-    相比逐句 align_words 的 5 词窗口，这里是全局单调对齐，避免跨句错配与游标漂移。"""
+    """用 ASR 词级时间戳为整段词流打绝对时间：时间带状单调 Needleman-Wunsch 全局对齐 + 锚点插值。
+
+    旧版贪心只向前搜 14 个 ASR 词，一旦遇到粘连/漏识词，游标会跳到 3 秒后的同形词，导致后续几十个词
+    集体错位并被 cue 窗口硬截断（产生 0.7s/0.84s 假句）。带状 DP 全局求最优单调路径，单点偏差受带内约束，
+    不会发生游标雪崩。
+    """
+    n = len(toks)
     if not asr_words:
-        return [t["t_est"] for t in toks]
-    anchors = [None] * len(toks)
-    j = 0
-    for i, tk in enumerate(toks):
-        if not tk["norm"]:
+        return [int(t["t_est"]) for t in toks]
+    m = len(asr_words)
+    at = [int(w["t"]) for w in asr_words]
+    anorms = [(w.get("norm") or normalize_word(w.get("w", ""))) for w in asr_words]
+    W = 48  # 索引半带宽（约 20 秒语音范围）
+
+    # 第 i 行允许的 j（已消费的前 j 个 ASR 词）范围
+    los, his = [], []
+    for i in range(n + 1):
+        te = toks[min(i, n - 1)]["t_est"] if n else 0
+        jm = bisect.bisect_left(at, te)
+        los.append(max(0, jm - W))
+        his.append(min(m, jm + W))
+
+    prev = {j: -0.20 * j for j in range(los[0], his[0] + 1)}
+    back_rows = []
+    for i in range(1, n + 1):
+        lo_i, hi_i = los[i], his[i]
+        tok_norm = toks[i - 1].get("norm") or ""
+        te = toks[i - 1]["t_est"]
+        cur, back = {}, {}
+        for j in range(lo_i, hi_i + 1):
+            best_v, best_mv = -1e18, None
+            # 1) 跳过当前字幕词：来自状态 (i-1, j)
+            if j in prev:
+                v = prev[j] - 1.10
+                if v > best_v:
+                    best_v, best_mv = v, ("tok", j)
+            # 2) 跳过 ASR 多余词（uh/um 等）：来自状态 (i, j-1)
+            if j > 0 and (j - 1) in cur:
+                v = cur[j - 1] - 0.20
+                if v > best_v:
+                    best_v, best_mv = v, ("asr", j - 1)
+            # 3) 词配对：来自状态 (i-1, j-1)，匹配词 j-1
+            if 0 < j <= m and (j - 1) in prev:
+                diff_t = abs(at[j - 1] - te)
+                if diff_t <= 7000 and tok_norm and anorms[j - 1]:
+                    an = anorms[j - 1]
+                    if an == tok_norm:
+                        sim = 2.2
+                    elif len(tok_norm) >= 4 and edit_le1(an, tok_norm):
+                        sim = 1.45
+                    elif len(tok_norm) >= 5 and (an.startswith(tok_norm[:4]) or tok_norm.startswith(an[:4])):
+                        sim = 1.0
+                    else:
+                        sim = -2.0
+                    if sim > 0:
+                        v = prev[j - 1] + sim - diff_t / 3600.0
+                        if v > best_v:
+                            best_v, best_mv = v, ("match", j - 1)
+            if best_mv is not None:
+                cur[j] = best_v
+                back[j] = best_mv
+        prev = cur
+        back_rows.append(back)
+        if not prev:
+            prev = {lo_i: -1000.0 * i}
+            back_rows[-1] = {lo_i: ("tok", max(0, lo_i))}
+
+    # 终态选择：综合对齐分数与最后一个 ASR 锚点时间偏差
+    def end_key(kv):
+        j, sc = kv
+        t_end = at[j - 1] if j > 0 else 0
+        return sc - abs(t_end - toks[-1]["t_est"]) / 4000.0
+
+    j = max(prev.items(), key=end_key)[0]
+    i = n
+    anchors = {}
+    while i > 0 or j > 0:
+        if i == 0:
+            j -= 1
             continue
-        best, best_score = None, 1e9
-        for k in range(j, min(len(asr_words), j + 14)):
-            aw = asr_words[k]["w"]
-            if aw == tk["norm"]:
-                sc = 0.0
-            elif len(tk["norm"]) >= 4 and edit_le1(aw, tk["norm"]):
-                sc = 0.6
-            elif len(tk["norm"]) >= 5 and aw.startswith(tk["norm"][:4]):
-                sc = 0.9
+        back = back_rows[i - 1]
+        mv = back.get(j)
+        if mv is None:
+            # 极端情况下取该行最接近的合法状态，保证回退不中断
+            if back:
+                near_j = min(back.keys(), key=lambda x: abs(x - j))
+                mv = back[near_j]
             else:
+                i -= 1
                 continue
-            sc += abs(asr_words[k]["t"] - tk["t_est"]) / 6000.0 + (k - j) * 0.06
-            if sc < best_score:
-                best_score, best = sc, k
-        if best is not None and best_score < 2.2:
-            anchors[i] = asr_words[best]["t"]
-            j = best + 1
-    out = [None] * len(toks)
-    idxs = [i for i, a in enumerate(anchors) if a is not None]
+        kind, pj = mv
+        if kind == "match":
+            anchors[i - 1] = at[j - 1]
+            i -= 1
+            j = pj
+        elif kind == "tok":
+            i -= 1
+            j = pj
+        else:  # asr skip：i 不变，j 回退一步
+            j = pj
+
+    out = [None] * n
+    idxs = sorted(anchors.keys())
     if idxs:
-        for i in range(idxs[0]):
-            out[i] = anchors[idxs[0]] - (idxs[0] - i) * 110
-        for i in range(idxs[-1] + 1, len(toks)):
-            out[i] = anchors[idxs[-1]] + (i - idxs[-1]) * 110
+        for k in range(0, idxs[0]):
+            out[k] = anchors[idxs[0]] - (idxs[0] - k) * 105
+        out[idxs[-1]] = anchors[idxs[-1]]
+        for k in range(idxs[-1] + 1, n):
+            out[k] = anchors[idxs[-1]] + (k - idxs[-1]) * 105
         for a, b in zip(idxs, idxs[1:]):
             out[a] = anchors[a]
-            for i in range(a + 1, b):
-                out[i] = anchors[a] + (anchors[b] - anchors[a]) * ((i - a) / (b - a))
-        out[idxs[-1]] = anchors[idxs[-1]]
-    for i, tk in enumerate(toks):
-        if out[i] is None:
-            out[i] = tk["t_est"]
-        out[i] = int(max(tk["cue0"] - 1500, min(tk["cue1"] + 1500, out[i])))
-    for i in range(1, len(out)):
-        if out[i] <= out[i - 1]:
-            out[i] = out[i - 1] + 60
+            span_t = anchors[b] - anchors[a]
+            for k in range(a + 1, b):
+                out[k] = anchors[a] + span_t * ((k - a) / (b - a))
+    for k in range(n):
+        if out[k] is None:
+            out[k] = toks[k]["t_est"]
+        out[k] = int(round(out[k]))
+    # 严格单调（相邻至少 30ms 间隔），不按 cue 时间硬截断（避免词被压成同一时刻）
+    for k in range(1, n):
+        if out[k] < out[k - 1] + 30:
+            out[k] = out[k - 1] + 30
     return out
+
+
+def est_token_end(toks, times, i):
+    """估算词结束绝对毫秒：结合下一词起点与本词字符数发声时长，限制在 130–650ms。"""
+    t = times[i]
+    nxt = times[i + 1] if i + 1 < len(times) else t + 400
+    wlen = max(1, len(toks[i].get("norm") or toks[i]["w"]))
+    dur = max(130, min(650, wlen * 78 + 40))
+    if nxt - t >= 90:
+        return min(nxt, t + dur)
+    return t + dur
 
 
 # 无标点字幕（部分人工 CC 也是 ASR 风格）只能靠「停顿 + 句首线索」恢复句界
@@ -552,11 +669,80 @@ def boundary_cost(toks, times, i, weak_ok=False):
     return 14.0
 
 
+DANGLING_END_WORDS = {
+    "and", "or", "but", "so", "to", "the", "a", "an", "of", "in", "on", "at", "for", "with",
+    "by", "that", "which", "who", "because", "if", "when", "while", "as", "than", "like",
+}
+
+
+def _piece_bounds(a, b, toks, times):
+    s = max(0, times[a] - SEG_LEAD_MS)
+    e = est_token_end(toks, times, b - 1) + SEG_TAIL_MS
+    return s, max(e, s + 500)
+
+
+def _piece_is_tiny(a, b, toks, times):
+    s, e = _piece_bounds(a, b, toks, times)
+    dur = e - s
+    wc = sum(1 for k in range(a, b) if toks[k].get("norm"))
+    kind = sentence_end_kind(toks[b - 1]["w"])
+    if dur < 900:
+        return True
+    if kind != "sentence" and (dur < 1650 or (wc <= 5 and dur < 2200)):
+        return True
+    if kind == "ellipsis" and wc <= 8 and dur < 3800:
+        return True
+    last_w = normalize_word(toks[b - 1]["w"])
+    if last_w in DANGLING_END_WORDS and wc <= 10 and dur < 3800:
+        return True
+    return False
+
+
+def merge_tiny_pieces(pieces, toks, times):
+    """把过短片段（<1.15s、<=3 词且 <1.75s、省略号悬空尾巴、连词悬空小尾巴）并入相邻片段。
+
+    优先并入前句（保留自然句序与句末语气），合并后词数 <=34 且总跨度 <=22s；前句放不下则并入后句。
+    绝不通过硬压句尾时间制造 0.7s/0.8s 碎段。
+    """
+    work = list(pieces)
+    for _ in range(4):
+        changed = False
+        out = []
+        i = 0
+        while i < len(work):
+            a, b = work[i]
+            if _piece_is_tiny(a, b, toks, times):
+                # 优先并入前面已有片段
+                if out:
+                    pa, pb = out[-1]
+                    cs, ce = _piece_bounds(pa, b, toks, times)
+                    wc = sum(1 for k in range(pa, b) if toks[k].get("norm"))
+                    if wc <= SEG_MAX_WORDS and (ce - cs) <= SEG_MAX_MS:
+                        out[-1] = (pa, b)
+                        changed = True
+                        i += 1
+                        continue
+                # 其次并入后一待处理片段
+                if i + 1 < len(work):
+                    na, nb = work[i + 1]
+                    cs, ce = _piece_bounds(a, nb, toks, times)
+                    wc = sum(1 for k in range(a, nb) if toks[k].get("norm"))
+                    if wc <= SEG_MAX_WORDS and (ce - cs) <= SEG_MAX_MS:
+                        work[i + 1] = (a, nb)
+                        changed = True
+                        i += 1
+                        continue
+            out.append((a, b))
+            i += 1
+        work = out
+        if not changed:
+            break
+    return work
+
+
 def dp_segment(toks, times):
-    """最短路径最优分句：硬约束 3–30 词 / 0.7–20s，软约束整句边界与长度偏离。O(n·30)。"""
+    """最短路径最优分句：3–34 词 / <=22s，整句标点优先；过短片段随后由 merge_tiny_pieces 合并。"""
     n = len(toks)
-    # 兜底停顿分句实测会把无标点 ASR 风格字幕切碎、拉低整句率（A/B：76.9% → 70.5%），
-    # 因此默认关闭：整句优先一律交给 SBD 标点，超长才由 DP 在逗号/词界软切。
     weak_ok = False
     INF = 1e18
     dp = [INF] * (n + 1)
@@ -564,13 +750,15 @@ def dp_segment(toks, times):
     dp[n] = 0.0
     for i in range(n - 1, -1, -1):
         best, bj = INF, -1
-        for j in range(i + SEG_MIN_WORDS, min(n, i + SEG_MAX_WORDS) + 1):
-            dur = (times[j - 1] + 240) - (times[i] - SEG_LEAD_MS)
-            if dur > SEG_MAX_MS:
+        for j in range(i + 2, min(n, i + SEG_MAX_WORDS) + 1):
+            s = max(0, times[i] - SEG_LEAD_MS)
+            e = est_token_end(toks, times, j - 1) + SEG_TAIL_MS
+            dur = e - s
+            if dur > SEG_MAX_MS and j - i >= 4:
                 break
-            if dur < SEG_MIN_MS:
-                continue
             c = boundary_cost(toks, times, j - 1, weak_ok)
+            if dur < 1150:
+                c += 6.0  # 短片段软惩罚，引导与邻句合并而非硬压时长
             if j == n:
                 c = min(c, 0.0)
             c += abs((j - i) - SEG_TARGET_WORDS) * 0.12
@@ -578,54 +766,75 @@ def dp_segment(toks, times):
             if v < best:
                 best, bj = v, j
         if bj < 0:
-            bj, best = min(n, i + SEG_MIN_WORDS), 0.0
+            bj = min(n, i + 6)
         dp[i], nxt[i] = best, bj
     segs, i = [], 0
     while i < n:
-        j = nxt[i]
+        j = nxt[i] if nxt[i] > i else min(n, i + 6)
         segs.append((i, j))
         i = j
-    return segs
+    return merge_tiny_pieces(segs, toks, times)
 
 
 def segment_sentences(events, asr_words=None):
-    """v1.4 主入口：cue 合并 → SBD 句界 → ASR 词级校准 → DP 整句分句 → 边界留白校准。
-    返回 [{text,startMs,endMs,durMs,words,_boundary}]，words 已是相对句首的词级时间。"""
+    """主入口：cue 词流 → 带状 DP ASR 词级校准 → SBD+DP 整句分句 → 碎段合并 → 自然声学句窗。
+
+    保证：
+    1) 句首句尾均来自词级时间轴（不再受字幕显示条 cue0/cue1 硬截断）；
+    2) durMs 恒等于 endMs - startMs，绝不篡改上一句 endMs 来腾位置；
+    3) 合并超短碎段，句内词相对时间分布自然、不扎堆在同一毫秒。
+    """
     toks = cue_tokens(events)
     if not toks:
         return []
     times = global_align(toks, asr_words or [])
     segs = dp_segment(toks, times)
-    out = []
+    # 先过滤无实词空段（不丢有效内容），再对过滤后可能新出现的相邻超短段做一次合并
+    valid_segs = []
     for a, b in segs:
-        text = re.sub(r"\s+([.,!?;:])", r"\1", " ".join(t["w"] for t in toks[a:b])).strip()
-        if len([t for t in toks[a:b] if t["norm"]]) < 3 or len(normalize_word(text)) < 8:
+        txt = re.sub(r"\s+([.,!?;:])", r"\1", " ".join(t["w"] for t in toks[a:b])).strip()
+        if len([t for t in toks[a:b] if t.get("norm")]) < 1:
             continue
-        start = times[a] - SEG_LEAD_MS
-        wdur = min(500, max(90, times[b] - times[b - 1])) if b < len(toks) else 240
-        end = times[b - 1] + wdur + SEG_TAIL_MS
-        start = max(0, toks[a]["cue0"] - 200, start)
-        end = min(toks[b - 1]["cue1"] + 700, max(end, start + SEG_MIN_MS))
-        if out:
-            # 前一句末词至少留 180ms 尾音，避免「消除重叠」把上一句尾音吞掉
-            if out[-1]["words"]:
-                need = out[-1]["startMs"] + out[-1]["words"][-1]["t"] + 180
-                if out[-1]["endMs"] < need:
-                    out[-1]["endMs"] = need
-                    out[-1]["durMs"] = need - out[-1]["startMs"]
-            start = max(start, out[-1]["endMs"])
-            if end <= start:
-                end = start + SEG_MIN_MS
-            out[-1]["endMs"] = min(out[-1]["endMs"], start)
-            out[-1]["durMs"] = max(SEG_MIN_MS, out[-1]["endMs"] - out[-1]["startMs"])
-        words = [{"w": toks[k]["w"], "t": max(0, int(times[k] - start))} for k in range(a, b)]
-        prev = 0
-        for w in words:
-            w["t"] = max(prev, min(int(end - start) - 40, w["t"]))
-            prev = w["t"]
+        valid_segs.append((a, b))
+    valid_segs = merge_tiny_pieces(valid_segs, toks, times)
+
+    raws = [_piece_bounds(a, b, toks, times) for a, b in valid_segs]
+    out = []
+    for idx, (a, b) in enumerate(valid_segs):
+        text = re.sub(r"\s+([.,!?;:])", r"\1", " ".join(t["w"] for t in toks[a:b])).strip()
+        if not text:
+            continue
+        if text[0].isalpha():
+            text = text[0].upper() + text[1:]
+        rs, re_end = raws[idx]
+        start, end = int(rs), int(re_end)
+        # 若自然窗口短于 750ms（极个别连读短句），优先向句间静音延展，而不是截断邻句
+        if end - start < 750:
+            limit = (times[b] - 50) if b < len(times) else end + 400
+            end = min(max(start + 750, end), max(start + 600, limit))
+        if out and start < out[-1]["endMs"]:
+            # 相邻发声几乎无缝衔接时，以两句词间隙中点作声学分界
+            prev_end_tok = est_token_end(toks, times, max(a - 1, 0))
+            mid = (prev_end_tok + times[a]) // 2
+            boundary = max(out[-1]["startMs"] + 550, min(start + 100, mid))
+            out[-1]["endMs"] = boundary
+            out[-1]["durMs"] = out[-1]["endMs"] - out[-1]["startMs"]
+            start = max(boundary, min(start, out[-1]["endMs"]))
+            if end <= start + 300:
+                end = start + 550
+        if end <= start + 200:
+            end = start + 650
+        dur_ms = end - start
+        words = []
+        prev_rel = 0
+        for k in range(a, b):
+            rel = max(0, min(dur_ms - 30, int(times[k] - start)))
+            rel = max(prev_rel, rel)
+            prev_rel = rel
+            words.append({"w": toks[k]["w"], "t": rel})
         out.append({
             "text": text, "startMs": int(start), "endMs": int(end),
-            "durMs": int(end - start), "words": words,
+            "durMs": int(dur_ms), "words": words,
             "_boundary": sentence_end_kind(toks[b - 1]["w"]),
         })
     return out
@@ -887,12 +1096,18 @@ def build_video(vid, meta, human_events, asr_words, max_preview_sections=10000):
         cur.append(s)
     if cur:
         sections.append(cur)
-    # 合并过短结尾（< 15 秒且少于 3 句）
+    # 合并超短首节（如首节仅 1–2 句且不足 12 秒）与过短末节，避免目录出现 1.9s 的单句 P1 或碎尾节
     if len(sections) >= 2:
+        first = sections[0]
+        if len(first) < 3 and (first[-1]["endMs"] - first[0]["startMs"]) < 12000:
+            sections[1] = sections.pop(0) + sections[1]
+    while len(sections) >= 2:
         last = sections[-1]
         if (last[-1]["endMs"] - last[0]["startMs"]) < 15000 or len(last) < 3:
             tail = sections.pop()
             sections[-1] = sections[-1] + tail
+        else:
+            break
 
     sec_out = []
     prev_diff = None
@@ -915,7 +1130,7 @@ def build_video(vid, meta, human_events, asr_words, max_preview_sections=10000):
             "changes": sorted({c["type"] for x in sec for c in x["changes"]}),
             "sentences": [
                 {"text": x["text"], "startMs": x["startMs"], "endMs": x["endMs"], "durMs": x["durMs"],
-                 "words": x["words"], "changes": x["changes"], "chunks": x["chunks"]}
+                 "words": x["words"], "changes": x["changes"], "chunks": x["chunks"], "zh": x.get("zh") or ""}
                 for x in sec
             ],
         })

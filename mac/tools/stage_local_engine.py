@@ -123,7 +123,7 @@ with open(os.path.join(OUT, 'bin/yt-dlp'), 'w', encoding='utf-8') as f:
 os.chmod(os.path.join(OUT, 'bin/yt-dlp'), 0o755)
 
 for fn in ('app.py', 'local_import.py', 'bili_seed.py', 'subtitle_pipeline.py', 'yt_subtitles.py',
-           'whisper_local.py', 'whisper_worker.py', 'soe_client.py', 'zh_translate.py'):
+           'whisper_local.py', 'whisper_worker.py', 'soe_client.py', 'zh_translate.py', 'material_studio.py'):
     shutil.copy2(os.path.join(REPO_ROOT, 'server', fn), os.path.join(OUT, fn))
 shutil.copy2(os.path.join(REPO_ROOT, 'tools/fetch_youtube_corpus.py'),
              os.path.join(OUT, 'tools/fetch_youtube_corpus.py'))

@@ -33,6 +33,7 @@ TV_ROOT = os.path.dirname(HERE)
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 import bili_seed
+import material_studio
 for _cand_fpy in (os.path.join(HERE, 'tools', 'fetch_youtube_corpus.py'),
                   os.path.join(HERE, 'fetch_youtube_corpus.py'),
                   os.path.join(TV_ROOT, 'tools', 'fetch_youtube_corpus.py')):
@@ -269,6 +270,7 @@ def load_prebuilt_corpus():
         STATE['ready'].set()
         if LOCAL_MAC:
             load_local_custom_courses()
+        material_studio.load_course_overrides(sys.modules[__name__])
         log('预装配语料已加载：%d / %d（免字幕缓存，音频按需在线解析）' % (len(videos), len(VIDEO_IDS)))
         return True
     except Exception as e:  # noqa
@@ -544,6 +546,7 @@ def warm_up(cache_dir):
     finally:
         STATE['building'] = False
         STATE['ready'].set()
+        material_studio.load_course_overrides(sys.modules[__name__])
         log('在线语料就绪：%d / %d' % (len(STATE['videos']), len(VIDEO_IDS)))
 
 
@@ -1263,6 +1266,24 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     zh_translate.apply_cached_zh(v, LOCAL_DATA_DIR)
                     self._send(200, {'ok': True, 'progress': zh_translate.course_zh_progress(v)})
+            elif path == '/api/material/models':
+                self._send(200, material_studio.models_catalog(sys.modules[__name__]))
+            elif path == '/api/material/status':
+                q = urllib.parse.parse_qs(u.query or '')
+                jid = (q.get('id') or [''])[0]
+                j = material_studio.get_job(jid)
+                if not j:
+                    code = 404; self._send(404, {'ok': False, 'detail': 'unknown job'})
+                else:
+                    self._send(200, {'ok': True, 'job': j})
+            elif path == '/api/material/course_cache_status':
+                q = urllib.parse.parse_qs(u.query or '')
+                vid = (q.get('id') or [''])[0]
+                st = material_studio.course_cache_status(sys.modules[__name__], vid)
+                if not st:
+                    code = 404; self._send(404, {'ok': False, 'detail': 'unknown video'})
+                else:
+                    self._send(200, st)
             elif path == '/api/catalog':
                 if not STATE['ready'].is_set():
                     STATE['ready'].wait(timeout=120)
@@ -1380,7 +1401,32 @@ class Handler(BaseHTTPRequestHandler):
         path = u.path.rstrip('/') or '/'
         code = 200
         try:
-            if path.startswith('/api/custom/') or path.startswith('/api/local/'):
+            if path.startswith('/api/material/'):
+                app_mod = sys.modules[__name__]
+                try:
+                    if path == '/api/material/regenerate':
+                        body = self._read_json(limit=262144)
+                        if not isinstance(body, dict):
+                            code = 400; self._send(400, {'ok': False, 'detail': '请求体需为 JSON 对象'})
+                        else:
+                            jid = material_studio.start_regenerate(app_mod, body)
+                            self._send(200, {'ok': True, 'jobId': jid})
+                    elif path == '/api/material/prefetch':
+                        body = self._read_json(limit=32768) or {}
+                        jid = material_studio.start_prefetch(app_mod, body)
+                        self._send(200, {'ok': True, 'jobId': jid})
+                    elif path == '/api/material/save_override':
+                        body = self._read_json(limit=40_000_000) or {}
+                        v_in = body.get('video') or body.get('course')
+                        clean = material_studio.save_course_override(app_mod, v_in)
+                        self._send(200, {'ok': True, 'videoId': clean['id'],
+                                         'totalSentences': clean['totalSentences'],
+                                         'totalSections': clean['totalSections']})
+                    else:
+                        code = 404; self._send(404, {'ok': False, 'error': 'not found'})
+                except ValueError as e:
+                    code = 400; self._send(400, {'ok': False, 'detail': str(e)[:260]})
+            elif path.startswith('/api/custom/') or path.startswith('/api/local/'):
                 if not LOCAL_MAC:
                     code = 403; self._send(403, {'ok': False, 'detail': '仅 Mac 本机独立引擎开放此接口'})
                 elif path == '/api/custom/import':

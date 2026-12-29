@@ -363,3 +363,58 @@ private struct ImportStatusEnvelope: Decodable {
 enum AppDefaults {
     static let defaultBase = "http://152.136.109.23:8765"
 }
+
+// MARK: - v1.8.0 学习素材工作室与智能预取接口
+
+extension APIClient {
+    func fetchMaterialModels(_ base: String) async throws -> MaterialModelsInfo {
+        let (code, data, obj) = try await getLocalJSON(base, path: "/api/material/models", timeout: 20)
+        return try decodeOrThrow(MaterialModelsInfo.self, code: code, data: data, obj: obj)
+    }
+
+    func startMaterialRegenerate(_ base: String, body: [String: Any]) async throws -> String {
+        let (code, _, obj) = try await postJSONObject(base, path: "/api/material/regenerate",
+                                                      body: body, timeout: 30)
+        if code == 200, let jid = obj["jobId"] as? String, !jid.isEmpty { return jid }
+        throw APIError.http(code, (obj["detail"] as? String) ?? (obj["error"] as? String) ?? "重生成任务启动失败")
+    }
+
+    func fetchMaterialJob(_ base: String, jobId: String) async throws -> MaterialJob {
+        let enc = jobId.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? jobId
+        let (code, data, obj) = try await getLocalJSON(base, path: "/api/material/status?id=\(enc)", timeout: 30)
+        struct Env: Decodable { var job: MaterialJob }
+        let env: Env = try decodeOrThrow(Env.self, code: code, data: data, obj: obj)
+        return env.job
+    }
+
+    func startServerPrefetch(_ base: String, videoId: String, downloadAudio: Bool = true, zh: Bool = true) async throws -> String {
+        let (code, _, obj) = try await postJSONObject(base, path: "/api/material/prefetch",
+                                                      body: ["id": videoId, "downloadAudio": downloadAudio, "zh": zh],
+                                                      timeout: 20)
+        if code == 200, let jid = obj["jobId"] as? String, !jid.isEmpty { return jid }
+        throw APIError.http(code, (obj["detail"] as? String) ?? "服务端预取启动失败")
+    }
+
+    func fetchCourseCacheStatus(_ base: String, videoId: String) async throws -> CourseCacheStatus {
+        let enc = videoId.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? videoId
+        let (code, data, obj) = try await getLocalJSON(base, path: "/api/material/course_cache_status?id=\(enc)", timeout: 15)
+        return try decodeOrThrow(CourseCacheStatus.self, code: code, data: data, obj: obj)
+    }
+
+    func saveVideoDiskCache(_ v: Video) {
+        guard let baseDir = try? FileManager.default.url(for: .cachesDirectory, in: .userDomainMask,
+                                                         appropriateFor: nil, create: true) else { return }
+        let cacheDir = baseDir.appendingPathComponent("ParrotShadowing/videos", isDirectory: true)
+        try? FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+        if let out = try? JSONEncoder().encode(v) {
+            try? out.write(to: cacheDir.appendingPathComponent("\(v.id).json"), options: .atomic)
+        }
+    }
+
+    func fetchAILessons(_ base: String, videoId: String) async throws -> [AILessonCard] {
+        let (code, _, obj) = try await getLocalJSON(base, path: "/api/video/\(videoId)", timeout: 30)
+        guard (200..<300).contains(code), let arr = obj["aiLessons"] as? [[String: Any]] else { return [] }
+        guard let data = try? JSONSerialization.data(withJSONObject: arr) else { return [] }
+        return (try? JSONDecoder().decode([AILessonCard].self, from: data)) ?? []
+    }
+}

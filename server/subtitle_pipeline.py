@@ -409,33 +409,57 @@ def segment_tokens(toks, F):
             pieces.append((pos, min(b, end_idx)))
             pos = end_idx
 
-    # 合并极小碎片（<=2 词 且 不是独立短感叹句）到相邻块，前提是合并后不太长
-    merged = []
-    i = 0
-    while i < len(pieces):
-        a, b = pieces[i]
+    # 合并超短碎片（<1.15s、<=3 词且 <1.75s、省略号悬空尾巴、连词收尾短尾巴）到相邻块
+    dangling = {'and', 'or', 'but', 'so', 'to', 'the', 'a', 'an', 'of', 'in', 'on', 'at', 'for', 'with',
+                'by', 'that', 'which', 'who', 'because', 'if', 'when', 'while', 'as', 'than', 'like'}
+
+    def _is_tiny(a, b):
         wc = sum(1 for k in range(a, b) if toks[k]['norm'])
+        s = max(0, toks[a]['t'] - 140)
+        e = _est_word_end(toks, b - 1) + 180
+        dur = max(0, e - s)
         kind_end = F.sentence_end_kind(toks[b - 1]['w'])
-        if wc <= 2 and kind_end != 'sentence':
-            if merged:
-                pa, pb = merged[-1]
-                comb_wc = sum(1 for k in range(pa, b) if toks[k]['norm'])
-                comb_dur = _est_word_end(toks, b - 1) - toks[pa]['t']
-                if comb_wc <= 26 and comb_dur <= 12000:
-                    merged[-1] = (pa, b)
-                    i += 1
-                    continue
-            if i + 1 < len(pieces):
-                na, nb = pieces[i + 1]
-                comb_wc = sum(1 for k in range(a, nb) if toks[k]['norm'])
-                comb_dur = _est_word_end(toks, nb - 1) - toks[a]['t']
-                if comb_wc <= 26 and comb_dur <= 12000:
-                    pieces[i + 1] = (a, nb)
-                    i += 1
-                    continue
-        merged.append((a, b))
-        i += 1
-    return merged
+        if dur < 900:
+            return True
+        if kind_end != 'sentence' and (dur < 1650 or (wc <= 5 and dur < 2200)):
+            return True
+        last_norm = toks[b - 1].get('norm') or ''
+        if last_norm in dangling and wc <= 10 and dur < 3800:
+            return True
+        return False
+
+    work = list(pieces)
+    for _ in range(4):
+        changed = False
+        merged = []
+        i = 0
+        while i < len(work):
+            a, b = work[i]
+            if _is_tiny(a, b):
+                if merged:
+                    pa, pb = merged[-1]
+                    comb_wc = sum(1 for k in range(pa, b) if toks[k]['norm'])
+                    comb_dur = _est_word_end(toks, b - 1) - toks[pa]['t']
+                    if comb_wc <= 32 and comb_dur <= 22000:
+                        merged[-1] = (pa, b)
+                        changed = True
+                        i += 1
+                        continue
+                if i + 1 < len(work):
+                    na, nb = work[i + 1]
+                    comb_wc = sum(1 for k in range(a, nb) if toks[k]['norm'])
+                    comb_dur = _est_word_end(toks, nb - 1) - toks[a]['t']
+                    if comb_wc <= 32 and comb_dur <= 22000:
+                        work[i + 1] = (a, nb)
+                        changed = True
+                        i += 1
+                        continue
+            merged.append((a, b))
+            i += 1
+        work = merged
+        if not changed:
+            break
+    return work
 
 
 def build_sentences(human_events, asr_words=None, F=None):
@@ -507,26 +531,31 @@ def build_sentences(human_events, asr_words=None, F=None):
         last_t = toks[b - 1]['t']
         last_end_est = max(last_t + 120, _est_word_end(toks, b - 1))
 
-        start = max(0, first_t - 170, toks[a]['cue0'] - 240)
-        if prev_end_ms:
-            start = max(start, prev_end_ms)
+        # 句首以 ASR/插值后的首词时间为准，不再被晚出现的 CC 字幕条 cue0 强行推后
+        start = max(0, first_t - 170)
 
         # 尾界：本句最后一个词的结束 + 180ms 尾音，硬约束不越过下一个词起点 - 40ms
         end = last_end_est + 180
         if b < len(toks):
             end = min(end, toks[b]['t'] - 40)
-        # 也不无限拖入长静音（最多不超过本句 cue 展示结束 + 900ms）
-        end = min(end, toks[b - 1]['cue1'] + 900)
-        min_end = start + max(320, min(650, (b - a) * 160))
+        # 不无限拖入长静音（最多不超过末词估算结束 + 650ms）；绝不因 cue1 早于词发声而截断尾音
+        end = min(end, last_end_est + 650)
+        min_dur = 750 if (b - a) <= 4 else 1100
+        min_end = start + min_dur
         if end < min_end:
-            end = min_end
-            # 即使兜底也要保证不覆盖下一句话的首词发声
-            if b < len(toks):
-                hard_cap = toks[b]['t'] - 20
-                if hard_cap > start + 160:
-                    end = min(end, hard_cap)
-        if end <= start + 150:
-            end = start + 200
+            limit = (toks[b]['t'] - 40) if b < len(toks) else (min_end + 400)
+            end = min(max(min_end, end), max(start + 550, limit))
+        if out and start < out[-1]['endMs']:
+            # 与前一句发声窗口重叠时，取两句词间隙中点作为分界，避免把任一句压成 0.x 秒
+            prev_w_end = toks[a - 1]['t'] + max(120, min(500, len(toks[a - 1]['norm']) * 75)) if a > 0 else prev_end_ms
+            boundary = max(out[-1]['startMs'] + 550, (prev_w_end + first_t) // 2)
+            out[-1]['endMs'] = int(boundary)
+            out[-1]['durMs'] = int(boundary) - int(out[-1]['startMs'])
+            start = max(int(boundary), min(start, int(boundary)))
+            if end <= start + 250:
+                end = start + 600
+        if end <= start + 200:
+            end = start + 650
 
         words = []
         prev_wt = 0
@@ -577,9 +606,17 @@ def assemble_video(F, vid, meta, sentences, max_preview_sections=10000, captions
         cur.append(s)
     if cur:
         sections.append(cur)
-    if len(sections) >= 2 and len(sections[-1]) < 3:
-        tail = sections.pop()
-        sections[-1] = sections[-1] + tail
+    if len(sections) >= 2:
+        first = sections[0]
+        if len(first) < 3 and (first[-1]['endMs'] - first[0]['startMs']) < 12000:
+            sections[1] = sections.pop(0) + sections[1]
+    while len(sections) >= 2:
+        last = sections[-1]
+        if (last[-1]['endMs'] - last[0]['startMs']) < 15000 or len(last) < 3:
+            tail = sections.pop()
+            sections[-1] = sections[-1] + tail
+        else:
+            break
 
     sec_out = []
     prev_diff = None
@@ -656,3 +693,219 @@ def flat_sentences(v):
         for s in (sec.get('sentences') or []):
             out.append(s)
     return out
+
+
+def _word_squish_ratio(s):
+    ts = [w.get('t', 0) for w in (s.get('words') or [])]
+    if len(ts) < 6:
+        return 0.0
+    same = sum(1 for a, b in zip(ts, ts[1:]) if b - a < 12)
+    return same / max(1, len(ts) - 1)
+
+
+def _sentence_is_broken(s):
+    dur = int(s.get('endMs', 0)) - int(s.get('startMs', 0))
+    wc = len(s.get('words') or []) or len((s.get('text') or '').split())
+    if dur <= 0 or abs(int(s.get('durMs') or 0) - dur) > 5:
+        return True
+    if wc >= 5 and dur < max(950, int(wc * 195)):
+        return True
+    if _word_squish_ratio(s) >= 0.40:
+        return True
+    return False
+
+
+def _natural_speech_ms(s):
+    words = s.get('words') or []
+    if words:
+        est = sum(max(170, min(520, len(w.get('w') or '') * 72 + 45)) for w in words)
+        return max(850, min(18000, int(est)))
+    txt = s.get('text') or ''
+    wc = max(1, len(txt.split()))
+    return max(850, min(18000, int(wc * 360)))
+
+
+def _respace_words(s, F):
+    start, end = int(s['startMs']), int(s['endMs'])
+    dur = max(300, end - start)
+    text_words = (s.get('text') or '').split()
+    chars = [max(1, len(re.sub(r'[^A-Za-z0-9]', '', w))) for w in text_words]
+    tot = sum(chars) or 1
+    acc = 0
+    lead = min(130, int(dur * 0.06))
+    usable = max(120, dur - lead - 160)
+    new_words = []
+    for w, c in zip(text_words, chars):
+        rel = int(round(lead + usable * (acc / tot)))
+        new_words.append({'w': w, 't': max(0, min(dur - 30, rel))})
+        acc += c
+    s['words'] = new_words
+    s['changes'] = F.detect_changes(s['words'])
+    s['chunks'] = F.extract_chunks(s['text'])
+
+
+def polish_course_timings(v, F):
+    """离线智能修复课程时间轴（无需重拉字幕）：
+
+    - 把受挤压/扎堆/假 durMs 的连续异常句段，在前后正常句锚点之间的真实时间间隔内按自然发声时长比例分配；
+    - 合并 <0.85s 的短碎片与非完整句悬空碎片（完整短感叹句如 Hey, everybody. 保留）；
+    - 合并超短首节与超短末节，并保证 durMs == endMs - startMs、句子严格不重叠、词时间单调自然。
+    返回 (修复后的课程 dict 原地更新, 修复句数)。
+    """
+    sec_lists = []
+    seen = set()
+    for sec in (v.get('sections') or []):
+        uniq = [s for s in (sec.get('sentences') or []) if id(s) not in seen]
+        seen.update(id(s) for s in uniq)
+        sec_lists.append(uniq)
+    flat = [s for lst in sec_lists for s in lst]
+    if not flat:
+        return v, 0
+    flat.sort(key=lambda x: int(x.get('startMs') or 0))
+    for sec, uniq in zip((v.get('sections') or []), sec_lists):
+        sec['sentences'] = [s for s in flat if id(s) in {id(x) for x in uniq}]
+
+    broken_flags = [_sentence_is_broken(s) for s in flat]
+    ests = [_natural_speech_ms(s) for s in flat]
+    n = len(flat)
+
+    # 1. 逐段修复异常区间：在前后正常句锚点之间的真实间隔内分配（绝不推移后续正常锚点句）
+    i = 0
+    repaired = 0
+    while i < n:
+        if not broken_flags[i]:
+            i += 1
+            continue
+        j = i
+        while j < n and broken_flags[j]:
+            j += 1
+        prev_end = int(flat[i - 1]['endMs']) if i > 0 else max(0, int(flat[i]['startMs']) - 200)
+        if j < n:
+            next_start = int(flat[j]['startMs'])
+        else:
+            next_start = prev_end + sum(ests[i:j]) + 300
+        avail_real = max(0, next_start - prev_end)
+        sum_est = sum(ests[i:j]) or 1
+        # 自然语速区间（0.72–1.35 倍估算时长）内优先采用真实间隔；绝不把长静音拉满成句子时长
+        span_total = min(max(avail_real, int(sum_est * 0.72)), int(sum_est * 1.35))
+        cur = prev_end
+        acc_est = 0
+        for k in range(i, j):
+            ns = cur if k == i else max(cur, int(round(prev_end + span_total * (acc_est / sum_est))))
+            acc_est += ests[k]
+            ne = int(round(prev_end + span_total * (acc_est / sum_est)))
+            ne = max(ns + 650, ne)
+            ts = [w.get('t', 0) for w in (flat[k].get('words') or [])]
+            squish = _word_squish_ratio(flat[k]) >= 0.35
+            flat[k]['startMs'] = int(ns)
+            flat[k]['endMs'] = int(ne)
+            flat[k]['durMs'] = int(ne - ns)
+            if squish or len(ts) != len((flat[k].get('text') or '').split()):
+                _respace_words(flat[k], F)
+            else:
+                dur_k = ne - ns
+                prev_rel = 0
+                for w in flat[k].get('words') or []:
+                    rt = max(0, min(dur_k - 30, int(w.get('t', 0))))
+                    rt = max(prev_rel, rt)
+                    w['t'] = rt
+                    prev_rel = rt
+            cur = ne
+        repaired += (j - i)
+        i = j
+
+    # 全局单调与不重叠兜底（绝不动后续句 durMs 与 endMs-startMs 一致性）
+    for k in range(1, n):
+        if flat[k]['startMs'] < flat[k - 1]['endMs']:
+            shift = flat[k - 1]['endMs'] - flat[k]['startMs']
+            flat[k]['startMs'] += shift
+            flat[k]['endMs'] += shift
+            flat[k]['durMs'] = flat[k]['endMs'] - flat[k]['startMs']
+            # 若后续是非异常正常句且被轻微推移（仅在前序顺延超真实间隔时发生），保持词相对时间不变
+        flat[k]['durMs'] = flat[k]['endMs'] - flat[k]['startMs']
+
+    # 2. 合并超短碎片（仅合并非完整句碎片或 <0.85s 的碎尾；完整短感叹句保留）
+    # 按节内合并为主，跨节尾若末节极碎交给后面小节合并处理
+    dangling = {'and', 'or', 'but', 'so', 'to', 'the', 'a', 'an', 'of', 'in', 'on', 'at', 'for', 'with',
+                'by', 'that', 'which', 'who', 'because', 'if', 'when'}
+    for sec in (v.get('sections') or []):
+        sents = sec.get('sentences') or []
+        out = []
+        idx = 0
+        while idx < len(sents):
+            s = sents[idx]
+            dur = int(s['endMs']) - int(s['startMs'])
+            last_tok = (s.get('text') or '').split()[-1] if (s.get('text') or '').split() else ''
+            kind = F.sentence_end_kind(last_tok)
+            last_norm = F.normalize_word(last_tok)
+            tiny = (dur < 850) or (kind != 'sentence' and dur < 1400 and len(s.get('text', '').split()) <= 5) \
+                or (last_norm in dangling and dur < 2600 and len(s.get('text', '').split()) <= 8)
+            if tiny and out:
+                prev = out[-1]
+                comb_words = sum(len(x.get('text', '').split()) for x in (prev, s))
+                if comb_words <= 36 and (s['endMs'] - prev['startMs']) <= 24000:
+                    prev['text'] = (prev['text'].rstrip() + ' ' + s['text'].lstrip()).strip()
+                    prev['endMs'] = int(max(prev['endMs'], s['endMs']))
+                    prev['durMs'] = int(prev['endMs'] - prev['startMs'])
+                    zhs = [z for z in (prev.get('zh', '').strip(), (s.get('zh') or '').strip()) if z]
+                    prev['zh'] = ' '.join(dict.fromkeys(zhs))
+                    # 词列表合并并平移相对时间
+                    shifted = [{'w': w['w'], 't': int(w.get('t', 0)) + int(s['startMs']) - int(prev['startMs'])}
+                               for w in (s.get('words') or [])]
+                    # 若 shifted 起点偏晚/偏早（重排边界后），按比例重排最稳妥
+                    prev['words'] = (prev.get('words') or []) + shifted
+                    _respace_words(prev, F)
+                    prev['changes'] = F.detect_changes(prev['words'])
+                    prev['chunks'] = F.extract_chunks(prev['text'])
+                    idx += 1
+                    continue
+            out.append(s)
+            idx += 1
+        sec['sentences'] = out
+
+    # 3. 合并超短首节与末节，并重算所有小节统计字段
+    secs = [s for s in (v.get('sections') or []) if s.get('sentences')]
+    if len(secs) >= 2:
+        f0 = secs[0]
+        if len(f0['sentences']) < 3 and (int(f0['sentences'][-1]['endMs']) - int(f0['sentences'][0]['startMs'])) < 12000:
+            secs[1]['sentences'] = f0['sentences'] + secs[1]['sentences']
+            secs = secs[1:]
+    while len(secs) >= 2:
+        last = secs[-1]
+        if (int(last['sentences'][-1]['endMs']) - int(last['sentences'][0]['startMs'])) < 15000 or len(last['sentences']) < 3:
+            secs[-2]['sentences'] = secs[-2]['sentences'] + last['sentences']
+            secs.pop()
+        else:
+            break
+
+    vid = v.get('id') or 'course'
+    prev_diff = None
+    sec_clean = []
+    for idx, sec in enumerate(secs):
+        sents = sec['sentences']
+        st = int(sents[0]['startMs'])
+        en = max(st + 500, int(sents[-1]['endMs']))
+        # 计算本节难度统计
+        fake_sent = [{'text': x['text'], 'startMs': x['startMs'], 'endMs': x['endMs'], 'words': x.get('words') or []} for x in sents]
+        ms = F.wpm_of(fake_sent)
+        lv, basis = F.est_level(ms['wpm'], ms['stats']['longPct'], ms['stats']['avgWords'])
+        base_hard = (ms['wpm'] >= 160) or (ms['stats']['longPct'] >= 0.22) or (ms['stats']['avgWords'] >= 17)
+        diff = ('难' if base_hard else '易') if idx == 0 else ('易' if prev_diff == '难' else '难')
+        prev_diff = diff
+        for x in sents:
+            x['durMs'] = max(1, int(x['endMs']) - int(x['startMs']))
+        sec_clean.append({
+            'id': f'{vid}-{idx+1:02d}', 'n': idx + 1,
+            'startMs': st, 'endMs': en,
+            'startLabel': F.fmt_mmss(st), 'endLabel': F.fmt_mmss(en),
+            'durationSec': round((en - st) / 1000.0, 1),
+            'sentenceCount': len(sents), 'wpm': ms['wpm'], 'level': lv, 'levelBasis': basis,
+            'difficulty': diff, 'hardBase': '难' if base_hard else '易',
+            'changes': sorted({c['type'] for x in sents for c in (x.get('changes') or [])}),
+            'sentences': sents,
+        })
+    v['sections'] = sec_clean
+    v['restSections'] = []
+    v['totalSections'] = len(sec_clean)
+    v['totalSentences'] = sum(s['sentenceCount'] for s in sec_clean)
+    return v, repaired

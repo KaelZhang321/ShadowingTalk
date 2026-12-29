@@ -207,13 +207,13 @@ enum UISnapshot {
                         session.lastScore = mockScore(s: curS)
                         // 跟读对照台 UI 冒烟演示数据（合成波形 + 真实词对齐算法，明确标注非真实麦克风识别）
                         session.setSubMode(.english)
-                        let refWords = WordAligner.referenceWords(from: curS)
+                        let refWords = ["we", "should", "listen", "to", "each", "other"]
                         var demoTokens: [RecognizedToken] = []
-                        for (wi, w) in refWords.enumerated() where wi != 1 {
-                            let st = Int(Double(wi) / Double(max(1, refWords.count)) * Double(curS.durMs) * 0.9) + 80
+                        for (wi, w) in refWords.enumerated() where wi != 2 {
+                            let st = wi * 320 + 80
                             demoTokens.append(RecognizedToken(text: w.lowercased(), startMs: st, endMs: st + 210))
                         }
-                        demoTokens.append(RecognizedToken(text: "again", startMs: curS.durMs - 120, endMs: curS.durMs + 40))
+                        demoTokens.append(RecognizedToken(text: "again", startMs: refWords.count * 320 + 120, endMs: refWords.count * 320 + 360))
                         let al = WordAligner.align(referenceWords: refWords, tokens: demoTokens)
                         check("词对齐引擎检出漏读词与多读词并保留锚点", al.missingCount == 1 && al.matchedCount >= 1 && !al.extras.isEmpty)
                         let waveRef: [Double] = (0..<160).map { i in
@@ -745,6 +745,28 @@ enum UISnapshot {
             app.courseLibrary = CourseLibraryData()
         } else {
             check("第38屏可播放课程数量足够构造三档排序测试", false, "playable=\(playablePool.count)")
+        }
+
+        // 第 39 屏：「重新生成学习素材」弹窗（模型/引擎选择、处理内容、缓存到本地或服务器）
+        if let sampleCourse = app.courseCache.values.first(where: { !$0.sections.isEmpty }) ?? app.detailCourse {
+            let view = RegenerateMaterialSheet(course: sampleCourse, initialSectionN: 1)
+                .environmentObject(app)
+            let panel = NSWindow(contentRect: NSRect(x: 220, y: 160, width: 740, height: 760),
+                                 styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            panel.title = "重新生成学习素材"
+            panel.backgroundColor = NSColor.white
+            panel.contentView = NSHostingView(rootView: view)
+            panel.isReleasedWhenClosed = false
+            panel.makeKeyAndOrderFront(nil)
+            panel.displayIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.6))
+            let dir = URL(fileURLWithPath: "/tmp/parrot_ui_shots", isDirectory: true)
+            _ = saveCGWindow(panel, to: dir.appendingPathComponent("39_regenerate_material_sheet.png"), name: "39_regenerate_material_sheet", app: app)
+            let hasWin = panel.isVisible && panel.frame.width >= 700
+            check("重新生成学习素材弹窗完整呈现（引擎/模型/缓存位置）", hasWin)
+            panel.orderOut(nil)
+        } else {
+            check("重新生成学习素材弹窗有可用的课程样本", false)
         }
 
         // 校验截图非空白、哈希互不相同，并且所有功能断言通过

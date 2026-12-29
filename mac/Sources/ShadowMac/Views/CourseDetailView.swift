@@ -10,6 +10,9 @@ struct CourseDetailView: View {
     @State private var zhProgressModel = ""
     @State private var searchText = ""
     @State private var filterMode = 0 // 0 全部 / 1 未练 / 2 已完成
+    @State private var regenSheetMode: Int? = nil // 0 普通重生成 / 1 仅 AI 精讲卡
+    @State private var aiLessons: [AILessonCard] = []
+    @State private var showLessonCards = false
 
     private let gridCols = [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
 
@@ -93,6 +96,10 @@ struct CourseDetailView: View {
             VStack(alignment: .leading, spacing: 16) {
                 heroCard(course, totalSents: totalSents, zhReady: zhReady, doneSec: doneSec, next: next)
                 captionCoverageCard(course, totalSents: totalSents, zhReady: zhReady)
+                CoursePrefetchCardView(course: course, prefetch: app.prefetch)
+                if !aiLessons.isEmpty {
+                    aiLessonsCard(course)
+                }
                 directoryToolbar(course, shownCount: shown.count)
 
                 if course.sections.isEmpty {
@@ -144,6 +151,50 @@ struct CourseDetailView: View {
                 }
             }
             .padding(.horizontal, 24).padding(.bottom, 30)
+        }
+        .task(id: course.id) {
+            aiLessons = (try? await APIClient.shared.fetchAILessons(app.baseURL, videoId: course.id)) ?? []
+            await app.prefetch.refreshServerStatus(vid: course.id)
+        }
+        .onChange(of: app.courseCache[course.id]?.totalSentences) { _ in
+            Task { aiLessons = (try? await APIClient.shared.fetchAILessons(app.baseURL, videoId: course.id)) ?? [] }
+        }
+        .sheet(item: Binding<SheetModeItem?>(
+            get: { regenSheetMode.map { SheetModeItem(mode: $0) } },
+            set: { regenSheetMode = $0?.mode }
+        )) { item in
+            RegenerateMaterialSheet(course: course, initialLessonsOnly: item.mode == 1)
+                .environmentObject(app)
+        }
+        .sheet(isPresented: $showLessonCards) {
+            AILessonCardsSheet(cards: aiLessons, courseTitle: course.title)
+        }
+    }
+
+    private struct SheetModeItem: Identifiable {
+        var mode: Int
+        var id: Int { mode }
+    }
+
+    private func aiLessonsCard(_ course: Video) -> some View {
+        SurfaceCard(padding: 14) {
+            HStack(spacing: 12) {
+                ZStack {
+                    Circle().fill(Theme.violet.opacity(0.15)).frame(width: 36, height: 36)
+                    Image(systemName: "sparkles.rectangle.stack.fill").font(.system(size: 17)).foregroundStyle(Theme.violet)
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 8) {
+                        Text("AI 精讲学习卡已就绪").font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.heading)
+                        BrandBadge(text: "\(aiLessons.count) 张", color: Theme.violet)
+                    }
+                    Text("包含逐句释义、语法拆解、发音要点与跟读技巧，已随课程素材一起缓存。")
+                        .font(.caption).foregroundStyle(Theme.textSecondary)
+                }
+                Spacer()
+                Button("生成更多 / 重生成") { regenSheetMode = 1 }.buttonStyle(.bordered)
+                Button("查看全部精讲卡") { showLessonCards = true }.buttonStyle(.borderedProminent).tint(Theme.violet)
+            }
         }
     }
 
@@ -259,6 +310,14 @@ struct CourseDetailView: View {
                     .help("把本课第 \(lastSec > 0 ? lastSec : (next?.n ?? 1)) 节标记为「我现在在学」，也可在下方小节卡片上单独指定章节")
                 }
             }
+            Button {
+                regenSheetMode = 0
+            } label: {
+                Label("重新生成学习素材", systemImage: "sparkles")
+                    .font(.caption.weight(.semibold))
+            }
+            .buttonStyle(.bordered).tint(Theme.primaryBlue)
+            .help("选择本地模型（内置算法 / Whisper / Ollama）或远端大模型重新生成字幕、中文与精讲，并缓存到本地或服务器")
             if lastAt > 0 {
                 HStack(spacing: 5) {
                     Image(systemName: "clock.fill").font(.caption2).foregroundStyle(Theme.orange)
@@ -380,6 +439,12 @@ struct CourseDetailView: View {
                     BrandBadge(text: shownCount == course.sections.count ? "共 \(course.sections.count) 节" : "显示 \(shownCount)/\(course.sections.count) 节",
                                color: Theme.primaryBlue)
                     Spacer()
+                    Button {
+                        regenSheetMode = 0
+                    } label: {
+                        Label("重新生成学习素材", systemImage: "arrow.triangle.2.circlepath").font(.caption.weight(.semibold))
+                    }
+                    .buttonStyle(.bordered).tint(Theme.brandGreen)
                     HStack(spacing: 6) {
                         filterPill(0, "全部", course.sections.count)
                         filterPill(1, "未练", notDone)
