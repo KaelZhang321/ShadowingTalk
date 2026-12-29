@@ -1,0 +1,2 @@
+a42ca4242aa2681fb57ce8cf4855b6e878846325699cf1bd7414b5f8f71e1ca5  dist/ShadowingTalk-v1.8.1-macOS-arm64.zip
+0cc61a191c02384ab70d03f5d731a1ebc2942649dba78af6fed025a7319bde73  dist/ShadowingTalk-v1.8.1-macOS-arm64.dmg

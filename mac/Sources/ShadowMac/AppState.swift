@@ -697,11 +697,11 @@ final class AppState: ObservableObject {
         }
     }
 
-    func startPractice(full: Video, section: CourseSection, resumeS: Int = 0, quick: Bool = false, mode: PracticeMode? = nil, resumeStep: Int? = nil) {
+    func startPractice(full: Video, section: CourseSection, resumeS: Int = 0, quick: Bool = false, mode: PracticeMode? = nil, resumeStep: Int? = nil, fullCourseMode: Bool = false) {
         // 默认严格服从全局唯一学习路线（首页右上角选定）；显式 mode 仅供内部工具/快照测试使用
         let baseMode = mode ?? learningTrack.practiceMode
         let effectiveMode: PracticeMode = section.sentences.isEmpty ? .freeListen : baseMode
-        let s = PracticeSession(app: self, full: full, section: section, resumeS: resumeS, quick: quick, mode: effectiveMode, resumeStep: resumeStep)
+        let s = PracticeSession(app: self, full: full, section: section, resumeS: resumeS, quick: quick, mode: effectiveMode, resumeStep: resumeStep, fullCourseMode: fullCourseMode)
         activePractice?.stopAll()
         activePractice = s
         detailCourse = full
@@ -709,6 +709,23 @@ final class AppState: ObservableObject {
         saveLastSession(LastSession(vid: full.id, sec: section.n, s: s.P.s, step: s.P.step, quick: s.P.quick, isRest: section.sentences.isEmpty, restIndex: 0))
         s.onEnter()
         prefetch.onStudyStarted(full)
+    }
+
+    /// 「完整开始（全课）」：从第 1 个有字幕小节开始，按目录顺序连续练完所有小节；startFromUnfinished 时从首个未完成小节继续。
+    func startFullCoursePractice(full: Video, startFromUnfinished: Bool = false) {
+        let playable = FullCoursePlanner.playableSections(in: full.sections)
+        guard !playable.isEmpty else {
+            showToast("本课暂无带逐句字幕的小节，无法开启全课连练")
+            return
+        }
+        let target: CourseSection
+        if startFromUnfinished, let firstUndone = playable.first(where: { !progress.isDone(full.id, $0.n) }) {
+            target = firstUndone
+        } else {
+            target = playable[0]
+        }
+        startPractice(full: full, section: target, fullCourseMode: true)
+        showToast("已开启全课完整连练（全部 \(playable.count) 节）· 当前模式：\(learningTrack.title)")
     }
 
     func resumeLast() async {

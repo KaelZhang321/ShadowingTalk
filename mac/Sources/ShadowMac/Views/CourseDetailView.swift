@@ -237,7 +237,7 @@ struct CourseDetailView: View {
                             .font(.caption).foregroundStyle(Theme.textSecondary)
                     }
 
-                    HStack(spacing: 12) {
+                    HStack(spacing: 10) {
                         if let first = course.sections.first {
                             Button {
                                 app.startPractice(full: course, section: next ?? first)
@@ -255,6 +255,17 @@ struct CourseDetailView: View {
                             }
                             .toyOutline(fontSize: 13)
                         }
+                        Button {
+                            app.startFullCoursePractice(full: course)
+                        } label: {
+                            Label("完整开始（全课）", systemImage: "play.rectangle.on.rectangle.fill")
+                        }
+                        .toyPrimary(Theme.violet, shadow: Color(hex: 0x553A99), fontSize: 14)
+                        .disabled(!course.audioPlayable && !nextSentencePracticeAllowed(course))
+                        .help("完整开始模式（全部模式）：从第 1 节连续练完全部 \(course.sections.count) 节，学完一节自动进入下一节，不中途停在「本节结束」")
+                        .contextMenu {
+                            Button("从未完成小节继续连练") { app.startFullCoursePractice(full: course, startFromUnfinished: true) }
+                        }
                         if !course.audioPlayable {
                             Button("换一门可播放课程") {
                                 if let rec = app.recommendedPlayable(excludeId: course.id) {
@@ -262,9 +273,15 @@ struct CourseDetailView: View {
                                 }
                             }.buttonStyle(.bordered).controlSize(.large)
                         }
-                        Text("当前模式：\(app.learningTrack.fullTitle)")
-                            .font(.caption).foregroundStyle(Theme.textSecondary)
                     }.padding(.top, 2)
+                    HStack(spacing: 12) {
+                        Text("当前模式：\(app.learningTrack.fullTitle)")
+                            .font(.caption.weight(.semibold)).foregroundStyle(Theme.textSecondary)
+                        Text("·")
+                            .font(.caption).foregroundStyle(Theme.textSecondary)
+                        Text("紫色按钮「完整开始（全课）」= 全部小节连续连练（右键可从未完成小节继续）")
+                            .font(.caption).foregroundStyle(Theme.violet)
+                    }
                 }
                 Spacer(minLength: 10)
                 heroLibraryActions(course, next: next)
