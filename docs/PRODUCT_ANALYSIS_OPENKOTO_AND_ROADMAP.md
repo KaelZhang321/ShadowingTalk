@@ -249,3 +249,11 @@
 - 全量 `swift test` **118/118 PASS**；签名包 `--ui-snapshot` **47 屏 47 唯一哈希 PASS**、`--mode-audit` **60/60 PASS**、`--selfcheck` **26/26 PASS**；arm64 + ad-hoc 深度签名校验通过。
 - 已实装 `/Applications/ShadowingTalk.app`（2.2.0 / build 23）。真实 `vocab` 3 行、`srs_cards` 3 张单词卡全部迁移，9 个 FSRS 关键字段与学习进度 `done / last / scores` 逐项一致；`PRAGMA integrity_check=ok`。
 - 旧应用、手工旧数据与自动迁移备份均保留；详细路径和包哈希见 `mac/docs/test-artifacts/install_migration_v2.2.0.txt`。
+
+---
+
+## 十一、v2.2.1 首页添加链接响应修复
+
+- **问题根因**：`CustomImportModel` 是嵌套在 `AppState` 中的独立 `ObservableObject`。首页按钮虽然已把 `isPresented` 改为 `true`，但根窗口只观察 `AppState`，没有收到嵌套对象的变更通知，因此不触发 `.sheet` 刷新。旧测试先切换学习页，额外刷新掩盖了问题。
+- **修复**：在 `AppState` 中通过 Combine 转发 `importModel.objectWillChange`，让首页弹窗、链接输入、导入进度、错误与完成状态都立即驱动 UI 更新；不改变现有 Theme、导入状态机或数据格式。
+- **回归护栏**：`20_import_link` 快照改为始终停留首页，仅操作共享导入模型，断言真实 `NSWindow.isSheet` 弹窗出现；同时断言关闭弹窗不会触发后台导入，杜绝依赖页面切换的假阳性。

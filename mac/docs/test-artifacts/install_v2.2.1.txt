@@ -1,0 +1,41 @@
+ShadowingTalk v2.2.1 实装验证
+时间：2026-12-29 17:30 GMT+8
+
+安装版本：2.2.1 (CFBundleVersion 24)
+安装路径：/Applications/ShadowingTalk.app
+架构：arm64；最低系统：macOS 13.0
+签名：codesign --verify --deep --strict PASS
+运行进程：/Applications/ShadowingTalk.app/Contents/MacOS/ShadowingTalk（实装后正常运行）
+内嵌引擎：http://127.0.0.1:18765/api/health
+  ok=true, ready=true, SERVER_VERSION=1.6.0, videosReady=766/766
+
+真实学习数据复核：
+  PRAGMA integrity_check = ok
+  vocab = [blow, grit, perseverance]
+  phrases = 0
+  srs_cards = 3，全部 kind=word
+  blow / grit / perseverance 的 due_day 与 stability 均保留
+
+首页添加链接回归（签名包 --ui-snapshot）：
+  始终 selection=home，未通过学习页切换制造刷新
+  仅调用首页按钮同一个 openSheet 动作
+  真实窗口 720x500、isSheet=true、isVisible=true
+  关闭弹窗后 isPresented=false 且 isRunning=false
+  UI_SNAPSHOT_RESULT=PASS，47 张 / 47 唯一哈希 / PAUSE_OK=true
+
+完整验证：
+  swift test 118/118 PASS
+  mode audit 60/60 PASS
+  selfcheck 26/26 PASS
+
+备份：
+  安装前完整备份：/Users/kael/.Trash/ShadowingTalk-v2.2.0-backup-20261229-171404.app
+  替换下来的应用：/Users/kael/.Trash/ShadowingTalk-v2.2.0-replaced-20261229-173030.app
+
+安装包：
+  ShadowingTalk-v2.2.1-macOS-arm64.zip
+  67,144,710 B
+  SHA-256 374585d43be5cffa1a438dc7a23b68566dc03b36ae3bec7eb3664699b2fd2093
+  ShadowingTalk-v2.2.1-macOS-arm64.dmg
+  72,340,984 B
+  SHA-256 2e2e98dd55ad46f34ab68603d90397b4cb6bfe0b1421f87e7de66f59e0e7e421

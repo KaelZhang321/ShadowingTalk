@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
 import AppKit
+import Combine
 import ShadowCore
 
 enum ExportDataKind: String, CaseIterable, Identifiable {
@@ -56,6 +57,7 @@ final class AppState: ObservableObject {
     let db: AppDatabase
     private var saveTask: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
+    private var importModelObservation: AnyCancellable?
 
     @Published var baseURL: String
     @Published var engineMode: String // "local" = 本机独立引擎（默认），"remote" = 连接远端服务器
@@ -199,6 +201,12 @@ final class AppState: ObservableObject {
         let savedTrack = AppSettings.string("shadow.learningTrack", default: "sevenStep")
         learningTrack = LearningTrack.from(storageRaw: savedTrack)
         soeConfig.enabled = AppSettings.bool("shadow.soeEnabled", default: true)
+        // importModel 是嵌套的 ObservableObject：仅修改 isPresented 不会自动刷新
+        // 观察 AppState 的首页与根窗口。转发其变化，保证首页点击「添加链接」立即弹出，
+        // 同时让导入进度、错误与完成状态在所有入口实时可见。
+        importModelObservation = importModel.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }
         saveStudyNow()
     }
 

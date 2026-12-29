@@ -1,0 +1,26 @@
+[PASS] 本机独立引擎启动并仅监听 127.0.0.1: http://127.0.0.1:18766
+[PASS] 自定义导入接口参数校验（本机接口已挂载）: HTTP 400
+[PASS] 本机 LLM 配置热更新接口可用: 未配置 Key 时回退本地模板
+[PASS] 本机引擎 /api/health: videos=764, biliMapped=64, playable=764, llm=false
+[PASS] 本机引擎 /api/catalog: 764 门课程，meta 可播 764
+[PASS] 选择可播课程: iG9CE55wbtY 《Do schools kill creativity?》 source=bilibili
+[PASS] 课程全文带字幕小节: 带字幕 46 节 / 区间 0 节
+[PASS] 首句词级时间轴: Good morning. (2 词)
+[PASS] 取流 /api/stream 返回代理地址: http://127.0.0.1:18766/api/audio/iG9CE55wbtY
+[PASS] 课程音频缓存到本机（可离线秒开）: 用时 0.0s，文件 iG9CE55wbtY.m4a
+[PASS] 本地 AVPlayer 读取时长: 1168.61 秒
+[PASS] 本地 AVPlayer 精确 seek 到句首: 目标 26.420s，实际 26.420s，耗时 0.000s
+[PASS] 本地 AVPlayer 真实解码播放推进: 播放后 1.47s 内播放头推进 1.207s，item.status=1
+[PASS] SegmentPlayer 区间连续循环（repeatRange）: 区间 26420-27320ms，用时 2.38s 完成 2 轮循环
+[PASS] 本机原视频落地并支持 Range 206 播放流: status=206 type=video/mp4 用时 9.5s
+[PASS] 原视频文件含可解码视频轨（非纯音频冒充）: 视频轨数 1
+[PASS] 原视频真实解码出图像像素帧（非黑屏空轨）: 用时 0.21s
+[PASS] 本地物理区间截取 16k 单声道 PCM（不依赖 ffmpeg）: 目标 1106ms，实际 1105ms，样本数 17690，wav=/var/folders/3f/jnv6cpcs6q97075yk_l4v8380000gn/T/parrot_shadow_test_support/clips/ref_wav/range_b85cf85b3912e29e.wav
+[PASS] 导出独立 m4a 原声区间片段（AVAssetExportSession）: 导出时长 1.161s / 预期 1.106s，大小 10710 B
+[PASS] 单句物理精剪 WAV：采样数与切句区间严格一致，尾部落在低能波谷: 切点 [26290, 27550)ms（refined=true），样本 20160/预期 20160，末20ms -23.3dB vs 峰值 -14.9dB
+[PASS] prepareAndPlayClip 在精剪 WAV 末尾精确停播且不越界: 用时 1.38s（片段 1260ms），endAbs=27550ms / cutEnd=27550ms，onEnd=true
+[PASS] 内置 Anki 词库加载与词形还原: entries=721, schools→school
+[PASS] 三卡精讲生成与缓存幂等持久化: cards=3, store=1, tag=本地模板 · 内置词库与同课真实语料（未调用 LLM）
+[PASS] LLM ①②③ 三卡协议解析: parsedCards=3
+[PASS] 短语间隔复习排期与导出 UTF-8 BOM: nextReviewDay-今天=1, BOM=[239, 187, 191]
+SELF_CHECK_RESULT=PASS

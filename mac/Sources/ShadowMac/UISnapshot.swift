@@ -355,18 +355,21 @@ enum UISnapshot {
             check("选句循环测试会话存在", false)
         }
 
-        // 第 20 屏：添加自定义链接弹窗（生产导入状态机驱动，切到挂载 .sheet 的学习页再打开）
-        app.selection = .shelf
+        // 第 20 屏：首页添加链接回归。停留首页，不再切学习页制造额外刷新；
+        // 只改变嵌套 importModel，根窗口仍必须收到通知并弹出真实 sheet。
+        app.selection = .home
         app.detailCourse = nil
+        app.importModel.closeSheet()
         try? await Task.sleep(nanoseconds: 1_200_000_000)
         app.importModel.urlText = "https://www.bilibili.com/video/BV1YS4y1o7aq"
+        try? await Task.sleep(nanoseconds: 300_000_000)
         app.importModel.openSheet()
         try? await Task.sleep(nanoseconds: 1_200_000_000)
         capture("20_import_link", app: app, preferSheet: true)
-        let hasImportSheetWindow = NSApp.windows.contains { $0.isVisible && $0.frame.width > 400 && $0.frame.width < 1000 && $0.frame.height < 800 }
-        let winSizes = NSApp.windows.map { "\(Int($0.frame.width))x\(Int($0.frame.height))" }.joined(separator: ",")
-        check("添加链接弹窗在学习页以真实窗口呈现并绑定共享导入模型",
-              app.importModel.isPresented && !app.importModel.urlText.isEmpty && hasImportSheetWindow && hashes["20_import_link"] != nil,
+        let hasImportSheetWindow = NSApp.windows.contains { $0.isVisible && $0.isSheet && $0.frame.width > 400 && $0.frame.width < 1000 && $0.frame.height < 800 }
+        let winSizes = NSApp.windows.map { "\(Int($0.frame.width))x\(Int($0.frame.height)) sheet=\($0.isSheet) visible=\($0.isVisible)" }.joined(separator: ",")
+        check("首页添加链接直接打开真实弹窗且无需切换页面",
+              app.selection == .home && app.importModel.isPresented && !app.importModel.urlText.isEmpty && hasImportSheetWindow && hashes["20_import_link"] != nil,
               "windows=[\(winSizes)]")
         for w in NSApp.windows where w.isSheet { w.close() }
         app.importModel.closeSheet()

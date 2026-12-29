@@ -9,7 +9,7 @@
 
 | 项目 | 说明 |
 |---|---|
-| 当前版本 | **2.2.0**（`CFBundleVersion = 23`），最新 Release [`mac-v2.2.0`](https://github.com/KaelZhang321/shadowing-tv/releases/tag/mac-v2.2.0) |
+| 当前版本 | **2.2.1**（`CFBundleVersion = 24`），最新 Release [`mac-v2.2.1`](https://github.com/KaelZhang321/shadowing-tv/releases/tag/mac-v2.2.1) |
 | 系统要求 | **Apple Silicon（arm64）+ macOS 13.0 及以上**（不支持 Intel） |
 | 应用包 / Bundle ID | `ShadowingTalk.app`（可执行文件 `ShadowingTalk`）/ `com.fubao.shadow.mac`（保持不变） |
 | 默认数据来源 | **本机独立引擎**（仅监听 `127.0.0.1`，内嵌 Python 3.12 + yt-dlp + deno + 预置语料，无需另装 Python / ffmpeg / Node） |
@@ -18,10 +18,10 @@
 
 ## 下载与安装
 
-- **DMG（推荐）**：[ShadowingTalk-v2.2.0-macOS-arm64.dmg](https://github.com/KaelZhang321/shadowing-tv/releases/download/mac-v2.2.0/ShadowingTalk-v2.2.0-macOS-arm64.dmg)（72,339,276 B）
-  - SHA-256：`7d2120a59eef0636f995c124c53ce34adbfe54f89bd0e7fbadbd5e009179ef5a`
-- **ZIP**：[ShadowingTalk-v2.2.0-macOS-arm64.zip](https://github.com/KaelZhang321/shadowing-tv/releases/download/mac-v2.2.0/ShadowingTalk-v2.2.0-macOS-arm64.zip)（67,144,061 B）
-  - SHA-256：`296bdeb4366a1511beda316e675f110d940189e8f2691579e31609b7dc184097`
+- **DMG（推荐）**：[ShadowingTalk-v2.2.1-macOS-arm64.dmg](https://github.com/KaelZhang321/shadowing-tv/releases/download/mac-v2.2.1/ShadowingTalk-v2.2.1-macOS-arm64.dmg)（72,340,984 B）
+  - SHA-256：`2e2e98dd55ad46f34ab68603d90397b4cb6bfe0b1421f87e7de66f59e0e7e421`
+- **ZIP**：[ShadowingTalk-v2.2.1-macOS-arm64.zip](https://github.com/KaelZhang321/shadowing-tv/releases/download/mac-v2.2.1/ShadowingTalk-v2.2.1-macOS-arm64.zip)（67,144,710 B）
+  - SHA-256：`374585d43be5cffa1a438dc7a23b68566dc03b36ae3bec7eb3664699b2fd2093`
 
 打开 DMG 后把 `ShadowingTalk.app` 拖入 `Applications`（镜像内已带快捷方式）。所有历史版本永久保留在 [GitHub Releases](https://github.com/KaelZhang321/shadowing-tv/releases)（`mac-v1.0.0`～`mac-v2.0.0` 等，不覆盖不删除）。
 
@@ -55,6 +55,7 @@ xattr -dr com.apple.quarantine /Applications/ShadowingTalk.app
 - **清晰词下释义（v2.2.0）**：常用口语精编释义 + 缩略词 / 不规则词形还原 + Anki / 扩展词库 + macOS 系统词典分层兜底；补充语境微调，固定搭配与意群显示整体英汉对应胶囊，例如 `good` 与 `morning` 都有独立中文，`good morning` 另显示「早上好」。
 - **主窗与悬浮小窗互斥（v2.2.0）**：打开悬浮小窗即隐藏主大窗，关闭小窗自动恢复原主窗；任何时刻只展示一个学习窗口，点击 Dock 图标也不会意外同时弹出两窗。
 - **macOS 内置 SQLite 统一存储（v2.2.0）**：学习进度、偏好、课程书架、生词、短语、FSRS 卡片、精讲、练习记录、Prompt、思维导图与课程缓存统一写入 `shadowing.sqlite`（WAL、参数绑定、事务）。首次启动先把旧 JSON 与 `shadow.*` 偏好备份到 `backups/pre-sqlite-*`，校验后才归档旧文件，原有 FSRS 进度原样保留。
+- **首页添加链接即时响应（v2.2.1）**：修复嵌套导入状态未向根窗口发送变更通知的问题。现在停留首页点击「添加链接」会立即弹出输入窗口，粘贴链接、导入进度、错误和完成状态也会实时刷新，不再依赖切换页面触发更新。
 
 ## 界面预览
 
@@ -90,6 +91,13 @@ xattr -dr com.apple.quarantine /Applications/ShadowingTalk.app
 </tr>
 </table>
 
+## v2.2.1 更新与验证（首页添加链接修复）
+
+- **根因与修复**：`CustomImportModel` 是嵌套的独立 `ObservableObject`，其 `isPresented` 变化此前不会通知观察 `AppState` 的根窗口，导致首页点击后状态已打开但 UI 不刷新。现通过 Combine 转发变更，首页弹窗与导入全过程状态均实时响应。
+- **针对性回归**：`20_import_link` 不再先切换学习页，而是始终停留首页，仅触发共享导入模型；断言真实 sheet 窗口出现，并验证关闭弹窗不会启动后台导入。
+- **完整验证**：`swift test` **118/118 PASS**；`--ui-snapshot` **47 屏 47 唯一哈希 PASS**；`--mode-audit` **60/60 PASS**；`--selfcheck` **26/26 PASS**；arm64 / macOS 13+ / ad-hoc 深度签名通过。日志见 `docs/test-artifacts/*v2.2.1*`。
+- **真实实装**：已安装并运行 `/Applications/ShadowingTalk.app`（2.2.1 / build 24），包内 1.6.0 引擎正常；真实 SQLite `integrity_check=ok`，`blow / grit / perseverance` 3 个生词与 3 张 SRS 单词卡保留，短语库仍为空。旧应用完整备份在 `~/.Trash/ShadowingTalk-v2.2.0-backup-20261229-171404.app`，详见 `docs/test-artifacts/install_v2.2.1.txt`。
+
 ## v2.2.0 更新与验证（多词学习 + SQLite）
 
 - **四项需求完整落地**：字幕多词框选 / Shift 范围选择与单词短语精准分流；悬浮小窗和主大窗双向互斥；逐词短义 + 固定搭配整体对应；客户端业务数据统一迁移到 macOS 系统 SQLite3。包含 v2.1.1 的单词误入短语库修复。
@@ -118,6 +126,7 @@ xattr -dr com.apple.quarantine /Applications/ShadowingTalk.app
 
 | 版本 | Release | 核心变化 |
 |---|---|---|
+| 2.2.1 | [`mac-v2.2.1`](https://github.com/KaelZhang321/shadowing-tv/releases/tag/mac-v2.2.1) | 修复首页「添加链接」点击无弹窗；嵌套导入状态实时驱动界面，新增停留首页的真实 sheet 回归断言 |
 | 2.2.0 | [`mac-v2.2.0`](https://github.com/KaelZhang321/shadowing-tv/releases/tag/mac-v2.2.0) | 字幕多词框选与单词/短语精准分流、悬浮小窗与主窗互斥、词下释义与整体英汉对应升级、macOS 内置 SQLite 统一存储与旧数据安全迁移 |
 | 2.1.0 | [`mac-v2.1.0`](https://github.com/KaelZhang321/shadowing-tv/releases/tag/mac-v2.1.0) | 迁移整合 snapper 词典：macOS 系统词典结构化义项、Google/DeepL 在线翻译、AI 结合真实词典分析、词根词缀与同根关联词、DeepL Key 钥匙串 |
 | 2.0.0 | [`mac-v2.0.0`](https://github.com/KaelZhang321/shadowing-tv/releases/tag/mac-v2.0.0) | FSRS-6 跨端统一复习、一键跟读姿势、思维导图与大纲、多格式材料转课、全库搜句与生词高亮、悬浮迷你播放器、Prompt 自定义、战报卡与留白练习导出 |
