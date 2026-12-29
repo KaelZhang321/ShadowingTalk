@@ -47,7 +47,7 @@ final class PracticeSession: ObservableObject {
     @Published var lsPhase: LS100Phase = .idle
     @Published var lsSpeakRemaining: Double = 0
     @Published var lsSpeakTotal: Double = 1
-    @Published var rangeDisplayIdx: Int? // 整节区间播放（100LS 第1/2/5遍）时字幕卡跟随声音所在的句子下标
+    @Published var rangeDisplayIdx: Int? // 区间/连续跟播（100LS 整节、多句 AB、进度条连续播放、跨句快进）时字幕卡与右侧逐句列表共同跟随声音所在的句下标
     private var rangeFollowTimer: Timer?
     private var autoplayOnEnter: Bool
     private var micRequestToken = 0
@@ -732,7 +732,8 @@ final class PracticeSession: ObservableObject {
         scheduleTask = nil
         lsSpeakTimer?.invalidate(); lsSpeakTimer = nil
         if shadowPending { shadowPending = false; micRequestToken += 1 }
-        stopRangeFollow()
+        // 区间跟播中暂停：自由精听把当前跟播句落定为选中句，避免右侧列表跳回起点句；100LS 整节保持原书学习位置不变
+        stopRangeFollow(commitPosition: true)
         stopAuxiliaryPlayback()
         player.pause()
         P.playing = false; P.paused = true
@@ -836,6 +837,7 @@ final class PracticeSession: ObservableObject {
 
     private func afterFreeSentenceSwitch() {
         let wasActive = player.isPlaying || P.playing
+        stopRangeFollow(commitPosition: false)
         // 参考 leaveLoopIfOutside：点在循环区间外才解除 AB；点在区间内则保留 AB 并定位到该句
         if abLoopOn, let cur = curSentence,
            IntervalModel.shouldKeepLoopOnJump(sentence: cur, startMs: abA, endMs: abB, delayMs: subtitleDelayMs),
@@ -843,7 +845,9 @@ final class PracticeSession: ObservableObject {
             if wasActive {
                 epoch += 1; scheduleTask?.cancel()
                 P.playing = true; P.paused = false
-                player.seek(toAbsMs: max(a, min(cur.startMs + subtitleDelayMs, b - 150)))
+                let targetMs = max(a, min(cur.startMs + subtitleDelayMs, b - 150))
+                player.seek(toAbsMs: targetMs)
+                startRangeFollow(initialAbsMs: Double(targetMs))
                 lapLabel = "区间内定位第 \(P.s + 1) 句 · 循环 \(Fmt.fmtTenths(a))–\(Fmt.fmtTenths(b))"
             } else {
                 P.paused = false
@@ -1495,6 +1499,8 @@ extension PracticeSession {
         isSelectingLoopRange = false; loopSelAnchor = nil
         P.playing = true; P.paused = false
         player.prepareAndPlay(url: url, startMs: clampedA, endMs: clampedB, speed: speed, repeatRange: true) {}
+        // AB 循环（尤其跨多句区间）按音频主时钟驱动右侧当前句跟随；单句 AB 自然始终停在当前句
+        startRangeFollow(initialAbsMs: Double(clampedA))
         lapLabel = "AB 循环中 · \(Fmt.fmtTenths(clampedA)) – \(Fmt.fmtTenths(clampedB))"
     }
 
@@ -1519,6 +1525,7 @@ extension PracticeSession {
 
     func stopABLoop(silent: Bool = false) {
         abLoopOn = false
+        stopRangeFollow(commitPosition: false)
         player.stopRepeat()
         lapLabel = "AB 循环已退出"
         if !silent {
@@ -1548,6 +1555,7 @@ extension PracticeSession {
         abA = nil; abB = nil
         abExplicitFirst = nil; abExplicitLast = nil
         isSelectingLoopRange = false; loopSelAnchor = nil
+        stopRangeFollow(commitPosition: false)
         player.stopRepeat()
         player.pause()
         P.playing = false; P.paused = true
@@ -1594,34 +1602,57 @@ extension PracticeSession {
         let hiLimit = max(timelineMaxMs, player.durationSec > 0 ? Int(player.durationSec * 1000) - 100 : timelineMaxMs)
         let clamped = max(0, min(ms, max(timelineMinMs, hiLimit)))
         let wasPlaying = player.isPlaying
+        stopRangeFollow(commitPosition: false)
+        sentencePlayToken += 1
+        let myTok = sentencePlayToken
+        let targetSentenceIdx = ModePolicy.sentenceIndex(atAbsMs: Double(clamped), delayMs: subtitleDelayMs, sentences: sentences)
+        if mode == .freeListen, let ti = targetSentenceIdx { P.s = ti }
+
         if abLoopOn, let a = abA, let b = abB, b > a {
             if IntervalModel.shouldExitLoopOnSeek(targetMs: clamped, startMs: a, endMs: b) {
                 abLoopOn = false
                 abExplicitFirst = nil; abExplicitLast = nil
                 player.stopRepeat()
-                player.prepareAndPlay(url: url, startMs: clamped, endMs: max(clamped + 500, hiLimit), speed: speed, repeatRange: false) { [weak self] in
-                    self?.P.playing = false; self?.P.paused = true
+                player.prepareAndPlay(url: url, startMs: clamped, endMs: max(clamped + 500, hiLimit), speed: speed, repeatRange: false,
+                                      autoplay: wasPlaying) { [weak self] in
+                    guard let self, self.sentencePlayToken == myTok else { return }
+                    self.stopRangeFollow(commitPosition: true)
+                    self.P.playing = false; self.P.paused = true
                 }
-                if !wasPlaying { player.pause(); P.playing = false; P.paused = true } else { P.playing = true; P.paused = false }
-                lapLabel = "已离开 AB 循环区间 · 自由播放"
+                if wasPlaying {
+                    P.playing = true; P.paused = false
+                    startRangeFollow(initialAbsMs: Double(clamped))
+                    lapLabel = "已离开 AB 循环区间 · 自由连续播放"
+                } else {
+                    P.playing = false; P.paused = true
+                    lapLabel = "已离开 AB 循环区间 · 已定位到 \(Fmt.fmtTenths(clamped))"
+                }
                 return
             }
             // 区间内 seek：segStartSec 保持 A 不变，下一轮仍从 A 循环
-            player.seek(toAbsMs: max(a, min(clamped, b - 100)))
-            P.playing = player.isPlaying; P.paused = !player.isPlaying
+            let seekTarget = max(a, min(clamped, b - 100))
+            player.seek(toAbsMs: seekTarget)
+            P.playing = wasPlaying; P.paused = !wasPlaying
+            if wasPlaying { startRangeFollow(initialAbsMs: Double(seekTarget)) }
             return
         }
-        sentencePlayToken += 1
+
         currentExactClip = nil
         let endLimit = max(clamped + 500, timelineMaxMs + 60)
-        player.prepareAndPlay(url: url, startMs: clamped, endMs: endLimit, speed: speed, repeatRange: false) { [weak self] in
-            self?.P.playing = false; self?.P.paused = true
+        player.prepareAndPlay(url: url, startMs: clamped, endMs: endLimit, speed: speed, repeatRange: false,
+                              autoplay: wasPlaying) { [weak self] in
+            guard let self, self.sentencePlayToken == myTok else { return }
+            self.stopRangeFollow(commitPosition: true)
+            self.P.playing = false; self.P.paused = true
         }
         if !wasPlaying {
-            player.pause()
+            // autoplay=false 保证 seek 完成后保持暂停；选中句同步到播放头所在句
             P.playing = false; P.paused = true
+            lapLabel = "已定位到 \(Fmt.fmtTenths(clamped))" + (targetSentenceIdx.map { " · 第 \($0 + 1) 句" } ?? "")
         } else {
             P.playing = true; P.paused = false
+            startRangeFollow(initialAbsMs: Double(clamped))
+            lapLabel = "连续播放中 · 自动跟播当前句"
         }
     }
 
@@ -1648,7 +1679,7 @@ extension PracticeSession {
 
     func fineSeek(byDeltaMs delta: Int) {
         guard ModePolicy.fineSeekAllowed(mode: mode, abLoopOn: abLoopOn) else { return }
-        stopRangeFollow()
+        stopRangeFollow(commitPosition: false)
         let target = Int(player.currentAbsMs) + delta
         if abLoopOn, let a = abA, let b = abB {
             if IntervalModel.shouldExitLoopOnSeek(targetMs: target, startMs: a, endMs: b) {
@@ -1658,24 +1689,32 @@ extension PracticeSession {
         let endLimit = (abLoopOn ? abB : nil) ?? max(timelineMaxMs + 60, target + 1000)
         // 若当前播放器装载的是单句精剪 WAV（短文件），快退/快进需切回完整原声 URL 才能跨句定位；暂停态快进快退不擅自起播
         let wasPlaying = player.isPlaying
+        let safeTarget = max(0, target)
+        if mode == .freeListen, let ti = ModePolicy.sentenceIndex(atAbsMs: Double(safeTarget), delayMs: subtitleDelayMs, sentences: sentences) {
+            P.s = ti
+        }
         if let fullURL = effectiveAudioURL(), player.preparedUrlString == fullURL.absoluteString {
             player.seek(toAbsMs: target, endMs: endLimit)
             P.paused = !wasPlaying
             P.playing = wasPlaying
+            if wasPlaying { startRangeFollow(initialAbsMs: Double(safeTarget)) }
         } else if let fullURL = effectiveAudioURL() {
             epoch += 1; scheduleTask?.cancel()
             sentencePlayToken += 1
+            let myTok = sentencePlayToken
             currentExactClip = nil
             let seekEpoch = epoch
-            player.prepareAndPlay(url: fullURL, startMs: max(0, target), endMs: endLimit, speed: speed, repeatRange: abLoopOn) { [weak self] in
-                guard let self, self.epoch == seekEpoch else { return }
+            player.prepareAndPlay(url: fullURL, startMs: safeTarget, endMs: endLimit, speed: speed, repeatRange: abLoopOn,
+                                  autoplay: wasPlaying) { [weak self] in
+                guard let self, self.epoch == seekEpoch, self.sentencePlayToken == myTok else { return }
+                self.stopRangeFollow(commitPosition: true)
                 self.P.playing = false; self.P.paused = true
             }
             if !wasPlaying {
-                player.pause()
                 P.playing = false; P.paused = true
             } else {
                 P.playing = true; P.paused = false
+                startRangeFollow(initialAbsMs: Double(safeTarget))
             }
         }
     }
@@ -2498,14 +2537,16 @@ extension PracticeSession {
             return
         }
 
-        // 点击本行正在播放/准备中的按钮 -> 暂停或取消
-        let isPreparingRow = preparingSentenceIdx == idx || (P.s == idx && player.isPreparing && P.playing)
-        if P.s == idx && lsPhase != .speak && (player.isPlaying || isPreparingRow) {
+        // 点击当前正在发声（含区间跟播中的行）/准备中的按钮 -> 暂停或取消
+        let isPreparingRow = preparingSentenceIdx == idx || (displaySentenceIndex == idx && player.isPreparing && P.playing)
+        if displaySentenceIndex == idx && lsPhase != .speak && (player.isPlaying || isPreparingRow) {
+            let wasRangeFollow = rangeDisplayIdx != nil
             pausePlayback()
             preparingWatchTask?.cancel()
             preparingSentenceIdx = nil
             lsPhase = .idle
-            flashCardNotice(idx, icon: "pause.circle.fill", text: "已暂停第 \(idx + 1) 句 · 点「重播本句」从头再听", tone: "amber", duration: 4)
+            let msg = wasRangeFollow ? "已暂停跟播 · 停在第 \(idx + 1) 句（点本句「重播」可单独精练这句）" : "已暂停第 \(idx + 1) 句 · 点「重播本句」从头再听"
+            flashCardNotice(idx, icon: "pause.circle.fill", text: msg, tone: "amber", duration: 4)
             return
         }
 
@@ -2833,20 +2874,26 @@ extension PracticeSession {
         preview.stop()
     }
 
-    func stopRangeFollow() {
+    /// 停止区间/连续跟播。commitPosition=true 时（如用户主动暂停、区间自然播完）把跟播句落定为 P.s（仅自由精听），避免右侧跳回旧位置。
+    func stopRangeFollow(commitPosition: Bool = false) {
+        if commitPosition, let r = rangeDisplayIdx, (0..<sentences.count).contains(r), mode == .freeListen {
+            P.s = r
+        }
         rangeFollowTimer?.invalidate()
         rangeFollowTimer = nil
         rangeDisplayIdx = nil
     }
 
-    /// 100LS 整节区间播放时按主播放器绝对时钟匹配当前正在发声的字幕句，让中文字幕/盲听位置跟随声音。
-    private func startRangeFollow() {
+    /// 按主播放器绝对时钟匹配当前正在发声的字幕句，同时驱动左侧字幕卡与右侧「逐句精听」当前句高亮/滚动。
+    private func startRangeFollow(initialAbsMs: Double? = nil) {
         rangeFollowTimer?.invalidate()
-        rangeDisplayIdx = sentenceIndex(atAbsMs: player.currentAbsMs)
-        let t = Timer(timeInterval: 0.15, repeats: true) { [weak self] _ in
+        rangeDisplayIdx = sentenceIndex(atAbsMs: initialAbsMs ?? player.currentAbsMs)
+        let t = Timer(timeInterval: 0.12, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self, self.rangeFollowTimer != nil, self.player.isPlaying else { return }
-                if let idx = self.sentenceIndex(atAbsMs: self.player.currentAbsMs) { self.rangeDisplayIdx = idx }
+                guard let self, self.rangeFollowTimer != nil else { return }
+                if self.player.isPlaying, let idx = self.sentenceIndex(atAbsMs: self.player.currentAbsMs) {
+                    if self.rangeDisplayIdx != idx { self.rangeDisplayIdx = idx }
+                }
             }
         }
         RunLoop.main.add(t, forMode: .common)
@@ -2854,11 +2901,7 @@ extension PracticeSession {
     }
 
     private func sentenceIndex(atAbsMs ms: Double) -> Int? {
-        guard !sentences.isEmpty else { return nil }
-        let t = Int(ms.rounded()) - subtitleDelayMs
-        var best = 0
-        for (i, s) in sentences.enumerated() where s.startMs <= t + 150 { best = i }
-        return best
+        ModePolicy.sentenceIndex(atAbsMs: ms, delayMs: subtitleDelayMs, sentences: sentences)
     }
 
     /// 重建会话后只把状态机/字幕/提示就位，不自动播放原声（切全局轨道时静音待命）。

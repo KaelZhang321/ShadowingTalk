@@ -361,9 +361,9 @@ struct VideoStageView: View {
         if session.mode == .ls100 {
             return "100LS · \(session.ls100StageTitle) · \(Fmt.fmtMs(session.player.isPlaying ? Int(session.player.currentAbsMs) : (session.curSentence?.startMs ?? 0)))"
         }
-        return session.sentences.isEmpty
-            ? "原视频泛听 · \(session.section.startLabel)"
-            : "第 \(session.P.s + 1) / \(session.sentences.count) 句 · \(Fmt.fmtMs(Int(session.player.currentAbsMs)))"
+        if session.sentences.isEmpty { return "原视频泛听 · \(session.section.startLabel)" }
+        let prefix = session.rangeDisplayIdx != nil ? "跟播第" : "第"
+        return "\(prefix) \(session.displaySentenceIndex + 1) / \(session.sentences.count) 句 · \(Fmt.fmtMs(Int(session.player.currentAbsMs)))"
     }
 
     private func mosaicOverlay(in containerSize: CGSize) -> some View {

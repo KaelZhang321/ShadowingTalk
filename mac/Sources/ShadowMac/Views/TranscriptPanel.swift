@@ -82,10 +82,13 @@ struct FullTranscriptPanel: View {
                 }
                 .onAppear {
                     showGloss = app.prefs.readerShowGloss
-                    proxy.scrollTo(session.P.s, anchor: .center)
+                    proxy.scrollTo(session.displaySentenceIndex, anchor: .center)
                 }
                 .onChange(of: scrollNonce) { _ in
-                    withAnimation { proxy.scrollTo(session.P.s, anchor: .center) }
+                    withAnimation { proxy.scrollTo(session.displaySentenceIndex, anchor: .center) }
+                }
+                .onChange(of: session.displaySentenceIndex) { newVal in
+                    withAnimation(.easeOut(duration: 0.22)) { proxy.scrollTo(newVal, anchor: .center) }
                 }
             }
 
@@ -101,8 +104,8 @@ struct FullTranscriptPanel: View {
     }
 
     private func lineBlock(_ idx: Int, _ s: Sentence) -> some View {
-        let isCur = session.P.s == idx
-        let absElapsed = player.currentAbsMs - Double(s.startMs)
+        let isCur = session.displaySentenceIndex == idx
+        let absElapsed = player.currentAbsMs - Double(session.subtitleDelayMs) - Double(s.startMs)
         let activeWord = (isCur && player.isPlaying) ? s.wordIndexAt(elapsedMs: absElapsed) : -1
         let wordFont = min(24, max(15, session.fontSize - 7))
 

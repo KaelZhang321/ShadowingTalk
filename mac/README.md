@@ -2,7 +2,7 @@
 
 与「鹦鹉跟读 TV」同源的 **macOS 原生桌面客户端**：界面、播放、录音与评分用 **Swift + SwiftUI / AppKit + AVFoundation** 原生编写，不使用 Electron 或 WebView 网页套壳；自 v1.4.0 起在 App 资源目录内**内置本机独立引擎运行时**（完整服务端逻辑随包分发，仅监听本机回环地址）。
 
-- 当前版本：**`1.6.2`**（`CFBundleVersion = 10`，`CFBundleIdentifier = com.fubao.shadow.mac`）
+- 当前版本：**`1.6.3`**（`CFBundleVersion = 11`，`CFBundleIdentifier = com.fubao.shadow.mac`）
 - 系统要求：**macOS 13.0+**，**Apple Silicon（arm64）**
 - 默认数据来源：**本机独立引擎**（内置在 App 内的 Python 3.12 + yt-dlp + deno + 语料/字幕/切句/导入服务端代码，只在 `127.0.0.1` 回环地址运行，**不依赖任何外部服务器**，也不要求用户另装 Python/Homebrew/ffmpeg/Node/Deno）
 - 远程服务端：仅作可选模式（例如 Android 电视仍在使用的 `http://152.136.109.23:8765`，或自建服务器）；可在「设置 → 数据来源与本机独立引擎」一键切换。
@@ -10,14 +10,14 @@
 
 ## 下载与安装
 
-最新版 v1.6.2 发布在独立 GitHub Release **`mac-v1.6.2`**（与历史 TV 包、Mac 1.0.0 / 1.1.0 / 1.2.0 / 1.3.0 / 1.3.1 / 1.4.0 / 1.5.0 / 1.6.0 / 1.6.1 分开，永久保留不覆盖）：
+最新版 v1.6.3 发布在独立 GitHub Release **`mac-v1.6.3`**（与历史 TV 包、Mac 1.0.0 / 1.1.0 / 1.2.0 / 1.3.0 / 1.3.1 / 1.4.0 / 1.5.0 / 1.6.0 / 1.6.1 / 1.6.2 分开，永久保留不覆盖）：
 
-- `ParrotShadowingMac-v1.6.2-macOS-arm64.dmg`（推荐，约 65 MB）：打开后把 `ParrotShadowingMac.app` 拖入 `Applications`（镜像内已带 `/Applications` 快捷方式）。
-  - SHA-256：`2deb2f963b70f7bed5ba3f2cc8d8edbe343431ffb657327dc696719a6183d50f`
-- `ParrotShadowingMac-v1.6.2-macOS-arm64.zip`（约 60 MB）：解压后把 App 拖入「应用程序」。
-  - SHA-256：`16a248468bbdb0b1f2c6723820bf1efda982411655aada65d9534b251f64b830`
+- `ParrotShadowingMac-v1.6.3-macOS-arm64.dmg`（推荐，约 65 MB）：打开后把 `ParrotShadowingMac.app` 拖入 `Applications`（镜像内已带 `/Applications` 快捷方式）。
+  - SHA-256：`004d8cc78190c1c71a77f9107c172e8a9f435c0651f7e9eea2ef283701fe60db`
+- `ParrotShadowingMac-v1.6.3-macOS-arm64.zip`（约 60 MB）：解压后把 App 拖入「应用程序」。
+  - SHA-256：`86969bd15d848629d855b6101d6bfb4d18858a41cdb70130f7069d4376039e8e`
 
-> 历史版本保留位置：Mac 1.6.1 在 `mac-v1.6.1`，Mac 1.6.0 在 `mac-v1.6.0`，Mac 1.5.0 在 `mac-v1.5.0`，Mac 1.4.0 在 `mac-v1.4.0`，Mac 1.3.1 在 `mac-v1.3.1`，Mac 1.3.0 在 `mac-v1.3.0`，Mac 1.2.0 在 `mac-v1.2.0`，Mac 1.1.0 在 `mac-v1.1.0`，Mac 1.0.0 在原 Release `v1.4.0` 资产中（`v1.4.0` tag 是历史 TV/Mac 1.0 包，请勿混淆）。
+> 历史版本保留位置：Mac 1.6.2 在 `mac-v1.6.2`，Mac 1.6.1 在 `mac-v1.6.1`，Mac 1.6.0 在 `mac-v1.6.0`，Mac 1.5.0 在 `mac-v1.5.0`，Mac 1.4.0 在 `mac-v1.4.0`，Mac 1.3.1 在 `mac-v1.3.1`，Mac 1.3.0 在 `mac-v1.3.0`，Mac 1.2.0 在 `mac-v1.2.0`，Mac 1.1.0 在 `mac-v1.1.0`，Mac 1.0.0 在原 Release `v1.4.0` 资产中（`v1.4.0` tag 是历史 TV/Mac 1.0 包，请勿混淆）。
 
 > **给其他 Mac 安装**：拷过去 `.dmg`（或 `.zip`）即可，**对方不需要安装任何其它应用**（不用装 Homebrew、Python、yt-dlp、ffmpeg、Node、Deno）。硬性前提：对方电脑必须是 **Apple Silicon（arm64）+ macOS 13.0 及以上**（Intel Mac 不支持）。首次打开因未做 Apple 公证可能提示「无法验证开发者」：在 Finder 中**右键 App → 打开**，或执行：
 >
@@ -26,6 +26,21 @@
 > ```
 
 > **权限说明**：本包为 ad-hoc 签名（`codesign -s -`），非沙盒运行（保留本机数据目录读写与内嵌本地服务子进程能力）。首次使用麦克风跟读或导入「无英文字幕」的链接需要本机语音识别时，系统会弹窗请求「麦克风」与「语音识别」权限，点击允许即可（在「系统设置 → 隐私与安全性」中也可手动开启）。所有数据保存在 `~/Library/Application Support/ParrotShadowing/`，本机引擎数据与自定义课程保存在其下 `local_engine/`。
+
+## v1.6.3：左侧课程播放自动驱动右侧「逐句精听」跨句切换与高亮
+
+用户反馈「左边的课程在播放，但是右侧逐句精听没有跟着进行对应的切换，需要根据内容播放自动切换当前对应的右侧单句」。代码排查定位到 4 个根因并全部修复：
+
+1. **右栏只盯学习游标 `P.s`，与区间/连续播放时钟脱节**：100LS 第 1/2/5 遍整节播放时只更新 `rangeDisplayIdx` 给中间字幕小卡用，右栏 `sentenceQueueCard` 的 `isCur` 仍写死 `session.P.s == idx`，所以声音往后走了几十句，右侧绿框永远停在第 1 句。
+   - 修复：右栏当前句统一改用 `session.displaySentenceIndex`（跟播时取 `rangeDisplayIdx`，单句练习时即 `P.s`），高亮绿框/绿底序号、按钮状态、实时进度条与词级高亮全部跟随声音所在句；右侧「完整」全文页签 `FullTranscriptPanel` 与左上视频徽章同步跟随。
+2. **滚动回调里写死「播放中不滚动」**：原 `.onChange(of: session.P.s)` 只在 `mode == .freeListen || !player.isPlaying` 时滚动，100LS/七步播放中即使 `P.s` 变了也不滚。
+   - 修复：改为监听 `session.displaySentenceIndex`，变化时平滑居中滚动（`anchor: .center`）；「定位当前」「重听本句」与卡片词卡上下文 `sentIdx` 也统一使用 `displaySentenceIndex`。
+3. **多句区间/进度条连续播放没开跟播时钟**：多句 AB 循环、拖动进度条后从定位点连续播放（`scrubTimeline` 原实现一路播到小节末尾却不更新任何句下标）、`,`/`.` 跨句快进快退后，右栏和中字幕卡都卡在旧句。
+   - 修复：`startABLoop`、`scrubTimeline`、`fineSeek` 在播放态统一开启主时钟跟随（0.12s 采样，二分查找 `ModePolicy.sentenceIndex` 补偿 `subtitleDelayMs`、句间停顿保持上一句、距下一句 80ms 内提前切换）；`stopABLoop`/`clearABRange`/`exitLoopAtStart` 同步清理跟播避免残留。
+4. **跟播中暂停/点卡片反馈不一致与暂停拖动偷播竞态**：
+   - 自由精听跟播中暂停或自然播完时把 `P.s` 落定到当前跟播句（`stopRangeFollow(commitPosition: true)`），不再弹回起点句；100LS 整节跟播保持原书学习位置 `P.s` 与隐藏字幕不被篡改（卡片只按当前字幕阶段显隐，绝不因高亮泄露英文）。
+   - 跟播行按钮文案明确为实心绿 **「暂停跟播」**，卡内横幅显示 **「跟播中 · 当前第 X 句」**；点击正在跟播的这张卡片直接暂停跟播（原先判断 `P.s == idx` 会误重播单句）。
+   - 顺带根治底层竞态：`SegmentPlayer.prepareAndPlay` 新增 `autoplay` 参数。原先暂停态拖动进度条/快退快进先异步 `prepareAndPlay` 再立即 `player.pause()`，但 `seek` 完成回调里仍会强行 `play()` 导致偷播；现在 `autoplay: false` 在 seek 完成后显式保持暂停。
 
 ## v1.6.2：学习模式切换全链路审计与 16 项跨模式交互缺陷根治
 
@@ -362,13 +377,13 @@ mac/
 │       ├── Views/ImportLinkView.swift   # v1.4：「添加自定义链接学习」弹窗（输入/剪贴板/进度/日志，纯视图绑定共享模型）
 │       ├── Views/                       # RootView、ShelfView、HomeView、PracticeView、ABTimelineView、TranscriptPanel、
 │       │                                # LessonViews、PhrasesView、WordCardView、VocabAndSettingsViews（含本机引擎设置）等原生视图
-│       ├── ModeAudit.swift              # v1.6.2：--mode-audit 38 项真实 AppState/PracticeSession 跨模式与模式内集成断言（合成课程离线秒级跑完）
+│       ├── ModeAudit.swift              # v1.6.2：--mode-audit 42 项真实 AppState/PracticeSession 跨模式与模式内集成断言（合成课程离线秒级跑完）
 │       ├── SelfCheck.swift              # --selfcheck 本机引擎/播放器/循环/精讲/导入接口校验全链路自检
 │       └── UISnapshot.swift             # --ui-snapshot 31 屏真实窗口渲染与功能冒烟断言
-├── Tests/ShadowCoreTests/               # CoreTests(7) + Workbench(5) + IntervalAndPronunciation(12) + SentenceBoundary(7) + LS100(7) + MosaicMath(2) + V16CoreTests(5) + V161QueueFeedbackTests(4) + ModeSwitchingAuditTests(7) = 56 项 XCTest
+├── Tests/ShadowCoreTests/               # CoreTests(7) + Workbench(5) + IntervalAndPronunciation(12) + SentenceBoundary(7) + LS100(7) + MosaicMath(2) + V16CoreTests(5) + V161QueueFeedbackTests(4) + ModeSwitchingAuditTests(7) + PlaybackFollowTests(5) = 61 项 XCTest
 ├── THIRD_PARTY_NOTICES.md               # TideSparrow/shadowing-english MIT 许可证声明
 ├── tools/
-│   ├── build_app.sh                     # 56 项单测 → Release → 内嵌引擎准备 → .app → 全部 Mach-O 签名 → zip + DMG
+│   ├── build_app.sh                     # 61 项单测 → Release → 内嵌引擎准备 → .app → 全部 Mach-O 签名 → zip + DMG
 │   ├── prepare_local_engine.sh          # uv 安装独立 Python 3.12 / yt-dlp / yt-dlp-ejs / deno（仅构建机需要 uv 与网络）
 │   ├── stage_local_engine.py            # 组装可重定位引擎目录、清理 tkinter/测试目录、@rpath 修正、otool 审计与许可证汇总
 │   └── package_artifacts.py             # Python zipfile（保留权限与软链接）与 DMG 打包
@@ -385,7 +400,7 @@ mac/
 # 单测（外层沙箱环境中需加 --disable-sandbox；本机终端直接运行可省略）
 swift test --disable-sandbox
 
-# 完整构建 + 打包 dist/ParrotShadowingMac.app、v1.6.2 zip、dmg（保留历史本地旧版安装包）
+# 完整构建 + 打包 dist/ParrotShadowingMac.app、v1.6.3 zip、dmg（保留历史本地旧版安装包）
 ./tools/build_app.sh
 ```
 
@@ -399,14 +414,29 @@ APP=dist/ParrotShadowingMac.app/Contents/MacOS/ParrotShadowingMac
 # 1) 本机独立引擎启动/导入参数校验/LLM 热更接口/语料/音频缓存/AVPlayer/原视频 Range 206 与真实像素帧解码/精剪切句自检
 "$APP" --selfcheck
 
-# 2) 学习模式切换与模式内子功能 38 项集成审计（秒级离线跑完，输出 MODE_AUDIT_RESULT=PASS）
+# 2) 学习模式切换、模式内子功能与跟播 42 项集成审计（秒级离线跑完，输出 MODE_AUDIT_RESULT=PASS）
 "$APP" --mode-audit
 
 # 3) 31 屏真实 GUI 截图 + 功能冒烟（输出 /tmp/parrot_ui_shots，含 100LS 五阶段、中文字幕第2遍、AI 深解、SOE 卡、大字指南、LLM/SOE 设置与单句卡片即时反馈/内联成绩/录音横幅，校验 31 个 SHA-256 唯一与全部断言）
 "$APP" --ui-snapshot
 ```
 
-## 实测验证结论（v1.6.2）
+## 实测验证结论（v1.6.3）
+
+- **单元测试**：`swift test --disable-sandbox` **61/61 通过**（新增 `PlaybackFollowTests` 5 项：片头/片尾夹紧与空列表、句内/句间停顿/80ms 提前切句、字幕偏移 `delayMs` 补偿、真实 `Sentence` 映射、`SentenceQueueFeedback` 「暂停跟播」与普通「暂停本句」文案区分）。
+- **构建与签名**：`./tools/build_app.sh` 退出码 **0**，Release 编译 0 error，ad-hoc 签名 `codesign --verify --deep --strict` 通过（版本 `1.6.3 (11)`）。
+- **最终分发包串行验收全 PASS**：
+  - `--selfcheck`：退出码 **0**，`SELF_CHECK_RESULT=PASS`（[`docs/test-artifacts/selfcheck_v1.6.3.log`](docs/test-artifacts/selfcheck_v1.6.3.log)）。
+  - `--mode-audit`：退出码 **0**，**42/42 项 PASS**、`MODE_AUDIT_RESULT=PASS`（[`docs/test-artifacts/mode_audit_v1.6.3.log`](docs/test-artifacts/mode_audit_v1.6.3.log)，新增自由精听跟播暂停落定当前句、100LS 盲听跟播暂停不污染 `P.s` 与隐藏字幕等 4 项断言）。
+  - `--ui-snapshot`：退出码 **0**，`UI_SNAPSHOT_CAPTURED=31 UNIQUE_HASHES=31 PAUSE_OK=true FUNC_FAILED=`（`UI_SNAPSHOT_RESULT=PASS`，[`docs/test-artifacts/ui_snapshot_v1.6.3.log`](docs/test-artifacts/ui_snapshot_v1.6.3.log)）。真实课程流实测断言全部 PASS：多句 AB 开启自动激活跟播、退出循环同步退出跟播、**整节跟播跨句后右栏 `displaySentenceIndex` 跟到第 4 句而学习位置 `P.s` 保持第 1 句（`rangeIdx=3 P.s=0 playing=true`）**、暂停态拖动进度条后异步 seek 完成保持暂停不偷播。
+  - 构建日志归档 [`docs/test-artifacts/build_v1.6.3.log`](docs/test-artifacts/build_v1.6.3.log)，SHA-256 清单 [`docs/test-artifacts/sha256_v1.6.3.txt`](docs/test-artifacts/sha256_v1.6.3.txt)；31 张截图更新至 [`docs/screenshots-v1.6/`](docs/screenshots-v1.6/)，已目检第 23 屏：左侧播到第 4 句（跟播第 4/6 句），右侧列表自动居中滚到第 4 句并显示绿框、「暂停跟播」按钮与「跟播中 · 当前第 4 句」进度条。
+- **本机 `/Applications` 实装验证**：已替换为 `1.6.3 (11)`（旧版 1.6.2 移入 `~/.Trash/ParrotShadowingMac-v1.6.2-backup-*`），签名验证通过；启动后内嵌本机引擎 `127.0.0.1:18765/api/health` 返回 `ok:true, videosReady:766`，用户偏好 `shadow.learningTrack` 保持为原值 `ls100`。
+- **分发包 SHA-256（与 Release 资产一致）**：
+  - `ParrotShadowingMac-v1.6.3-macOS-arm64.zip`：63,374,226 B，SHA-256 `86969bd15d848629d855b6101d6bfb4d18858a41cdb70130f7069d4376039e8e`
+  - `ParrotShadowingMac-v1.6.3-macOS-arm64.dmg`：68,103,910 B，SHA-256 `004d8cc78190c1c71a77f9107c172e8a9f435c0651f7e9eea2ef283701fe60db`
+- **版本与发布铁律**：本轮纯 Mac 客户端改动，内嵌后端 `SERVER_VERSION` 保持 `1.6.0`；独立发布在 Release **`mac-v1.6.3`**，`mac-v1.6.2` 及更早共 10 个历史 Release 全部永久保留不覆盖。
+
+## 历史实测记录（v1.6.2）
 
 - **修复前复现（红灯证据）**：新增 `ModeSwitchingAuditTests` 在旧 `PracticeState.beginRecording()` 上跑出 **15 处断言失败**（步骤 0/1/2/4 录音后全被改成 `step=6`、字幕 `cc` 被改、遍数清零）；新增 `ModeAudit`（初版 17 项只用既有公开 API）在旧会话层跑出 **14/17 项 FAIL**（切轨道置 nil 变空白、`freeListen` 切普通小节残留 `freeListen`、`isRest` 存成 false、盲听亮英文跨句残留、选区间跨阶段残留、后台 speak 倒计时不停等）。
 - **修复后单元测试**：`swift test --disable-sandbox` **56/56 通过**（原 49 项 + `ModeSwitchingAuditTests` 7 项，覆盖录音不改步骤/遍数/cc、跨模式小节目标模式、恢复步骤夹紧与快练对齐、`LastSession.isRest` 小节查找、100LS 各阶段字幕策略与循环边界、快捷键与区间按钮文案）。`./tools/build_app.sh` 退出码 0，Release **0 error / 0 warning**（仅 `hdiutil` 弃用提示），`codesign --verify --deep --strict` 通过。

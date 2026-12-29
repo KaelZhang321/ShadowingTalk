@@ -240,7 +240,7 @@ struct PracticeView: View {
                             FlowLayout(spacing: 6, rowSpacing: 4, alignment: .leading) {
                                 ForEach(Array(s.words.prefix(18).enumerated()), id: \.offset) { idx, w in
                                     let gloss = LessonBuilder.wordGloss(deck: app.deck, token: w.w)
-                                    Button { session.tapWord(w.w, wordIdx: idx, sentIdx: session.P.s) } label: {
+                                    Button { session.tapWord(w.w, wordIdx: idx, sentIdx: session.displaySentenceIndex) } label: {
                                         HStack(spacing: 3) {
                                             Text(w.w).font(.system(size: 14, weight: .bold)).foregroundStyle(activeWord == idx ? Theme.brandGreenDark : Theme.heading)
                                             Text(gloss.isEmpty ? "" : gloss).font(.system(size: 10)).foregroundStyle(Theme.textSecondary)
@@ -253,7 +253,7 @@ struct PracticeView: View {
                         } else {
                             FlowLayout(spacing: 4, rowSpacing: 3, alignment: .leading) {
                                 ForEach(Array(s.words.enumerated()), id: \.offset) { idx, w in
-                                    Button { session.tapWord(w.w, wordIdx: idx, sentIdx: session.P.s) } label: {
+                                    Button { session.tapWord(w.w, wordIdx: idx, sentIdx: session.displaySentenceIndex) } label: {
                                         Text(w.w)
                                             .font(.system(size: min(19, max(14, session.fontSize * 0.62)), weight: .bold))
                                             .foregroundStyle(activeWord == idx ? Theme.brandGreenDark : Color(hex: 0x1E293B))
@@ -1023,17 +1023,19 @@ struct PracticeView: View {
 
             FlowLayout(spacing: 7, rowSpacing: 6) {
                 topToolPill("定位当前", icon: "scope", active: false) {
+                    let cur = session.displaySentenceIndex
                     locateNonce += 1
-                    highlightRow(session.P.s)
-                    session.flashCardNotice(session.P.s, icon: "scope", text: "已定位并高亮第 \(session.P.s + 1) 句", tone: "blue", duration: 3)
+                    highlightRow(cur)
+                    session.flashCardNotice(cur, icon: "scope", text: "已定位并高亮第 \(cur + 1) 句", tone: "blue", duration: 3)
                 }
-                .help("滚动到当前句并短暂高亮")
+                .help("滚动到当前正在播放/选中的句子并短暂高亮")
 
                 topToolPill("重听本句", icon: "arrow.clockwise", active: false) {
+                    let cur = session.displaySentenceIndex
                     if session.player.isPlaying || session.preparingSentenceIdx != nil { session.pausePlayback() }
-                    session.tapQueuePlay(session.P.s)
+                    session.tapQueuePlay(cur)
                     locateNonce += 1
-                    highlightRow(session.P.s)
+                    highlightRow(cur)
                 }
                 .help("从头重听当前句本句原声")
 
@@ -1133,8 +1135,9 @@ struct PracticeView: View {
                 }
                 .onAppear {
                     if session.P.step == 3 || session.P.step == 5, session.hardChecked.isEmpty { session.initHardChecked() }
+                    let initialIdx = session.displaySentenceIndex
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                        proxy.scrollTo(session.P.s, anchor: .top)
+                        proxy.scrollTo(initialIdx, anchor: .center)
                     }
                 }
                 .onChange(of: locateNonce) { _ in
@@ -1142,14 +1145,13 @@ struct PracticeView: View {
                         if scoreExpanded, session.lastScore != nil {
                             proxy.scrollTo("scoreCardTop", anchor: .top)
                         } else {
-                            proxy.scrollTo(session.P.s, anchor: .center)
+                            proxy.scrollTo(session.displaySentenceIndex, anchor: .center)
                         }
                     }
                 }
-                .onChange(of: session.P.s) { newVal in
-                    if session.mode == .freeListen || !player.isPlaying {
-                        withAnimation { proxy.scrollTo(newVal, anchor: .center) }
-                    }
+                .onChange(of: session.displaySentenceIndex) { newVal in
+                    // 声音播到哪句，右侧列表就自动高亮并居中滚动到哪句（含整节/区间跟播、AB 循环、连续通读）
+                    withAnimation(.easeOut(duration: 0.22)) { proxy.scrollTo(newVal, anchor: .center) }
                 }
                 .onChange(of: session.lastScore != nil) { hasScore in
                     if hasScore, session.rightTab == 0 {
@@ -1162,7 +1164,8 @@ struct PracticeView: View {
     }
 
     private func sentenceQueueCard(_ idx: Int, _ s: Sentence) -> some View {
-        let isCur = session.P.s == idx
+        // 跟播期间以正在发声的句下标为准；单句练习时 displaySentenceIndex == P.s
+        let isCur = session.displaySentenceIndex == idx
         let showRowText = session.subMode != .hidden && session.subMode != .chinese && (session.mode == .freeListen || session.ccOn)
         let saved = app.isPhraseSaved(english: s.text, vid: session.course.id, startMs: s.startMs)
         let inReview = app.review.contains(s.text)
@@ -1178,7 +1181,8 @@ struct PracticeView: View {
             playerPlaying: player.isPlaying,
             preparing: isPreparingRow,
             paused: session.P.paused,
-            inSpeakWindow: isCur && session.lsPhase == .speak
+            inSpeakWindow: isCur && session.lsPhase == .speak,
+            isRangeFollow: session.rangeDisplayIdx != nil
         )
         let recordSpec = SentenceQueueFeedback.recordButton(
             isThisRowRecording: isThisRecording,
@@ -1394,16 +1398,17 @@ struct PracticeView: View {
                     }
                     .padding(8)
                     .background(RoundedRectangle(cornerRadius: 10).fill(Color(hex: 0xFFFBEB)))
-                } else if player.isPlaying && session.P.playing {
+                } else if player.isPlaying && (session.P.playing || session.rangeDisplayIdx != nil) {
                     let prog = SentenceQueueFeedback.playProgress(currentAbsMs: player.currentAbsMs, startMs: s.startMs + session.subtitleDelayMs, durMs: s.durMs)
+                    let isFollow = session.rangeDisplayIdx != nil
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 6) {
-                            Image(systemName: session.loopCurrentSentence ? "repeat.1.circle.fill" : "speaker.wave.2.fill")
+                            Image(systemName: session.loopCurrentSentence ? "repeat.1.circle.fill" : (isFollow ? "waveform" : "speaker.wave.2.fill"))
                                 .font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.brandGreenDark)
-                            Text(session.loopCurrentSentence ? "单句循环播放中" : "正在播放本句")
+                            Text(isFollow ? "跟播中 · 当前第 \(idx + 1) 句" : (session.loopCurrentSentence ? "单句循环播放中" : "正在播放本句"))
                                 .font(.system(size: 11.5, weight: .heavy)).foregroundStyle(Theme.brandGreenDark)
                             Spacer()
-                            Text(String(format: "%.1fs / %.1fs", min(Double(s.durMs), max(0, player.currentAbsMs - Double(s.startMs))) / 1000.0, Double(s.durMs) / 1000.0))
+                            Text(String(format: "%.1fs / %.1fs", min(Double(s.durMs), max(0, player.currentAbsMs - Double(s.startMs + session.subtitleDelayMs))) / 1000.0, Double(s.durMs) / 1000.0))
                                 .font(.system(size: 10.5, weight: .semibold, design: .monospaced)).foregroundStyle(Theme.brandGreenDark)
                         }
                         GeometryReader { g in

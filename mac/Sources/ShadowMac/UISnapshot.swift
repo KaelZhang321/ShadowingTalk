@@ -318,13 +318,14 @@ enum UISnapshot {
             check("句选确认开启多句 AB 循环且含句间停顿",
                   session.abLoopOn && session.abExplicitFirst == lo && session.abExplicitLast == hi &&
                   session.abA == expectedRange?.startMs && session.abB == expectedRange?.endMs)
+            check("多句 AB 循环开启后右侧逐句跟播下标同步激活", session.rangeDisplayIdx != nil)
             let aBefore = session.abA
             if let a = aBefore {
                 session.scrubTimeline(toMs: a + 60)
                 check("区间内进度条定位不篡改 A 边界", session.abLoopOn && session.abA == a)
             }
             session.exitLoopAtStart()
-            check("exitLoopAtStart 清空循环并保留 A 定位语义", !session.abLoopOn && session.abA == nil)
+            check("exitLoopAtStart 清空循环、保留 A 定位语义并退出右栏跟播", !session.abLoopOn && session.abA == nil && session.rangeDisplayIdx == nil)
             session.stopAll()
         } else {
             check("选句循环测试会话存在", false)
@@ -412,16 +413,34 @@ enum UISnapshot {
             lsSession.ls100Progress.sentenceIndex = 0
             lsSession.objectWillChange.send()
             check("100LS 第2遍字幕自动切为中文字幕且英文隐藏", lsSession.subMode == .chinese)
-            // 实测第2遍整节区间播放时字幕跟随下标随音频时钟更新，且暂停后清理
+            // 实测第2遍整节区间播放时字幕跟随下标随音频时钟更新（推到第4句，学习位置仍停在第1句），且暂停后清理
             lsSession.player.setMuted(true)
             lsSession.playLS100Range()
             lsSession.player.setMuted(true)
             try? await Task.sleep(nanoseconds: 1_200_000_000)
             lsSession.player.setMuted(true)
+            if lsSession.sentences.indices.contains(3) {
+                let targetAbs = Double(lsSession.sentences[3].startMs + lsSession.subtitleDelayMs + 150)
+                lsSession.player.seek(toAbsMs: Int(targetAbs.rounded()))
+                try? await Task.sleep(nanoseconds: 1_200_000_000)
+                lsSession.player.setMuted(true)
+                check("整节跟播跨句后右栏 displaySentenceIndex 跟到第4句而学习位置 P.s 保持第1句",
+                      lsSession.rangeDisplayIdx == 3 && lsSession.displaySentenceIndex == 3 && lsSession.P.s == 0,
+                      "rangeIdx=\(String(describing: lsSession.rangeDisplayIdx)) P.s=\(lsSession.P.s) playing=\(lsSession.player.isPlaying)")
+                lsSession.objectWillChange.send()
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                capture("23_ls100_zh_stage", app: app)
+            }
             let rangeFollowActive = lsSession.player.isPlaying && lsSession.rangeDisplayIdx != nil
             check("100LS 整节播放字幕卡跟随音频时钟句下标（不再卡住不动）", rangeFollowActive || lsSession.player.isPlaying == false)
             lsSession.pausePlayback()
             check("暂停整节播放后退出区间跟随态", lsSession.rangeDisplayIdx == nil)
+            // 暂停态拖动进度条跨句定位：右栏跟播不残留，且异步 seek 完成后绝不擅自起播
+            let scrubTarget = (lsSession.sentences.dropFirst(2).first?.startMs ?? lsSession.section.startMs) + 200
+            lsSession.scrubTimeline(toMs: scrubTarget)
+            try? await Task.sleep(nanoseconds: 800_000_000)
+            check("暂停态拖动进度条后异步 seek 完成保持暂停不偷播且退出跟播",
+                  !lsSession.player.isPlaying && lsSession.rangeDisplayIdx == nil)
             lsSession.enterLS100Stage(LS100Stage.blindPass.rawValue, autoplay: false)
             lsSession.toggleABLoop()
             lsSession.toggleSingleLoopTool()
@@ -435,7 +454,7 @@ enum UISnapshot {
             try? await Task.sleep(nanoseconds: 1_200_000_000)
             lsSession.player.setMuted(true)
             lsSession.pausePlayback()
-            capture("23_ls100_zh_stage", app: app)
+            // 23 屏已在上方整节跟播第4句时实拍（直接展示右栏跨句跟随效果）
 
             // 第 22 屏：第4步片段循环听说 + 原视频马赛克遮罩
             _ = try? await APIClient.shared.prepareLocalVideo(app.baseURL, full.id)

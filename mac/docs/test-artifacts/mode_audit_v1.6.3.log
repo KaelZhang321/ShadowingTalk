@@ -1,0 +1,45 @@
+[MODE_AUDIT PASS] 切换全局轨道后保留活动练习会话（不置空）
+[MODE_AUDIT PASS] 切换 100LS 后会话模式立即变为 ls100: actual=Optional("ls100")
+[MODE_AUDIT PASS] 切换轨道后保持同一小节与同一句位置: sec=1 s=3
+[MODE_AUDIT PASS] 后台切轨道重建会话时不自动外放声音
+[MODE_AUDIT PASS] 偏好同值但模式一致时保持稳定会话
+[MODE_AUDIT PASS] 100LS 切回七步保持课程小节与句子上下文
+[MODE_AUDIT PASS] freeListen 会话切到普通小节回到全局 100LS 轨道: actual=Optional("ls100")
+[MODE_AUDIT PASS] 无字幕区间会话保存 LastSession.isRest = true: isRest=true sec=101
+[MODE_AUDIT PASS] 区间泛听主按钮文案不出现「本句」: actual=播放本区间
+[MODE_AUDIT PASS] 100LS 第1遍盲听临时亮英文后跳到下一句自动收回英文: subMode=hidden
+[MODE_AUDIT PASS] 100LS 盲听开启 AB 标记时切句仍走 LS100 字幕与进度规则: subMode=hidden s=3 lsIdx=3
+[MODE_AUDIT PASS] 进入选区间后标志为 true（前置条件）
+[MODE_AUDIT PASS] 切换 100LS 阶段自动取消选区间模式，避免按钮串成选点
+[MODE_AUDIT PASS] 切走页面到后台时 100LS 跟读窗口停止倒计时并退出 speak 态: lsPhase=idle
+[MODE_AUDIT PASS] 同一步骤内手动勾选难点不被刷新覆盖
+[MODE_AUDIT PASS] 从第4步（弄懂原文）跳到第6步（单练难点）重新初始化难点勾选: hard=[0, 1, 2, 3, 4]
+[MODE_AUDIT PASS] 七步会话模式保持 sevenStep
+[MODE_AUDIT PASS] 恢复七步进度到第5步（不看原文跟读）：步骤、句索引、字幕全对齐: step=4 sub=hidden
+[MODE_AUDIT PASS] 快练模式恢复到非快练步骤时自动对齐到最近快练步骤（第3步同步朗读）: step=2
+[MODE_AUDIT PASS] 恢复到第1步盲听时字幕默认隐藏
+[MODE_AUDIT PASS] 退出练习到小节列表彻底清空 activePractice 并回到课程详情
+[MODE_AUDIT PASS] 无字幕区间泛听会话在切换全局轨道时保持区间工具属性
+[MODE_AUDIT PASS] 全局模式同值但残留 freeListen 会话时也能自愈为 100LS
+[MODE_AUDIT PASS] 100LS 无字幕第1遍 禁止单句/AB/区间循环抢占整节流程
+[MODE_AUDIT PASS] 100LS 中文字幕 禁止单句/AB/区间循环抢占整节流程
+[MODE_AUDIT PASS] 100LS 97遍盲跟 禁止单句/AB/区间循环抢占整节流程
+[MODE_AUDIT PASS] 100LS 第3步英文字幕精学允许循环工具
+[MODE_AUDIT PASS] 第3步允许进入句子区间选择
+[MODE_AUDIT PASS] 第3步选区间中途切回盲听自动取消选区间
+[MODE_AUDIT PASS] 盲听隐藏字幕下点词下释义不泄露英文
+[MODE_AUDIT PASS] 第2遍中文字幕阶段点选其他卡片保持只显中文
+[MODE_AUDIT PASS] 第2遍中文字幕阶段点词下释义不误切英文
+[MODE_AUDIT PASS] 暂停播放同时取消辅助原声试听标记并进入暂停态
+[MODE_AUDIT PASS] 会话内 switchMode 切到 100LS 时彻底清理上一模式循环与选区间状态
+[MODE_AUDIT PASS] switchMode 切到自由精听恢复字幕与自由精听状态
+[MODE_AUDIT PASS] switchMode 切回七步按当前步骤恢复字幕显隐
+[MODE_AUDIT PASS] 100LS 第5步收藏按钮发卡片回执且不改变隐藏字幕
+[MODE_AUDIT PASS] 取消收藏同样给出原位回执
+[MODE_AUDIT PASS] 区间跟播时右侧当前句下标优先取正在发声句（displaySentenceIndex）
+[MODE_AUDIT PASS] 自由精听区间跟播中暂停：退出跟播且把当前选中句落定到刚听到的句子: s=4
+[MODE_AUDIT PASS] 100LS 盲听整节跟播右栏跟到第4句且字幕仍隐藏
+[MODE_AUDIT PASS] 100LS 整节跟播暂停退出跟播但不篡改原书学习位置 P.s 与隐藏字幕: s=1
+MODE_AUDIT_DONE failures=0/42
+MODE_AUDIT_RESULT=PASS
+MODE_AUDIT_SUMMARY checks=42 failures=0

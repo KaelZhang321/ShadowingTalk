@@ -24,7 +24,8 @@ public enum SentenceQueueFeedback {
                                   playerPlaying: Bool,
                                   preparing: Bool,
                                   paused: Bool,
-                                  inSpeakWindow: Bool) -> QueueButtonSpec {
+                                  inSpeakWindow: Bool,
+                                  isRangeFollow: Bool = false) -> QueueButtonSpec {
         if isCurrent && preparing {
             return QueueButtonSpec(icon: "", label: "正在准备音频…", tone: "amber", filled: false, showSpinner: true)
         }
@@ -32,7 +33,7 @@ public enum SentenceQueueFeedback {
             return QueueButtonSpec(icon: "speaker.wave.2.fill", label: "重听本句", tone: "blue", filled: false)
         }
         if isCurrent && playerPlaying {
-            return QueueButtonSpec(icon: "pause.fill", label: "暂停本句", tone: "green", filled: true)
+            return QueueButtonSpec(icon: "pause.fill", label: isRangeFollow ? "暂停跟播" : "暂停本句", tone: "green", filled: true)
         }
         if isCurrent && paused {
             return QueueButtonSpec(icon: "play.fill", label: "重播本句", tone: "green", filled: false)

@@ -34,8 +34,9 @@ final class SegmentPlayer: ObservableObject {
     private var onEnd: (() -> Void)?
     private(set) var preparedUrlString: String?
 
-    /// 在全文件 URL 上播放绝对毫秒区间 [startMs, endMs)
-    func prepareAndPlay(url: URL, startMs: Int, endMs: Int, speed: Float, repeatRange: Bool = false, completion: @escaping () -> Void) {
+    /// 在全文件 URL 上播放绝对毫秒区间 [startMs, endMs)。autoplay=false 时 seek 完成后停在起点（用于暂停态拖动进度条，绝不异步偷播）。
+    func prepareAndPlay(url: URL, startMs: Int, endMs: Int, speed: Float, repeatRange: Bool = false,
+                        autoplay: Bool = true, completion: @escaping () -> Void) {
         loadError = ""
         let key = url.absoluteString
         lapToken += 1
@@ -68,7 +69,7 @@ final class SegmentPlayer: ObservableObject {
                     self.isPreparing = false
                     let origin = Double(startMs) / 1000.0
                     self.seekAndPlay(p, startMs: startMs, endMs: endMs, speed: speed,
-                                     absOriginSec: origin, mediaStartSec: origin, onEnd: completion)
+                                     absOriginSec: origin, mediaStartSec: origin, autoplay: autoplay, onEnd: completion)
                 } catch {
                     guard let self, token == self.lapToken else { return }
                     self.isPreparing = false
@@ -78,7 +79,7 @@ final class SegmentPlayer: ObservableObject {
         } else if let p = player {
             let origin = Double(startMs) / 1000.0
             seekAndPlay(p, startMs: startMs, endMs: endMs, speed: speed,
-                        absOriginSec: origin, mediaStartSec: origin, onEnd: completion)
+                        absOriginSec: origin, mediaStartSec: origin, autoplay: autoplay, onEnd: completion)
         }
     }
 
@@ -133,14 +134,14 @@ final class SegmentPlayer: ObservableObject {
     }
 
     private func seekAndPlay(_ p: AVPlayer, startMs: Int, endMs: Int, speed: Float,
-                             absOriginSec: Double, mediaStartSec: Double, onEnd: @escaping () -> Void) {
+                             absOriginSec: Double, mediaStartSec: Double, autoplay: Bool = true, onEnd: @escaping () -> Void) {
         lapToken += 1
         let token = lapToken
         segStartSec = mediaStartSec
         segEndSec = max(mediaStartSec + 0.05, Double(endMs - startMs) / 1000.0 + mediaStartSec)
         self.absOriginSec = absOriginSec
         rate = speed
-        self.onEnd = onEnd
+        self.onEnd = autoplay ? onEnd : nil
         positionMs = 0
         currentAbsMs = absOriginSec * 1000.0
         isSeeking = true
@@ -156,9 +157,15 @@ final class SegmentPlayer: ObservableObject {
                     self.loadError = "定位到句子时间轴失败"
                     return
                 }
-                self.isPlaying = true
-                self.player?.defaultRate = self.rate
-                self.player?.play()
+                if autoplay {
+                    self.isPlaying = true
+                    self.player?.defaultRate = self.rate
+                    self.player?.play()
+                } else {
+                    // 暂停态定位：seek 完成后保持暂停，不触发起播也不挂 onEnd
+                    self.isPlaying = false
+                    self.player?.pause()
+                }
             }
         }
     }

@@ -247,6 +247,27 @@ enum ModeAudit {
         check(starLS.cardNotices[1] != nil, "取消收藏同样给出原位回执")
         starLS.stopAll()
 
+        // 16. 播放时钟跟播：displaySentenceIndex 优先反映声音所在句；暂停自由精听跟播落定当前句，100LS 整节跟播不污染学习位置
+        let ff = PracticeSession(app: app, full: course, section: sec1, resumeS: 0, mode: .freeListen, autoplayOnEnter: false)
+        ff.P.s = 1
+        ff.rangeDisplayIdx = 4
+        check(ff.displaySentenceIndex == 4 && ff.displaySentence?.startMs == ff.sentences[4].startMs,
+              "区间跟播时右侧当前句下标优先取正在发声句（displaySentenceIndex）")
+        ff.pausePlayback()
+        check(ff.rangeDisplayIdx == nil && ff.P.s == 4,
+              "自由精听区间跟播中暂停：退出跟播且把当前选中句落定到刚听到的句子", "s=\(ff.P.s)")
+        ff.stopRangeFollow()
+
+        let lff = PracticeSession(app: app, full: course, section: sec1, resumeS: 1, mode: .ls100, autoplayOnEnter: false)
+        lff.enterLS100Stage(LS100Stage.blindPass.rawValue, autoplay: false)
+        lff.rangeDisplayIdx = 3
+        check(lff.displaySentenceIndex == 3 && lff.subMode == .hidden, "100LS 盲听整节跟播右栏跟到第4句且字幕仍隐藏")
+        lff.pausePlayback()
+        check(lff.rangeDisplayIdx == nil && lff.P.s == 1 && lff.subMode == .hidden,
+              "100LS 整节跟播暂停退出跟播但不篡改原书学习位置 P.s 与隐藏字幕", "s=\(lff.P.s)")
+        lff.stopAll()
+        ff.stopAll()
+
         print("MODE_AUDIT_DONE failures=\(failures)/\(totalChecks)")
         return failures == 0
     }

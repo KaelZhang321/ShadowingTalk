@@ -80,4 +80,22 @@ public enum ModePolicy {
         return sections.first(where: { $0.n == last.sec })
             ?? restSections.first(where: { $0.n == last.sec })
     }
+
+    /// 按主播放器绝对音频时钟（毫秒）匹配当前正在发声的字幕句下标（二分查找，O(log n)）。
+    /// - `t = absMs - delayMs`：补偿用户设置的「字幕偏移」（音频时间轴与字幕时间轴对齐关系与卡片一致）；
+    /// - 片头未第一句前落到第 1 句；句间停顿保持上一句，距下一句起点 <= 80ms 时提前切到下一句；超出末句仍停末句。
+    public static func sentenceIndex(atAbsMs absMs: Double, delayMs: Int, sentenceStartsMs: [Int]) -> Int? {
+        guard !sentenceStartsMs.isEmpty, absMs.isFinite else { return nil }
+        let target = Int(absMs.rounded()) - delayMs + 80
+        var lo = 0, hi = sentenceStartsMs.count
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if sentenceStartsMs[mid] <= target { lo = mid + 1 } else { hi = mid }
+        }
+        return max(0, min(sentenceStartsMs.count - 1, lo - 1))
+    }
+
+    public static func sentenceIndex(atAbsMs absMs: Double, delayMs: Int, sentences: [Sentence]) -> Int? {
+        sentenceIndex(atAbsMs: absMs, delayMs: delayMs, sentenceStartsMs: sentences.map(\.startMs))
+    }
 }
