@@ -13,6 +13,7 @@ struct CourseDetailView: View {
     @State private var regenSheetMode: Int? = nil // 0 普通重生成 / 1 仅 AI 精讲卡
     @State private var aiLessons: [AILessonCard] = []
     @State private var showLessonCards = false
+    @State private var showCourseMap = false
 
     private let gridCols = [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
 
@@ -169,6 +170,10 @@ struct CourseDetailView: View {
         .sheet(isPresented: $showLessonCards) {
             AILessonCardsSheet(cards: aiLessons, courseTitle: course.title)
         }
+        .sheet(isPresented: $showCourseMap) {
+            CourseMapView(course: course)
+                .environmentObject(app)
+        }
     }
 
     private struct SheetModeItem: Identifiable {
@@ -266,6 +271,13 @@ struct CourseDetailView: View {
                         .contextMenu {
                             Button("从首个未完成位置继续（整课模式）") { app.startFullCoursePractice(full: course, startFromUnfinished: true) }
                         }
+                        Button {
+                            showCourseMap = true
+                        } label: {
+                            Label("思维导图 / 大纲", systemImage: "point.3.connected.trianglepath.dotted")
+                        }
+                        .toyOutline(Theme.brandGreenDark, fontSize: 13)
+                        .help("生成整课可视化思维导图（节点点击跳时间码原句）与时间轴大纲，支持 AI 精编或本地秒出")
                         if !course.audioPlayable {
                             Button("换一门可播放课程") {
                                 if let rec = app.recommendedPlayable(excludeId: course.id) {

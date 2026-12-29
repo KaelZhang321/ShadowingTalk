@@ -46,8 +46,11 @@ struct LessonDetailContent: View {
             }
 
             ScrollView {
-                warmCard(currentCard)
-                    .padding(.bottom, 4)
+                VStack(alignment: .leading, spacing: 12) {
+                    warmCard(currentCard)
+                    lessonExtraBlocks
+                }
+                .padding(.bottom, 4)
             }
 
             footerBar
@@ -56,6 +59,83 @@ struct LessonDetailContent: View {
         .onChange(of: lesson.id) { _ in cardIdx = 0 }
         .onDisappear {
             if narrator.activeKey?.contains(lesson.id) == true { LessonNarrator.shared.stop() }
+        }
+    }
+
+    @ViewBuilder
+    private var lessonExtraBlocks: some View {
+        // 六段式精讲补充维度：难度 / 语用文化 / 学习建议
+        if !lesson.difficultyLevel.isEmpty || !lesson.culturalNote.isEmpty || !lesson.learningTips.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("六段精讲补充").font(.system(size: 12, weight: .heavy)).foregroundStyle(Theme.heading)
+                if !lesson.difficultyLevel.isEmpty {
+                    Label(lesson.difficultyLevel, systemImage: "chart.bar.fill")
+                        .font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Theme.primaryBlueDark)
+                }
+                if !lesson.culturalNote.isEmpty {
+                    Label(lesson.culturalNote, systemImage: "globe")
+                        .font(.system(size: 11.5)).foregroundStyle(Theme.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if !lesson.learningTips.isEmpty {
+                    Label(lesson.learningTips, systemImage: "mic.fill")
+                        .font(.system(size: 11.5)).foregroundStyle(Theme.brandGreenDark)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(12)
+            .background(RoundedRectangle(cornerRadius: 14).fill(Theme.skyLight.opacity(0.65)))
+        }
+
+        // 奶油黄生词卡（IPA + 语境义 + 搭配 + 例句 + 星标收词）
+        if !lesson.allVocab.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("生词词卡").font(.system(size: 12.5, weight: .heavy)).foregroundStyle(Theme.heading)
+                    Text("点星标收进 FSRS 复习中心").font(.system(size: 10.5)).foregroundStyle(Theme.textSecondary)
+                    Spacer()
+                }
+                ForEach(lesson.allVocab) { v in
+                    let starred = app.isWordCollectedInSrs(v.word)
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(alignment: .firstTextBaseline, spacing: 7) {
+                            Text(v.word).font(.system(size: 14, weight: .heavy)).foregroundStyle(Theme.heading)
+                            if !v.ipa.isEmpty {
+                                Text(v.ipa).font(.system(size: 11.5)).foregroundStyle(Theme.textSecondary)
+                            }
+                            Spacer()
+                            Button {
+                                LessonNarrator.shared.speak(key: "lvocab-\(v.id)", segments: [LessonSpeechSegment(language: "en-US", text: v.word)], rate: app.prefs.lessonSpeechRate)
+                            } label: {
+                                Image(systemName: "speaker.wave.2.fill").font(.system(size: 13)).foregroundStyle(Theme.brandGreen)
+                            }.buttonStyle(.plain).help("朗读单词")
+                            Button {
+                                app.toggleSrsWord(front: v.word, ipa: v.ipa, back: v.meaning,
+                                                  note: v.usage.isEmpty ? v.example : "\(v.usage) · \(v.example)",
+                                                  sourceSentence: lesson.english, sourceZh: lesson.overallMeaning,
+                                                  vid: lesson.vid, courseTitle: lesson.courseTitle,
+                                                  sec: lesson.sectionN, si: lesson.si, startMs: lesson.startMs, endMs: lesson.endMs)
+                            } label: {
+                                Image(systemName: starred ? "star.fill" : "star").font(.system(size: 15, weight: .bold))
+                                    .foregroundStyle(starred ? Theme.amber : Theme.textSecondary)
+                            }.buttonStyle(.plain).help(starred ? "已星标收进复习中心，点击取消" : "星标收进复习中心（带 IPA 与原句出处）")
+                        }
+                        Text(v.meaning).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.brandGreenDark)
+                        if !v.usage.isEmpty {
+                            Text("搭配：\(v.usage)").font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
+                        }
+                        if !v.example.isEmpty {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(v.example).font(.system(size: 11.5, weight: .medium)).foregroundStyle(Theme.textPrimary)
+                                if !v.exampleZh.isEmpty { Text(v.exampleZh).font(.system(size: 10.5)).foregroundStyle(Theme.textSecondary) }
+                            }
+                        }
+                    }
+                    .padding(12)
+                    .background(RoundedRectangle(cornerRadius: 14).fill(Theme.warmCardBg))
+                    .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(starred ? Theme.amber.opacity(0.5) : Theme.warmCardStroke, lineWidth: 1.2))
+                }
+            }
         }
     }
 
@@ -380,6 +460,14 @@ struct InlineLessonPanel: View {
                                 .background(Capsule().fill(Color(hex: 0xFFF7E8)))
                         }
                         Spacer(minLength: 2)
+                        Button { session.collectKeyWord(item) } label: {
+                            let starred = app.isWordCollectedInSrs(item.word.isEmpty ? item.token : item.word)
+                            Image(systemName: starred ? "star.fill" : "star")
+                                .font(.system(size: 14, weight: .bold))
+                                .foregroundStyle(starred ? Theme.amber : Theme.textSecondary)
+                                .frame(width: 24, height: 24)
+                        }
+                        .buttonStyle(.plain).help("星标收进复习中心（含 IPA 与原句出处）")
                         Button {
                             session.tapWord(item.token, wordIdx: item.wordIdx, sentIdx: session.P.s, sentence: s)
                         } label: {
@@ -517,7 +605,7 @@ struct InlineLessonPanel: View {
                         Label("听原声模仿", systemImage: "speaker.wave.2.fill").font(.system(size: 11, weight: .bold))
                     }.toyPrimary(Theme.brandGreen, shadow: Theme.brandGreenDark, fontSize: 11)
                 }
-                LiaisonSubtitleView(sentence: s, deck: app.deck, showGloss: true, showLiaison: true, fontSize: 15.5)
+                LiaisonSubtitleView(sentence: s, deck: app.deck, showGloss: true, showLiaison: true, fontSize: 15.5, collectedForms: app.srsDeck.collectedSurfaceForms)
             }
             .padding(11)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -617,6 +705,8 @@ struct InlineLessonPanel: View {
                 Spacer(minLength: 2)
                 if session.lessonLoading { ProgressView().controlSize(.small) }
                 if session.activeLesson != nil {
+                    Button("去对话") { session.rightTab = 3 }
+                        .buttonStyle(.plain).font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.brandGreenDark)
                     Button("重新生成") { session.openLessonForCurrent(forceLLM: true) }
                         .buttonStyle(.plain).font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.primaryBlueDark)
                         .disabled(session.lessonLoading)

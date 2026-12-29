@@ -44,6 +44,25 @@ final class CustomImportModel: ObservableObject {
         }
     }
 
+    /// 从 TXT/MD/EPUB/SRT/本地音视频导入课程：payload 传给本机引擎 /api/local/import_material，之后复用同一轮询与 ASR 兜底。
+    func startMaterial(payload: [String: Any], app: AppState) {
+        task?.cancel()
+        task = Task { @MainActor in
+            _ = await runMaterial(payload: payload, app: app)
+        }
+    }
+
+    func runMaterialAndWait(payload: [String: Any], app: AppState) async -> Bool {
+        await runMaterial(payload: payload, app: app)
+        return errorMessage.isEmpty && !lastDoneVideoId.isEmpty
+    }
+
+    private func runMaterial(payload: [String: Any], app: AppState) async -> Bool {
+        return await executeImport(app: app, sheetAutoClose: true) { base in
+            try await APIClient.shared.importMaterialJob(base, payload: payload)
+        }
+    }
+
     func runAndWait(url: String, app: AppState) async -> Bool {
         await run(rawURL: url.trimmingCharacters(in: .whitespacesAndNewlines), app: app)
         return errorMessage.isEmpty && !lastDoneVideoId.isEmpty
@@ -58,6 +77,12 @@ final class CustomImportModel: ObservableObject {
 
     private func run(rawURL: String, app: AppState) async {
         guard !rawURL.isEmpty else { return }
+        _ = await executeImport(app: app, sheetAutoClose: true) { base in
+            try await APIClient.shared.importCustomLink(base, url: rawURL)
+        }
+    }
+
+    private func executeImport(app: AppState, sheetAutoClose: Bool, starter: (String) async throws -> String) async -> Bool {
         isRunning = true
         errorMessage = ""
         lastDoneVideoId = ""
@@ -79,7 +104,7 @@ final class CustomImportModel: ObservableObject {
             guard !localBase.isEmpty else {
                 throw APIError.network(localEngineErrorText(app))
             }
-            let jobId = try await APIClient.shared.importCustomLink(localBase, url: rawURL)
+            let jobId = try await starter(localBase)
             appendLog("已创建导入任务 \(jobId)")
             var asrAttempted = false
             var lastStageLogged = ""
@@ -102,7 +127,7 @@ final class CustomImportModel: ObservableObject {
                 if job.status == "error" {
                     errorMessage = job.message.isEmpty ? "导入失败，请检查链接或网络后重试" : job.message
                     appendLog("错误：" + errorMessage)
-                    return
+                    return false
                 }
 
                 if job.status == "need_asr" && !asrAttempted {
@@ -118,12 +143,12 @@ final class CustomImportModel: ObservableObject {
                             self.message = msg
                         }
                     }
-                    if Task.isCancelled { return }
+                    if Task.isCancelled { return false }
                     if tokens.isEmpty {
                         try? await APIClient.shared.finishImportASR(localBase, jobId: jobId, tokens: [])
                         errorMessage = "本机语音识别未识别出有效英文词序列。请确认该视频为英文语音，并在「系统设置 → 隐私与安全性 → 语音识别」为本 App 开启权限后重试。"
                         appendLog("ASR 失败：未获得有效词序列")
-                        return
+                        return false
                     }
                     appendLog("语音识别完成：\(tokens.count) 个词元，正在装配整句…")
                     try await APIClient.shared.finishImportASR(localBase, jobId: jobId, tokens: tokens)
@@ -140,7 +165,7 @@ final class CustomImportModel: ObservableObject {
                     app.courseCache.removeValue(forKey: job.videoId)
                     await app.refreshHealthAndCatalog()
                     if let lite = app.catalog.first(where: { $0.id == job.videoId }) {
-                        if isPresented {
+                        if sheetAutoClose && isPresented {
                             isPresented = false
                             try? await Task.sleep(nanoseconds: 200_000_000)
                         }
@@ -148,14 +173,16 @@ final class CustomImportModel: ObservableObject {
                     } else {
                         app.showToast("课程已导入，可在学习页查看")
                     }
-                    return
+                    return true
                 }
             }
+            return false
         } catch is CancellationError {
-            return
+            return false
         } catch {
             errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
             appendLog("导入异常：" + errorMessage)
+            return false
         }
     }
 

@@ -22,8 +22,10 @@ import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Enumeration;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -367,6 +369,130 @@ public final class OnlineApi {
                     r.chars = Json.integer(m, "llmChars", r.text.length());
                     if (r.text == null || r.text.trim().isEmpty()) throw new IOException("ai: empty text");
                     postOk(cb, r);
+                } catch (Exception e) { postFail(cb, msg(e)); }
+            }
+        });
+    }
+
+    // ---------------------------------------------------------------- 跨端 SRS（FSRS-6）
+
+    /** 与 Mac SrsCard 字段对齐的同步卡片（updatedAt 为 epoch 秒，dueDay 为本地日序号）。 */
+    public static final class SrsItem {
+        public String id = "";
+        public String kind = "phrase";
+        public String front = "";
+        public String back = "";
+        public String ipa = "";
+        public String note = "";
+        public String sourceSentence = "";
+        public String sourceZh = "";
+        public String vid = "";
+        public String courseTitle = "";
+        public int sec, si, startMs, endMs;
+        public double stability, difficulty = 5, updatedAt;
+        public int dueDay, reps, lapses, lastReviewDay, createdDay;
+        public String originDevice = "";
+
+        static SrsItem fromMap(Map<String, Object> m) {
+            if (m == null) return null;
+            String front = Json.str(m, "front", "");
+            if (front.trim().isEmpty() || Json.bool(m, "deleted")) return null;
+            SrsItem it = new SrsItem();
+            it.id = Json.str(m, "id", "");
+            it.kind = Json.str(m, "kind", "phrase");
+            it.front = front;
+            it.back = Json.str(m, "back", "");
+            it.ipa = Json.str(m, "ipa", "");
+            it.note = Json.str(m, "note", "");
+            it.sourceSentence = Json.str(m, "sourceSentence", "");
+            it.sourceZh = Json.str(m, "sourceZh", "");
+            it.vid = Json.str(m, "vid", "");
+            it.courseTitle = Json.str(m, "courseTitle", "");
+            it.sec = Json.integer(m, "sec", 0);
+            it.si = Json.integer(m, "si", 0);
+            it.startMs = Json.integer(m, "startMs", 0);
+            it.endMs = Json.integer(m, "endMs", 0);
+            it.stability = Json.dbl(m, "stability", 0);
+            it.difficulty = Json.dbl(m, "difficulty", 5);
+            it.updatedAt = Json.dbl(m, "updatedAt", 0);
+            it.dueDay = Json.integer(m, "dueDay", 0);
+            it.reps = Json.integer(m, "reps", 0);
+            it.lapses = Json.integer(m, "lapses", 0);
+            it.lastReviewDay = Json.integer(m, "lastReviewDay", 0);
+            it.createdDay = Json.integer(m, "createdDay", 0);
+            it.originDevice = Json.str(m, "originDevice", "");
+            return it.id.isEmpty() ? null : it;
+        }
+
+        private String cardJson() {
+            // 用 Map 转 JSON 时手写键值，避免引入额外序列化依赖
+            StringBuilder b = new StringBuilder(256);
+            b.append('{');
+            appendJsonField(b, "id", id); b.append(',');
+            appendJsonField(b, "kind", kind); b.append(',');
+            appendJsonField(b, "front", front); b.append(',');
+            appendJsonField(b, "back", back); b.append(',');
+            appendJsonField(b, "ipa", ipa); b.append(',');
+            appendJsonField(b, "note", note); b.append(',');
+            appendJsonField(b, "sourceSentence", sourceSentence); b.append(',');
+            appendJsonField(b, "sourceZh", sourceZh); b.append(',');
+            b.append("\"contextBefore\":\"\",\"contextAfter\":\"\",");
+            appendJsonField(b, "vid", vid); b.append(',');
+            appendJsonField(b, "courseTitle", courseTitle); b.append(',');
+            b.append("\"sec\":").append(sec).append(",\"si\":").append(si)
+             .append(",\"startMs\":").append(startMs).append(",\"endMs\":").append(endMs)
+             .append(",\"stability\":").append(stability).append(",\"difficulty\":").append(difficulty)
+             .append(",\"dueDay\":").append(dueDay).append(",\"reps\":").append(reps)
+             .append(",\"lapses\":").append(lapses).append(",\"lastReviewDay\":").append(lastReviewDay)
+             .append(",\"createdDay\":").append(createdDay).append(",\"updatedAt\":").append(updatedAt).append(',');
+            appendJsonField(b, "originDevice", originDevice);
+            b.append('}');
+            return b.toString();
+        }
+    }
+
+    private static void appendJsonField(StringBuilder b, String k, String v) {
+        b.append('"').append(k).append("\":\"").append(jesc(v)).append('"');
+    }
+
+    private static List<SrsItem> parseSrsList(Object raw) {
+        List<SrsItem> out = new ArrayList<>();
+        List<Object> arr = Json.arr(raw);
+        if (arr != null) {
+            for (Object o : arr) {
+                SrsItem it = SrsItem.fromMap(Json.obj(o));
+                if (it != null) out.add(it);
+            }
+        }
+        return out;
+    }
+
+    /** GET /api/srs：拉取服务端合并后的全部有效卡片。 */
+    public void fetchSrs(final Cb<List<SrsItem>> cb) {
+        pool.execute(new Runnable() {
+            @Override public void run() {
+                try {
+                    String body = get(base() + "/api/srs", 5000, 15000);
+                    Map<String, Object> m = Json.obj(Json.parse(body));
+                    if (m == null || !Json.bool(m, "ok")) throw new IOException("srs: bad response");
+                    postOk(cb, parseSrsList(m.get("items")));
+                } catch (Exception e) { postFail(cb, msg(e)); }
+            }
+        });
+    }
+
+    /** POST /api/srs/rate：服务端按 FSRS-6 打分并持久化，返回更新后的卡片。 */
+    public void rateSrs(final SrsItem item, final int rating, final Cb<SrsItem> cb) {
+        pool.execute(new Runnable() {
+            @Override public void run() {
+                try {
+                    String req = "{\"id\":\"" + jesc(item.id) + "\",\"rating\":" + rating
+                            + ",\"originDevice\":\"tv\",\"card\":" + item.cardJson() + "}";
+                    String body = request(base() + "/api/srs/rate", "POST", req, 5000, 15000);
+                    Map<String, Object> m = Json.obj(Json.parse(body));
+                    SrsItem updated = m == null ? null : SrsItem.fromMap(Json.obj(m.get("item")));
+                    if (updated == null || !Json.bool(m, "ok")) throw new IOException("srs rate failed");
+                    postOk(cb, updated);
                 } catch (Exception e) { postFail(cb, msg(e)); }
             }
         });

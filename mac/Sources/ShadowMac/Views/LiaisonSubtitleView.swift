@@ -33,6 +33,7 @@ struct LiaisonSubtitleView: View {
     var fontSize: CGFloat = 16
     var activeWord: Int = -1
     var maxWidth: CGFloat? = nil
+    var collectedForms: Set<String> = []
     var onTapWord: ((String, Int) -> Void)? = nil
 
     private var tokens: [String] {
@@ -65,6 +66,8 @@ struct LiaisonSubtitleView: View {
         let showPurple = showLiaison && (st?.purpleUnderline ?? false)
         let showWeak = showLiaison && (st?.weakUnderline ?? false) && !showLink && !showPurple
         let showChunk = showLiaison && (st?.chunkUnderline ?? false) && !showLink && !showPurple
+        let cleanTok = SrsDeck.cleanSurfaceToken(raw)
+        let isCollected = cleanTok.count >= 2 && collectedForms.contains(cleanTok)
 
         return Button {
             onTapWord?(raw, idx)
@@ -74,7 +77,9 @@ struct LiaisonSubtitleView: View {
                     .font(.system(size: fontSize, weight: isActive || greenWord ? .heavy : .bold))
                     .padding(.horizontal, isActive ? 3 : 1)
                     .padding(.vertical, 1)
-                    .background(RoundedRectangle(cornerRadius: 4).fill(isActive ? Color(hex: 0xFEF08A).opacity(0.85) : Color.clear))
+                    .background(RoundedRectangle(cornerRadius: 4).fill(
+                        isActive ? Color(hex: 0xFEF08A).opacity(0.85)
+                            : (isCollected ? Color(hex: 0xFDE68A).opacity(0.62) : Color.clear)))
 
                 // 连线层（紧贴英文下方；绿浪线向两侧延伸衔接相邻词，形成连续浪线）
                 ZStack(alignment: .leading) {
@@ -108,7 +113,9 @@ struct LiaisonSubtitleView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(st?.tip.isEmpty == false ? st!.tip : "点击「\(raw)」查看词卡")
+        .help(isCollected
+              ? "「\(raw)」已在复习牌组中（奶油黄底标记）· 点击查看词卡"
+              : (st?.tip.isEmpty == false ? st!.tip : "点击「\(raw)」查看词卡"))
     }
 
     /// 词尾不完全爆破：把最后一个（或连续最后几个）字母标红，保留尾部标点原色
@@ -175,6 +182,13 @@ struct LiaisonLegendBar: View {
                 legendItem(detail: SubtitleCoach.legend()[4].detail) {
                     Text("词下中文释义").font(.system(size: compact ? 9.5 : 11, weight: .semibold)).foregroundStyle(glossTeal)
                 }
+            }
+            legendItem(detail: "已加入生词 / 短语复习牌组的单词，以奶油黄底色高亮；点击可查看词卡或取消星标") {
+                Text("已收生词")
+                    .font(.system(size: compact ? 9.5 : 11, weight: .bold))
+                    .foregroundStyle(Color(hex: 0x92400E))
+                    .padding(.horizontal, 3)
+                    .background(RoundedRectangle(cornerRadius: 3).fill(Color(hex: 0xFDE68A).opacity(0.75)))
             }
         }
     }

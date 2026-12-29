@@ -9,7 +9,7 @@
 
 | 项目 | 说明 |
 |---|---|
-| 当前版本 | **1.8.2**（`CFBundleVersion = 19`），最新 Release [`mac-v1.8.2`](https://github.com/KaelZhang321/shadowing-tv/releases/tag/mac-v1.8.2) |
+| 当前版本 | **2.0.0**（`CFBundleVersion = 20`），最新 Release [`mac-v2.0.0`](https://github.com/KaelZhang321/shadowing-tv/releases/tag/mac-v2.0.0) |
 | 系统要求 | **Apple Silicon（arm64）+ macOS 13.0 及以上**（不支持 Intel） |
 | 应用包 / Bundle ID | `ShadowingTalk.app`（可执行文件 `ShadowingTalk`）/ `com.fubao.shadow.mac`（保持不变） |
 | 默认数据来源 | **本机独立引擎**（仅监听 `127.0.0.1`，内嵌 Python 3.12 + yt-dlp + deno + 预置语料，无需另装 Python / ffmpeg / Node） |
@@ -18,12 +18,12 @@
 
 ## 下载与安装
 
-- **DMG（推荐）**：[ShadowingTalk-v1.8.2-macOS-arm64.dmg](https://github.com/KaelZhang321/shadowing-tv/releases/download/mac-v1.8.2/ShadowingTalk-v1.8.2-macOS-arm64.dmg)（70,972,636 B）
-  - SHA-256：`72ced1fbc878c1290150d311f8e5e28e404217dd0d44f3a2750666e7136c4e37`
-- **ZIP**：[ShadowingTalk-v1.8.2-macOS-arm64.zip](https://github.com/KaelZhang321/shadowing-tv/releases/download/mac-v1.8.2/ShadowingTalk-v1.8.2-macOS-arm64.zip)（65,977,259 B）
-  - SHA-256：`bca9caab804a3b47d4e0322ed10242b5179a35dd3a60d9435ed47d108c306afc`
+- **DMG（推荐）**：[ShadowingTalk-v2.0.0-macOS-arm64.dmg](https://github.com/KaelZhang321/shadowing-tv/releases/download/mac-v2.0.0/ShadowingTalk-v2.0.0-macOS-arm64.dmg)（71,943,106 B）
+  - SHA-256：`7aca2a5fd6f0bd9bc7835e87fc096a61ed9cfb6b386d5309630f5c1a88527833`
+- **ZIP**：[ShadowingTalk-v2.0.0-macOS-arm64.zip](https://github.com/KaelZhang321/shadowing-tv/releases/download/mac-v2.0.0/ShadowingTalk-v2.0.0-macOS-arm64.zip)（66,790,383 B）
+  - SHA-256：`8a486c87aae66b3cc7cdcfedf6cace9176c10a50b3c04882c9823e4c4398dbf3`
 
-打开 DMG 后把 `ShadowingTalk.app` 拖入 `Applications`（镜像内已带快捷方式）。所有历史版本永久保留在 [GitHub Releases](https://github.com/KaelZhang321/shadowing-tv/releases)（`mac-v1.0.0`～`mac-v1.8.0` 等，不覆盖不删除）。
+打开 DMG 后把 `ShadowingTalk.app` 拖入 `Applications`（镜像内已带快捷方式）。所有历史版本永久保留在 [GitHub Releases](https://github.com/KaelZhang321/shadowing-tv/releases)（`mac-v1.0.0`～`mac-v1.8.2` 等，不覆盖不删除）。
 
 **首次打开**：本包为 ad-hoc 签名、未做 Apple 公证，如提示「无法验证开发者」，请右键 App →「打开」，或执行：
 ```bash
@@ -44,30 +44,46 @@ xattr -dr com.apple.quarantine /Applications/ShadowingTalk.app
 - **学习后智能预取（v1.8.0）**：开始学某门课后，后台自动缓存本课音频到 Mac、服务端预下载音频并补齐中文，并按学习列表顺序预取后续课程的音频与字幕。课程详情页「学习素材与智能预取」卡片可查看进度与开关。
 - **重新生成学习素材（v1.8.0）**：课程目录页可将英文字幕按**内置算法 / 本地 Whisper 模型 / 大模型语义断句**（本地 Ollama 或远端大模型）重新处理，并生成中文字幕与 **AI 精讲学习卡**。成果可**缓存到本地**（Mac 缓存立即生效）或**缓存到服务器**（持久化覆盖库，重启保留、电视端同步受益），也可推送到另一台远端服务器。临时填写的 Key 仅用于当次任务，不写日志、不改全局配置。
 - **词汇与复习闭环**：点词查词卡（词根/例句/TTS）、生词本、短语闪卡间隔复习、十级 XP 成长徽章与同句录音历史，支持生词/短语/精讲导出 CSV/TSV。
+- **FSRS-6 统一复习中心（v2.0.0）**：单词 / 短语 / 句子统一为 FSRS-6 记忆模型卡片，三档「不认识 / 模糊 / 认识」（快捷键 `1/2/3`），答错按间隔插回当轮队列；支持**出处预览**（不退出复习即可看上下文、听原句、跟读这一句）、生词一键加入与「同步 TV/Mac」（公网服务端 LWW + 墓碑合并，电视端复习页可直接拉取打分回写）。
+- **一键跟读姿势（v2.0.0）**：一键进入「盲听遮罩 + 单句循环 + 0.75x」组合状态；手动改任一项自动退出并保留你的改动，支持临时揭晓当前句、切句自动重遮。
+- **思维导图与时间轴大纲（v2.0.0）**：课程详情与练习页可打开横向结构导图（原生自绘节点卡片 + 贝塞尔连线，点击节点直接跳原句播放），支持切换时间轴大纲、AI 精编导图与导出大纲。
+- **任意材料一键转课 + 全库搜句（v2.0.0）**：支持粘贴英文文本、TXT / Markdown / EPUB / SRT / VTT 与本地音视频转课（纯文本走 macOS 原生 TTS 合成音频并按句计时）；支持跨全库例句搜索、字幕中已收生词奶油黄原位高亮，以及导出「跟读留白练习包」（m4a + SRT）。
+- **悬浮迷你播放器与 Prompt 自定义（v2.0.0）**：跨桌面置顶悬浮小窗（`NSPanel`，含跟读姿势 / 循环 / 语速控制）；「Prompt 功能卡片库」支持新建、编辑、试跑与 `{{sentence}}` 占位符，内置卡片可修改可恢复默认。右侧「精讲 / 对话」双页签支持针对当前句自由问答。
+- **精讲工程护栏与战报分享（v2.0.0）**：精讲按原文 Hash 跨课复用（上限 1 万条），脏 JSON 自动修复；重生成默认窗口 20 句与调用成本预估、覆盖前保留最近 6 版快照，LLM 报错可一键复制脱敏诊断报告；跟读战报分享卡可导出 PNG。
 
 ## 界面预览
 
-以下截图由 v1.8.2 签名包真实窗口渲染抓取，全部 **38 张**见 [`docs/screenshots-v1.8/`](docs/screenshots-v1.8/)。
+以下截图全部由 **v2.0.0 签名包**真实窗口渲染抓取（非旧版复用图），完整 **45 张**见 [`docs/screenshots-v2.0/`](docs/screenshots-v2.0/)。
 
 <table>
 <tr>
-<td align="center"><a href="docs/screenshots-v1.8/01_home.png"><img src="docs/screenshots-v1.8/01_home.png" width="420" alt="首页" /></a><br/><sub>首页 · 我的学习书架</sub></td>
-<td align="center"><a href="docs/screenshots-v1.8/03_course_detail.png"><img src="docs/screenshots-v1.8/03_course_detail.png" width="420" alt="课程目录" /></a><br/><sub>课程完整目录（含「完整开始（全课）」）</sub></td>
+<td align="center"><a href="docs/screenshots-v2.0/01_home.png"><img src="docs/screenshots-v2.0/01_home.png" width="420" alt="首页" /></a><br/><sub>首页 · 我的学习书架</sub></td>
+<td align="center"><a href="docs/screenshots-v2.0/03_course_detail.png"><img src="docs/screenshots-v2.0/03_course_detail.png" width="420" alt="课程目录" /></a><br/><sub>课程目录（完整开始 + 思维导图 / 大纲入口）</sub></td>
 </tr>
 <tr>
-<td align="center"><a href="docs/screenshots-v1.8/22_ls100_video_mosaic.png"><img src="docs/screenshots-v1.8/22_ls100_video_mosaic.png" width="420" alt="100LS 与马赛克" /></a><br/><sub>原视频舞台与马赛克遮罩</sub></td>
-<td align="center"><a href="docs/screenshots-v1.8/25_soe_score_card.png"><img src="docs/screenshots-v1.8/25_soe_score_card.png" width="420" alt="SOE 评分" /></a><br/><sub>腾讯云 SOE 发音评测</sub></td>
+<td align="center"><a href="docs/screenshots-v2.0/04_practice.png"><img src="docs/screenshots-v2.0/04_practice.png" width="420" alt="七步跟读主屏" /></a><br/><sub>七步跟读主屏（导图 / 悬浮小窗 / 跟读姿势入口）</sub></td>
+<td align="center"><a href="docs/screenshots-v2.0/22_ls100_video_mosaic.png"><img src="docs/screenshots-v2.0/22_ls100_video_mosaic.png" width="420" alt="100LS 与马赛克" /></a><br/><sub>100LS 原视频舞台、马赛克遮罩与逐句精讲</sub></td>
 </tr>
 <tr>
-<td align="center"><a href="docs/screenshots-v1.8/39_regenerate_material_sheet.png"><img src="docs/screenshots-v1.8/39_regenerate_material_sheet.png" width="420" alt="重新生成学习素材" /></a><br/><sub>重新生成学习素材（v1.8.0）</sub></td>
-<td align="center"><a href="docs/screenshots-v1.8/27_settings_llm_soe.png"><img src="docs/screenshots-v1.8/27_settings_llm_soe.png" width="420" alt="设置页" /></a><br/><sub>LLM 与 SOE 设置</sub></td>
+<td align="center"><a href="docs/screenshots-v2.0/40_course_mindmap.png"><img src="docs/screenshots-v2.0/40_course_mindmap.png" width="420" alt="思维导图" /></a><br/><sub>思维导图 · 贝塞尔连线结构导览（v2.0）</sub></td>
+<td align="center"><a href="docs/screenshots-v2.0/45_review_fsrs_center.png"><img src="docs/screenshots-v2.0/45_review_fsrs_center.png" width="420" alt="统一复习中心" /></a><br/><sub>FSRS-6 统一复习中心 · 支持 TV/Mac 同步（v2.0）</sub></td>
+</tr>
+<tr>
+<td align="center"><a href="docs/screenshots-v2.0/41_prompt_library.png"><img src="docs/screenshots-v2.0/41_prompt_library.png" width="420" alt="Prompt 自定义" /></a><br/><sub>Prompt 自定义功能卡片库（v2.0）</sub></td>
+<td align="center"><a href="docs/screenshots-v2.0/42_material_import.png"><img src="docs/screenshots-v2.0/42_material_import.png" width="420" alt="材料转课" /></a><br/><sub>文本 / EPUB / SRT / 本地音视频一键转课（v2.0）</sub></td>
+</tr>
+<tr>
+<td align="center"><a href="docs/screenshots-v2.0/46_floating_mini_player.png"><img src="docs/screenshots-v2.0/46_floating_mini_player.png" width="360" alt="悬浮迷你播放器" /></a><br/><sub>悬浮迷你播放器 · 置顶小窗（v2.0）</sub></td>
+<td align="center"><a href="docs/screenshots-v2.0/44_report_card.png"><img src="docs/screenshots-v2.0/44_report_card.png" width="360" alt="跟读战报卡" /></a><br/><sub>跟读战报分享卡 · 可导出 PNG（v2.0）</sub></td>
 </tr>
 </table>
 
-## v1.8.2 更新与验证
+## v2.0.0 更新与验证
 
-- **全课完整模式（一个整体，不分小节）**：按你的要求重做「完整开始」——不再按小节切换会话，而是把整门课合成**唯一一个学习单元**：一条从 `00:00` 到视频片尾的完整时间轴、一份按时间排序合并全课所有句子的完整字幕列表、一个独立单元进度（编号 `-1`，不会污染任何小节的完成标记）。上一句/下一句、七步跟读、100LS、自由精听都在这一个整体里进行，只有学到全课最后一句才出整课总结；首页「继续练习」也可恢复到整课上次位置。
-- **验证结论**：`swift test` **86/86 PASS**（5 项整课合并规划器与进度计数单测），selfcheck PASS、mode-audit 60/60 PASS、ui-snapshot 38 屏 + 4 项整课完整模式真实会话断言全 PASS；实装 `/Applications` 验证 `progress.json` 哈希前后不变。日志见 `docs/test-artifacts/*v1.8.2*`。
+- **功能范围**：一次交付产品方案中的 P0（FSRS-6 统一复习与出处预览、一键跟读姿势、精讲词卡星标与右侧「精讲 / 对话」双 Tab、跨课 Hash 复用与 JSON 容错、成本闸门与快照备份、脱敏 AI 诊断报告）、P1（多格式材料转课、全库例句搜索与已收生词高亮、Prompt 自定义库）与 P2 核心项（原生自绘思维导图与 AI 精编导图、跟读战报卡 PNG 导出、悬浮迷你播放器、TV「Mac 同步」复习页）。
+- **两处方案替代说明**：① 思维导图采用原生 SwiftUI/Canvas 自绘横向贝塞尔导图（不引入第三方导图库），并保留时间轴大纲切换；② KTV 视频导出以零 ffmpeg 依赖的「跟读留白练习音频包（m4a + SRT）」替代落地。
+- **验证结论**：`swift test` **97/97 PASS**（含 FSRS-6 与 Python 参考向量一致性测试，修正了 Mac 端漏乘 easy bonus 的问题）；服务端 Python 单测 **21/21 OK**、隔离本机引擎端到端 **9/9 PASS**（真实 TTS 转课、m4a/SRT 导出、原声 Range 播放）；TV 单测 **66/66 PASS** 且 APK 编译签名通过；签名包 `--selfcheck` PASS、`--mode-audit` **60/60 PASS**、`--ui-snapshot` **45 屏 45 唯一哈希 PASS**。
+- **部署与实装**：已实装 `/Applications/ShadowingTalk.app`（2.0.0），拉起包内 Python 3.12.12 引擎并验证 `/api/srs` 可用，`progress.json` / `phrases.json` / `vocab.json` 哈希前后不变；云服 `152.136.109.23:8765` 增量上线 `/api/srs`（LWW + 墓碑）与 `/api/search` 并实测通过。TV 端因测试电视当前不在同一局域网（`192.168.31.149` 不可达）未能实机安装，APK 已构建于 `tv/dist/shadowing-tv.apk`。日志见 `docs/test-artifacts/*v2.0.0*`。
 
 ## 版本简史
 
@@ -75,6 +91,7 @@ xattr -dr com.apple.quarantine /Applications/ShadowingTalk.app
 
 | 版本 | Release | 核心变化 |
 |---|---|---|
+| 2.0.0 | [`mac-v2.0.0`](https://github.com/KaelZhang321/shadowing-tv/releases/tag/mac-v2.0.0) | FSRS-6 跨端统一复习、一键跟读姿势、思维导图与大纲、多格式材料转课、全库搜句与生词高亮、悬浮迷你播放器、Prompt 自定义、战报卡与留白练习导出 |
 | 1.8.2 | [`mac-v1.8.2`](https://github.com/KaelZhang321/shadowing-tv/releases/tag/mac-v1.8.2) | 「完整开始」改为真正不分小节的整课完整模式：合并为一条完整时间轴、一份完整字幕、一个学习单元（取代 1.8.1 的分节切换方案） |
 | 1.8.1 | [`mac-v1.8.1`](https://github.com/KaelZhang321/shadowing-tv/releases/tag/mac-v1.8.1) | 课程详情页「完整开始（全课）」模式：全部小节按顺序完整连练、自动衔接下一节 |
 | 1.8.0 | [`mac-v1.8.0`](https://github.com/KaelZhang321/shadowing-tv/releases/tag/mac-v1.8.0) | 学习后智能预取、重新生成学习素材（本地/远端模型、本地/服务器缓存）、0.8s 假分段根治 |
@@ -100,6 +117,9 @@ xattr -dr com.apple.quarantine /Applications/ShadowingTalk.app
 | `R` | 重听本句原声 | `,` / `.` | 位置 ±3 秒微调（自由精听/AB） |
 | `S` | 跟读录音（保持当前步骤） | `L` | 自由精听单句循环 / 七步遍数设置 |
 | `C` / `G` | 开关字幕 / 循环字幕模式 | `P` | 打开当前句精讲 |
+| `⌘⇧B` | 一键跟读姿势（盲听+循环+0.75x） | `⌘⇧M` | 开关悬浮迷你播放器 |
+| `⌘⇧G` | 打开思维导图 / 时间轴大纲 | `⌘⇧F` | 全库例句搜索 |
+| 复习卡片流中 `1` / `2` / `3` / `Space` | 不认识 / 模糊 / 认识 / 显示答案 | 菜单栏「学习工具」 | Prompt 库、材料导入、战报卡 |
 
 ## 代码架构与数据存储
 
@@ -112,7 +132,7 @@ mac/
 │                             #   CoursePrefetchManager / AudioEngine / SentenceClipBuilder / VideoStageView /
 │                             #   MaterialAPIModels / Views/（含 CourseDetailView、CoursePrefetchCardView、
 │                             #   RegenerateMaterialView 等）/ SelfCheck / ModeAudit / UISnapshot
-├── Tests/ShadowCoreTests/    # 86 项 XCTest 单元测试
+├── Tests/ShadowCoreTests/    # 97 项 XCTest 单元测试
 ├── tools/                    # build_app.sh / prepare_local_engine.sh / stage_local_engine.py / package_artifacts.py
 └── Package.swift
 ```
@@ -135,7 +155,7 @@ swift test --disable-sandbox     # 外层沙箱需加 --disable-sandbox
 APP=dist/ShadowingTalk.app/Contents/MacOS/ShadowingTalk
 "$APP" --selfcheck               # 引擎/导入/音频缓存/AVPlayer/原视频像素帧解码自检
 "$APP" --mode-audit              # 60 项模式切换、跟播、字幕与画面就绪闸门集成断言
-"$APP" --ui-snapshot             # 38 屏真实 GUI 截图 + 功能冒烟（输出 /tmp/parrot_ui_shots）
+"$APP" --ui-snapshot             # 45 屏真实 GUI 截图 + 功能冒烟（输出 /tmp/parrot_ui_shots）
 ```
 
 ## 已知边界

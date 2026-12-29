@@ -19,16 +19,58 @@ struct ShadowMacApp: App {
                         ImportLinkView()
                             .environmentObject(app)
                     }
+                    .sheet(isPresented: $app.showMaterialImportSheet) {
+                        MaterialImportView().environmentObject(app)
+                    }
+                    .sheet(isPresented: $app.showExampleSearchSheet) {
+                        ExampleSearchView().environmentObject(app)
+                    }
+                    .sheet(isPresented: $app.showPromptLibrarySheet) {
+                        PromptLibraryView().environmentObject(app)
+                    }
+                    .sheet(isPresented: $app.showReportCardSheet) {
+                        ReportCardView().environmentObject(app)
+                    }
+                    .sheet(isPresented: $app.showMindMapSheet) {
+                        if let c = app.mindMapTargetCourse ?? app.activePractice?.course ?? app.detailCourse {
+                            CourseMapView(course: c, practiceSession: app.activePractice?.course.id == c.id ? app.activePractice : nil)
+                                .environmentObject(app)
+                        } else {
+                            VStack(spacing: 12) {
+                                Text("请先在课程详情或练习页打开一门课，再生成思维导图")
+                                    .font(.title3).foregroundStyle(Theme.textSecondary)
+                                Button("知道了") { app.showMindMapSheet = false }.toyPrimary(fontSize: 13)
+                            }.padding(40)
+                        }
+                    }
             }
         }
         .windowStyle(.titleBar)
         .defaultSize(width: 1360, height: 880)
         .commands {
+            CommandMenu("学习工具") {
+                Button("跟读姿势（盲听+单句循环+0.75x）") { app.activePractice?.toggleShadowPose() }
+                    .keyboardShortcut("b", modifiers: [.command, .shift])
+                    .disabled(app.activePractice == nil)
+                Button("悬浮迷你播放器开关") { FloatingMiniPlayerController.shared.toggle(app: app) }
+                    .keyboardShortcut("m", modifiers: [.command, .shift])
+                Divider()
+                Button("思维导图 / 时间轴大纲") {
+                    app.mindMapTargetCourse = app.activePractice?.course ?? app.detailCourse
+                    app.showMindMapSheet = true
+                }
+                .keyboardShortcut("g", modifiers: [.command, .shift])
+                Button("Prompt 自定义卡片库") { app.showPromptLibrarySheet = true }
+                Button("全库例句搜索") { app.showExampleSearchSheet = true }
+                    .keyboardShortcut("f", modifiers: [.command, .shift])
+                Button("导入学习材料（TXT/EPUB/SRT/音视频）") { app.showMaterialImportSheet = true }
+                Button("今日跟读战报卡") { app.showReportCardSheet = true }
+            }
             CommandGroup(replacing: .appInfo) {
                 Button("关于 ShadowingTalk") {
                     NSApplication.shared.orderFrontStandardAboutPanel(options: [
                         NSApplication.AboutPanelOptionKey.applicationName: "ShadowingTalk",
-                        NSApplication.AboutPanelOptionKey.applicationVersion: "1.7.0",
+                        NSApplication.AboutPanelOptionKey.applicationVersion: (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "2.0.0",
                         NSApplication.AboutPanelOptionKey.credits: "ShadowingTalk（鹦鹉跟读）· 原生 Swift / SwiftUI\n100LS 原书五阶段 / 七步跟读 · 全文逐句字幕 · 课程收藏与在学标记\n内置本机独立引擎（语料/取流/切句/链接导入，无需外部服务器）"
                     ])
                 }

@@ -74,6 +74,19 @@ final class AppState: ObservableObject {
     let phraseBook = PhraseBook()
     let lessonStore = LessonStore()
     let attemptLog = AttemptLog()
+    // v2.0 增量：统一 FSRS 牌组、Prompt 自定义库与全局功能面板开关
+    let srsDeck = SrsDeck()
+    let promptLibrary = PromptLibrary()
+    var pendingSrsRemoveIds: [String] = []
+    @Published var srsSyncing = false
+    @Published var lastSrsSyncStatus = ""
+    @Published var srsSyncBase: String = AppDefaults.defaultBase
+    @Published var showMindMapSheet = false
+    @Published var showReportCardSheet = false
+    @Published var showPromptLibrarySheet = false
+    @Published var showExampleSearchSheet = false
+    @Published var showMaterialImportSheet = false
+    @Published var mindMapTargetCourse: Video? = nil
     @Published var prefs = StudyPrefs()
     @Published var courseLibrary = CourseLibraryData()
     @Published var growthLedger = GrowthLedger()
@@ -150,6 +163,16 @@ final class AppState: ObservableObject {
         if let d = try? Data(contentsOf: dir.appendingPathComponent("phrases.json")) { phraseBook.restore(from: d) }
         if let d = try? Data(contentsOf: dir.appendingPathComponent("lessons.json")) { lessonStore.restore(from: d) }
         if let d = try? Data(contentsOf: dir.appendingPathComponent("attempts.json")) { attemptLog.restore(from: d) }
+        let srsFileURL = dir.appendingPathComponent("srs_deck.json")
+        let srsExisted = FileManager.default.fileExists(atPath: srsFileURL.path)
+        if let d = try? Data(contentsOf: srsFileURL) { srsDeck.restore(from: d) }
+        // 首次升级（srs_deck.json 尚未生成）合并旧三源；之后由镜像开关增量维护，避免取消星标重启复活
+        if !srsExisted {
+            srsDeck.migrateLegacy(review: review, phrases: phraseBook, vocab: vocab)
+        }
+        if let d = try? Data(contentsOf: dir.appendingPathComponent("prompts.json")) { promptLibrary.restore(from: d) }
+        pendingSrsRemoveIds = UserDefaults.standard.stringArray(forKey: "shadow.srsRemovedIds") ?? []
+        srsSyncBase = UserDefaults.standard.string(forKey: "shadow.srsSyncBase") ?? AppDefaults.defaultBase
         if let d = try? Data(contentsOf: dir.appendingPathComponent("prefs.json")),
            let p = try? JSONDecoder().decode(StudyPrefs.self, from: d) {
             prefs = p
@@ -171,6 +194,9 @@ final class AppState: ObservableObject {
         let savedTrack = UserDefaults.standard.string(forKey: "shadow.learningTrack") ?? "sevenStep"
         learningTrack = LearningTrack.from(storageRaw: savedTrack)
         soeConfig.enabled = (UserDefaults.standard.object(forKey: "shadow.soeEnabled") as? Bool) ?? true
+        if let d = srsDeck.encoded() {
+            try? d.write(to: dir.appendingPathComponent("srs_deck.json"), options: .atomic)
+        }
     }
 
     var soeUsable: Bool { soeConfig.configured && (soeConfig.enabled && ((UserDefaults.standard.object(forKey: "shadow.soeEnabled") as? Bool) ?? true)) }
@@ -271,6 +297,12 @@ final class AppState: ObservableObject {
         }
         if let d = attemptLog.encoded() {
             try? d.write(to: fileDir.appendingPathComponent("attempts.json"), options: .atomic)
+        }
+        if let d = srsDeck.encoded() {
+            try? d.write(to: fileDir.appendingPathComponent("srs_deck.json"), options: .atomic)
+        }
+        if let d = promptLibrary.encoded() {
+            try? d.write(to: fileDir.appendingPathComponent("prompts.json"), options: .atomic)
         }
         if let d = try? JSONEncoder().encode(prefs) {
             try? d.write(to: fileDir.appendingPathComponent("prefs.json"), options: .atomic)
@@ -380,13 +412,19 @@ final class AppState: ObservableObject {
         let id = PhraseBook.makeID(english: english, vid: vid, startMs: startMs)
         if phraseBook.contains(id: id) {
             phraseBook.remove(id: id)
+            if let sc = srsDeck.find(kind: .phrase, front: english) {
+                srsDeck.remove(id: sc.id)
+                if !pendingSrsRemoveIds.contains(sc.id) { pendingSrsRemoveIds.append(sc.id) }
+            }
             notifyStudyChange()
+            saveStudyNow()
             showToast("已移出短语库")
             return false
         }
         let zh = chinese ?? LessonBuilder.phraseGloss(deck: deck, text: english)
         let (_, isNew) = phraseBook.add(english: english, chinese: zh, vid: vid, courseTitle: courseTitle,
                                         sec: sec, si: si, startMs: startMs, endMs: endMs)
+        addSrsPhrase(front: english, back: zh, vid: vid, courseTitle: courseTitle, startMs: startMs, endMs: endMs, sourceZh: zh)
         notifyStudyChange()
         showToast(isNew ? "已收藏到短语库" : "短语已更新")
         return true
@@ -466,8 +504,20 @@ final class AppState: ObservableObject {
 
     func toggleVocab(wordKey: String, atLabel: String) -> Bool {
         let exists = vocab.toggle(wordKey, atLabel: atLabel)
+        if exists {
+            let e = deck.words[wordKey]
+            let clean = wordKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            let kind: SrsCardKind = clean.contains(" ") ? .phrase : .word
+            srsDeck.upsert(SrsCard(id: SrsDeck.makeID(kind: kind, front: clean), kind: kind.rawValue,
+                                   front: clean, back: e?.zh ?? "", ipa: e?.p ?? "",
+                                   dueDay: Dates.today(), originDevice: "mac"))
+        } else if let sc = srsDeck.find(kind: .word, front: wordKey) ?? srsDeck.find(kind: .phrase, front: wordKey) {
+            srsDeck.remove(id: sc.id)
+            if !pendingSrsRemoveIds.contains(sc.id) { pendingSrsRemoveIds.append(sc.id) }
+        }
+        saveStudyNow()
         notifyStudyChange()
-        showToast(exists ? "已加入生词本：\(wordKey)" : "已移出生词本：\(wordKey)")
+        showToast(exists ? "已加入生词本与复习中心：\(wordKey)" : "已移出生词本：\(wordKey)")
         return exists
     }
 
@@ -475,10 +525,15 @@ final class AppState: ObservableObject {
         let today = Dates.today()
         if review.contains(chunk) {
             review.remove(chunk)
+            if let sc = srsDeck.find(kind: .phrase, front: chunk) {
+                srsDeck.remove(id: sc.id)
+                if !pendingSrsRemoveIds.contains(sc.id) { pendingSrsRemoveIds.append(sc.id) }
+            }
             showToast("已移出明日复习队列")
         } else {
             review.add(chunk, vid: vid, sec: sec, si: si, today: today)
-            showToast("已加入明日复习队列（明天到期）")
+            addSrsPhrase(front: chunk, back: "", vid: vid)
+            showToast("已加入复习中心（明天到期）")
         }
         notifyStudyChange()
     }

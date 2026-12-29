@@ -842,6 +842,9 @@ def prepare_local_video(vid):
         return cached
     if vid not in STATE['videos'] or vid not in VIDEO_IDS:
         raise RuntimeError('未知课程 ID')
+    vv = STATE['videos'][vid]
+    if vv.get('noOriginalVideo') or vv.get('audioSource') == 'tts':
+        raise RuntimeError('该课程为纯音频 / TTS 材料，没有原视频画面')
     with VIDEO_PREP_GUARD:
         lk = VIDEO_PREP_LOCKS.setdefault(vid, threading.Lock())
     with lk:
@@ -898,7 +901,8 @@ def register_local_custom_course(v, audio_path, is_bili):
         if audio_path:
             LOCAL_MEDIA[vid] = audio_path
         v['audioPlayable'] = True
-        v['audioSource'] = 'bilibili' if (is_bili or vid in BILI_MAP) else 'youtube'
+        if v.get('audioSource') not in ('tts', 'local'):
+            v['audioSource'] = 'bilibili' if (is_bili or vid in BILI_MAP) else 'youtube'
     persist_local_custom_courses()
 
 
@@ -937,6 +941,23 @@ def ensure_local_media_download(vid):
         raise RuntimeError('本机 YouTube 音频下载失败：' + last_err)
 
 
+_SRS_STORE = None
+_SRS_STORE_LOCK = threading.Lock()
+
+
+def _get_srs_store():
+    global _SRS_STORE
+    with _SRS_STORE_LOCK:
+        if _SRS_STORE is None:
+            import srs_store
+            if LOCAL_MAC and LOCAL_DATA_DIR:
+                p = os.path.join(LOCAL_DATA_DIR, 'srs_sync_store.json')
+            else:
+                p = os.path.join(os.path.expanduser('~'), '.parrot_shadowing', 'srs_sync_store.json')
+            _SRS_STORE = srs_store.SrsStore(p)
+        return _SRS_STORE
+
+
 def lite_video(v, yt_ok=None):
     """语料册条目：保留全部元数据与小节摘要，去掉句子正文等重字段。"""
     lite = {k: v[k] for k in v if k not in ('sections', 'chapters', 'restSections')}
@@ -948,8 +969,8 @@ def lite_video(v, yt_ok=None):
     if LOCAL_MAC and v.get('customLocal'):
         is_bili = (is_bili or v.get('audioSource') == 'bilibili')
     local_file = find_local_media(v['id'])
-    lite['audioSource'] = 'bilibili' if is_bili else 'youtube'
-    lite['audioPlayable'] = bool(is_bili or yt_ok or local_file)
+    lite['audioSource'] = v.get('audioSource') if v.get('audioSource') == 'tts' else ('bilibili' if is_bili else 'youtube')
+    lite['audioPlayable'] = bool(is_bili or yt_ok or local_file or v.get('audioSource') == 'tts')
     if LOCAL_MAC and (v.get('customLocal') or str(v.get('id', '')).startswith('imp_')):
         lite['thumbnail'] = '/api/cover/' + v['id']
     return lite
@@ -1213,6 +1234,45 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/':
                 self._send(200, {'service': 'shadowing-online', 'version': SERVER_VERSION,
                                  'endpoints': ['/api/health', '/api/catalog', '/api/video/<id>', '/api/stream/<id>', '/api/audio/<id>', 'POST /api/ai']})
+            elif path == '/api/search':
+                q = urllib.parse.parse_qs(u.query or '')
+                query = ((q.get('q') or [''])[0]).strip()[:120]
+                limit = min(300, max(1, int((q.get('limit') or ['80'])[0] or 80)))
+                scope = ((q.get('scope') or ['all'])[0]).strip()
+                items, total = [], 0
+                if query:
+                    toks = [t.lower() for t in query.split() if t]
+                    try:
+                        phrase = query.lower()
+                        with MEDIA_LOCK:
+                            vids_iter = list(STATE['videos'].items())
+                        for vid, vv in vids_iter:
+                            is_custom = bool(vv.get('customLocal')) or str(vid).startswith('imp_')
+                            if scope == 'custom' and not is_custom:
+                                continue
+                            ctitle = vv.get('title') or vid
+                            for sec in (vv.get('sections') or []):
+                                sn = int(sec.get('n') or 0)
+                                for s in (sec.get('sentences') or []):
+                                    txt = s.get('text') or ''
+                                    low = txt.lower()
+                                    ok = (phrase in low) if len(toks) == 1 else all(t in low for t in toks)
+                                    if ok:
+                                        total += 1
+                                        if len(items) < limit:
+                                            items.append({
+                                                'vid': vid, 'courseTitle': ctitle, 'sectionN': sn,
+                                                'startMs': int(s.get('startMs') or 0), 'endMs': int(s.get('endMs') or 0),
+                                                'text': txt, 'zh': s.get('zh') or '', 'level': vv.get('level') or '',
+                                                'durationSec': vv.get('durationSec') or 0,
+                                                'custom': is_custom,
+                                            })
+                    except Exception as e:  # noqa
+                        log('[search] 检索异常：', e)
+                self._send(200, {'ok': True, 'query': query, 'total': total, 'items': items})
+            elif path == '/api/srs':
+                st = _get_srs_store()
+                self._send(200, {'ok': True, 'items': st.all_cards(), 'serverTime': time.time()})
             elif path == '/api/health':
                 self._send(200, {
                     'ok': True, 'service': 'shadowing-online', 'version': SERVER_VERSION,
@@ -1429,6 +1489,33 @@ class Handler(BaseHTTPRequestHandler):
             elif path.startswith('/api/custom/') or path.startswith('/api/local/'):
                 if not LOCAL_MAC:
                     code = 403; self._send(403, {'ok': False, 'detail': '仅 Mac 本机独立引擎开放此接口'})
+                elif path == '/api/local/import_material':
+                    import text_material
+                    body = self._read_json(limit=96_000_000)
+                    if not isinstance(body, dict):
+                        code = 400; self._send(400, {'ok': False, 'detail': '请求体过大或 JSON 无效（上限 96MB）'})
+                    else:
+                        try:
+                            jid = text_material.start_material_import(body)
+                            self._send(200, {'ok': True, 'jobId': jid})
+                        except Exception as e:  # noqa
+                            code = 400; self._send(400, {'ok': False, 'detail': str(e)[:240]})
+                elif path == '/api/local/export_drill':
+                    import text_material
+                    body = self._read_json(limit=2_000_000) or {}
+                    vid = str(body.get('vid') or '').strip()
+                    ap = find_local_media(vid)
+                    items_in = body.get('items') if isinstance(body.get('items'), list) else []
+                    if not ap or not items_in:
+                        code = 400; self._send(400, {'ok': False, 'detail': '课程本地音频不存在或导出句子为空'})
+                    else:
+                        try:
+                            m4a, srt = text_material.export_drill_m4a(
+                                ap, items_in[:1500], os.path.join(LOCAL_DATA_DIR, 'exports'),
+                                gap_ratio=float(body.get('gapRatio') or 1.3), min_gap_ms=int(body.get('minGapMs') or 1600))
+                            self._send(200, {'ok': True, 'm4aPath': m4a, 'srtPath': srt})
+                        except Exception as e:  # noqa
+                            code = 500; self._send(500, {'ok': False, 'detail': str(e)[:260]})
                 elif path == '/api/custom/import':
                     import local_import
                     body = self._read_json(limit=32768) or {}
@@ -1548,19 +1635,44 @@ class Handler(BaseHTTPRequestHandler):
                             self._send(200, {'ok': True, 'url': '/api/video_file/' + vid})
                         except Exception as e:  # noqa
                             code = 502; self._send(502, {'ok': False, 'error': 'video_unavailable', 'detail': str(e)[:280]})
-            elif path == '/api/ai':
-                body = self._read_json()
+            elif path == '/api/srs':
+                body = self._read_json(limit=16_000_000)
                 if not isinstance(body, dict):
-                    code = 400; self._send(400, {'ok': False, 'error': 'bad_json', 'detail': '请求体需为 JSON 对象（≤ 64KB）'})
+                    code = 400; self._send(400, {'ok': False, 'detail': '请求体需为 JSON 对象'})
+                else:
+                    items = body.get('items') if isinstance(body.get('items'), list) else []
+                    merged = _get_srs_store().merge(items, body.get('removeIds') or [])
+                    self._send(200, {'ok': True, 'items': merged, 'serverTime': time.time()})
+            elif path == '/api/srs/rate':
+                body = self._read_json(limit=65536) or {}
+                cid = str(body.get('id') or '').strip()
+                try:
+                    updated = _get_srs_store().rate(cid, int(body.get('rating') or 3), body.get('card'), origin=str(body.get('originDevice') or 'tv'))
+                except ValueError as e:
+                    updated = None
+                if updated is None:
+                    code = 400; self._send(400, {'ok': False, 'detail': '卡片不存在或评分参数错误'})
+                else:
+                    self._send(200, {'ok': True, 'item': updated})
+            elif path == '/api/ai':
+                body = self._read_json(limit=262144)
+                if not isinstance(body, dict):
+                    code = 400; self._send(400, {'ok': False, 'error': 'bad_json', 'detail': '请求体需为 JSON 对象（≤ 256KB）'})
                 else:
                     kind = str(body.get('kind') or 'sent').strip().lower()
                     prompt = str(body.get('prompt') or '').strip()
-                    if kind not in ('word', 'sent', 'deep'):
-                        code = 400; self._send(400, {'ok': False, 'error': 'bad_kind', 'detail': 'kind 需为 word / sent / deep'})
+                    max_p = 24000 if kind == 'custom' else 6000
+                    sys_p = str(body.get('systemPrompt') or '').strip()[:8000] or None
+                    try:
+                        mt = int(body.get('maxTokens') or 0)
+                    except Exception:
+                        mt = 0
+                    if kind not in ('word', 'sent', 'deep', 'custom'):
+                        code = 400; self._send(400, {'ok': False, 'error': 'bad_kind', 'detail': 'kind 需为 word / sent / deep / custom'})
                     elif not prompt:
                         code = 400; self._send(400, {'ok': False, 'error': 'empty_prompt', 'detail': 'prompt 不能为空'})
-                    elif len(prompt) > 6000:
-                        code = 413; self._send(413, {'ok': False, 'error': 'prompt_too_long', 'detail': 'prompt 超过 6000 字'})
+                    elif len(prompt) > max_p:
+                        code = 413; self._send(413, {'ok': False, 'error': 'prompt_too_long', 'detail': 'prompt 超过 %d 字' % max_p})
                     elif not llm_ready():
                         code = 503
                         self._send(503, {'ok': False, 'error': 'llm_not_configured',
@@ -1568,9 +1680,10 @@ class Handler(BaseHTTPRequestHandler):
                                          'llm': llm_status()})
                     else:
                         try:
-                            timeout_llm = 120 if kind == 'deep' else 45
+                            timeout_llm = 150 if kind in ('deep', 'custom') else 45
+                            max_tok = min(4000, max(200, mt)) if mt else (1800 if kind == 'deep' else (2200 if kind == 'custom' else 900))
                             text, ms, model, usage = llm_complete(prompt, kind, timeout=timeout_llm,
-                                                                 max_tokens=1800 if kind == 'deep' else 900)
+                                                                 max_tokens=max_tok, system_prompt=sys_p)
                             if not text:
                                 raise RuntimeError('upstream returned empty content')
                             code = 200

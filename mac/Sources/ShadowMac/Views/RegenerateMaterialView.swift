@@ -27,7 +27,8 @@ struct RegenerateMaterialSheet: View {
     @State private var llmBaseOverride = ""
     @State private var llmKeyInput = ""
 
-    @State private var lessonScope = "section" // section | all
+    @State private var lessonScope = "window20" // window20（默认 20 句成本闸门） | section | all
+    @State private var confirmAllCost = false
     @State private var sectionN = 1
 
     @State private var cacheLocal = true
@@ -108,7 +109,11 @@ struct RegenerateMaterialSheet: View {
                 } else {
                     Button("取消") { dismiss() }.buttonStyle(.bordered)
                     Button {
-                        startRegenerate()
+                        if taskLessons && lessonScope == "all" {
+                            confirmAllCost = true
+                        } else {
+                            startRegenerate(confirmCost: false)
+                        }
                     } label: {
                         Label("开始生成并缓存", systemImage: "sparkles")
                     }
@@ -119,6 +124,12 @@ struct RegenerateMaterialSheet: View {
             .padding(.horizontal, 24).padding(.vertical, 14)
         }
         .frame(minWidth: 700, idealWidth: 740, minHeight: 640, idealHeight: 760)
+        .alert("确认批量生成全课精讲？", isPresented: $confirmAllCost) {
+            Button("取消", role: .cancel) {}
+            Button("确认生成（约 \(lessonScopeTargetCount) 句）") { startRegenerate(confirmCost: true) }
+        } message: {
+            Text("全课精讲最多处理 \(lessonScopeTargetCount) 句，将消耗较多 LLM Token 与时间。默认推荐「当前起 20 句」小窗口。覆盖前会自动备份原版到本机，可随时找回。")
+        }
         .onAppear {
             let marked = app.courseLibrary.markedSection(for: course.id) ?? 0
             sectionN = initialSectionN > 0 ? initialSectionN : (marked > 0 ? marked : (course.sections.first?.n ?? 1))
@@ -208,10 +219,13 @@ struct RegenerateMaterialSheet: View {
                 if taskLessons {
                     HStack(spacing: 12) {
                         Picker("精讲范围", selection: $lessonScope) {
+                            Text("当前起 20 句（省 Token）").tag("window20")
                             Text("仅当前/指定小节").tag("section")
-                            Text("全课（句数多时耗时较长）").tag("all")
+                            Text("全课（最多 160 句）").tag("all")
                         }
-                        .pickerStyle(.segmented).frame(maxWidth: 380)
+                        .pickerStyle(.segmented).frame(maxWidth: 460)
+                        Text("本次范围共 \(lessonScopeTargetCount) 句 · 覆盖前自动备份原版字幕与精讲到本机 ~/.parrot_shadowing/course_backups（保留最近 6 版）")
+                            .font(.caption).foregroundStyle(Theme.textSecondary)
                     }
                 }
                 if (taskZh && !taskSubtitles) || taskLessons || (taskSubtitles && taskLessons) {
@@ -432,7 +446,23 @@ struct RegenerateMaterialSheet: View {
         }
     }
 
-    private func startRegenerate() {
+    private var lessonScopeTargetCount: Int {
+        let secs = course.sections.sorted { $0.n < $1.n }
+        let chosen = secs.first(where: { $0.n == sectionN }) ?? secs.first
+        guard let chosen else { return 0 }
+        switch lessonScope {
+        case "section":
+            return chosen.sentences.count
+        case "window20":
+            let start = chosen.startMs
+            let fromHere = secs.flatMap(\.sentences).filter { $0.startMs >= start }
+            return min(20, fromHere.count)
+        default:
+            return min(160, secs.flatMap(\.sentences).count)
+        }
+    }
+
+    private func startRegenerate(confirmCost: Bool = false) {
         errorText = ""
         appliedText = ""
         running = true
@@ -451,6 +481,7 @@ struct RegenerateMaterialSheet: View {
             "modelSource": modelSource,
             "zhForce": zhForce,
             "lessonScope": lessonScope,
+            "confirmCost": confirmCost,
             "sectionN": sectionN,
             "prioritySec": sectionN,
             "downloadAudio": downloadAudio,

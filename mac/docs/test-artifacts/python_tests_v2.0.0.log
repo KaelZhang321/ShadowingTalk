@@ -1,0 +1,9 @@
+......[14:46:03] [studio] 课程覆盖已持久化：vidTest01（1 节 / 6 句）→ /var/folders/3f/jnv6cpcs6q97075yk_l4v8380000gn/T/tmpyio380w2/course_overrides.json
+[14:46:03] [studio] 重生成任务完成 vidTest01 llm 句=6
+.[14:46:04] [studio] 课程覆盖已持久化：vidTest01（1 节 / 6 句）→ /var/folders/3f/jnv6cpcs6q97075yk_l4v8380000gn/T/tmpxm5nxza7/course_overrides.json
+[14:46:04] [studio] 已加载课程持久化覆盖：1 门
+..............
+----------------------------------------------------------------------
+Ran 21 tests in 0.864s
+
+OK

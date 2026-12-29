@@ -75,6 +75,12 @@ final class VideoSyncController: ObservableObject {
 
     private func prepare() async {
         guard let session else { return }
+        // TTS/纯音频导入材料没有 YouTube/B站原视频：直接关闭画面闸门，走纯音频播放，不去请求不存在的在线视频
+        if session.course.audioSource == "tts" || session.course.noOriginalVideo {
+            state = .failed("纯音频课程（无原视频画面），可直接听朗读音频跟读")
+            session.videoGateLoadingStarted(expected: false)
+            return
+        }
         let base = APIClient.shared.normalizeBase(session.app.baseURL)
         guard LocalEngine.isLocalhostURL(base) else {
             state = .failed("原视频画面仅在本机独立引擎模式下提供（当前为远程音频服务，下方字幕与全部跟读操作照常可用）")

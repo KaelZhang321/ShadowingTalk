@@ -240,9 +240,15 @@ struct StatsView: View {
                         Text("学习成长").font(.system(size: 28, weight: .heavy)).foregroundStyle(Theme.heading)
                         Text("你的英语旅程，每天都在稳步变好。").font(.system(size: 13)).foregroundStyle(Theme.textSecondary)
                     }
-                    Spacer()
-                    StreakTimerPill()
-                }
+                        Spacer()
+                        Button {
+                            app.showReportCardSheet = true
+                        } label: {
+                            Label("今日战报卡", systemImage: "rectangle.portrait.and.arrow.forward")
+                        }
+                        .toyOutline(Theme.brandGreenDark, fontSize: 12)
+                        StreakTimerPill()
+                    }
 
                 growthHeroCard
 
@@ -802,6 +808,43 @@ struct SettingsView: View {
                     .padding(16)
                 }
 
+                settingGroup(title: "跨端复习同步（FSRS · Mac ↔ 电视端）", icon: "arrow.triangle.2.circlepath") {
+                    settingRow("同步服务器地址", sub: "Mac 与电视需填写同一个服务端地址（默认公网云服）。同步采用最后写入胜出，不会删除本地复习进度。") {
+                        TextField("http://…:8765", text: Binding(get: { app.srsSyncBase }, set: { app.setSrsSyncBase($0) }))
+                            .textFieldStyle(.roundedBorder).frame(width: 250)
+                    }
+                    dividerLine()
+                    settingRow("立即同步复习牌组", sub: app.lastSrsSyncStatus.isEmpty ? "当前牌组 \(app.srsDeck.size) 张卡片，已合并旧复习/短语/生词" : app.lastSrsSyncStatus) {
+                        Button(app.srsSyncing ? "同步中…" : "立即同步") {
+                            Task { await app.syncSrsWithServer() }
+                        }.toyPrimary(fontSize: 12).disabled(app.srsSyncing)
+                    }
+                }
+
+                settingGroup(title: "效率与创作工具", icon: "sparkles") {
+                    settingRow("Prompt 自定义卡片库", sub: "把常用 AI 追问做成一键卡片，支持增删改、排序与试跑") {
+                        Button("打开卡片库") { app.showPromptLibrarySheet = true }.toyOutline(fontSize: 12)
+                    }
+                    dividerLine()
+                    settingRow("全库例句搜索", sub: "跨全部课程与导入材料检索英文例句，直接试听与跳原句跟读") {
+                        Button("搜索例句") { app.showExampleSearchSheet = true }.toyOutline(fontSize: 12)
+                    }
+                    dividerLine()
+                    settingRow("导入文件学习材料", sub: "TXT / MD / EPUB / SRT / 本地音视频 → 自动转跟读课") {
+                        Button("导入材料") { app.showMaterialImportSheet = true }.toyOutline(fontSize: 12)
+                    }
+                    dividerLine()
+                    settingRow("悬浮迷你播放器", sub: "跨桌面/全屏悬浮跟读小窗，也可在菜单栏「学习工具」随时开关") {
+                        Button("开关悬浮小窗") { FloatingMiniPlayerController.shared.toggle(app: app) }.toyOutline(fontSize: 12)
+                    }
+                }
+
+                settingGroup(title: "AI 故障排查（脱敏诊断报告）", icon: "stethoscope") {
+                    settingRow("一键复制脱敏诊断报告", sub: "实测当前 LLM 连通性并生成诊断（只含是否携带 Key 的布尔值，绝不包含 Key 本身），方便发给我排障") {
+                        Button("测试并复制") { Task { await copyDiagnosticsReport() } }.toyOutline(fontSize: 12)
+                    }
+                }
+
                 settingGroup(title: "数据导出（UTF-8 BOM · Excel / Anki 直接导入）", icon: "square.and.arrow.up.fill") {
                     ForEach(Array(ExportDataKind.allCases.enumerated()), id: \.element.id) { idx, kind in
                         let count: Int = {
@@ -1048,5 +1091,43 @@ struct SettingsView: View {
         } catch {
             msg = "测试失败：\(error.localizedDescription)"
         }
+    }
+}
+
+extension SettingsView {
+    func copyDiagnosticsReport() async {
+        let base = app.engineMode == "local" && !app.localEngine.baseURL.isEmpty ? app.localEngine.baseURL : app.baseURL
+        let status = try? await APIClient.shared.fetchLLMStatus(base)
+        let ver = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "2.0.0"
+        var httpStatus: Int? = 200
+        var latencyMs: Int? = nil
+        var errMsg = ""
+        do {
+            let r = try await APIClient.shared.testLLM(base, llmBase: "", key: "", model: "")
+            latencyMs = r.ms
+            httpStatus = r.ok ? 200 : 502
+        } catch {
+            httpStatus = (error as? APIError).map { e -> Int? in
+                if case .http(let c, _) = e { return c }
+                return nil
+            } ?? nil
+            errMsg = error.localizedDescription
+        }
+        let report = AIDiagnosticsReport.build(
+            appVersion: ver,
+            osDescription: ProcessInfo.processInfo.operatingSystemVersionString,
+            endpoint: status?.base ?? "（未读取到 endpoint）",
+            model: status?.model ?? "（未读取到 model）",
+            hasKey: status?.hasKey ?? false,
+            httpStatus: httpStatus,
+            latencyMs: latencyMs,
+            requestID: nil,
+            errorMessage: errMsg,
+            networkReachable: nil,
+            engineMode: app.engineMode,
+            redactSecrets: [soeSecretId, soeSecretKey].filter { !$0.isEmpty })
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(report, forType: .string)
+        app.showToast("脱敏诊断报告已复制到剪贴板（不含任何 Key），可直接粘贴发送")
     }
 }

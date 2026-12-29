@@ -132,6 +132,104 @@ final class StudyController {
         });
     }
 
+    // ------------------------------------------------------------ Mac 同步复习（FSRS-6）
+
+    public void toggleReviewSource() {
+        ui.srsSyncMode = !ui.srsSyncMode;
+        ui.pageScroll = 0;
+        ui.foc = 0;
+        if (ui.srsSyncMode && ui.srsSyncItems.isEmpty()) fetchSrsSync();
+        ui.traceEvt("review_source\",\"mode\":\"" + (ui.srsSyncMode ? "mac_srs" : "local") + "\"");
+        ui.host.invalidate();
+        ui.traceState();
+    }
+
+    public void fetchSrsSync() {
+        if (ui.srsSyncLoading) return;
+        ui.srsSyncLoading = true;
+        ui.srsSyncStatus = "正在从服务端拉取 Mac 同步卡片…";
+        ui.host.invalidate();
+        ui.api.fetchSrs(new OnlineApi.Cb<List<OnlineApi.SrsItem>>() {
+            @Override public void ok(List<OnlineApi.SrsItem> v) {
+                ui.srsSyncLoading = false;
+                ui.srsSyncItems.clear();
+                if (v != null) ui.srsSyncItems.addAll(v);
+                sortSrsSyncItems();
+                int due = 0;
+                for (OnlineApi.SrsItem it : ui.srsSyncItems) if (it.dueDay <= ui.todayDays()) due++;
+                ui.srsSyncStatus = "共 " + ui.srsSyncItems.size() + " 张卡 · 到期 " + due + " 张";
+                if (ui.foc >= ui.srsSyncItems.size() * 4 + 3) ui.foc = 0;
+                ui.traceEvt("srs_sync_fetch\",\"count\":" + ui.srsSyncItems.size() + ",\"due\":" + due);
+                ui.host.invalidate();
+                ui.traceState();
+            }
+            @Override public void fail(String err) {
+                ui.srsSyncLoading = false;
+                ui.srsSyncStatus = "同步拉取失败：" + err + "（点「刷新」重试）";
+                ui.toast("Mac 复习牌组拉取失败：" + err);
+                ui.host.invalidate();
+                ui.traceState();
+            }
+        });
+    }
+
+    private void sortSrsSyncItems() {
+        final int td = ui.todayDays();
+        Collections.sort(ui.srsSyncItems, new Comparator<OnlineApi.SrsItem>() {
+            @Override public int compare(OnlineApi.SrsItem a, OnlineApi.SrsItem b) {
+                boolean da = a.dueDay <= td, db = b.dueDay <= td;
+                if (da != db) return da ? -1 : 1;
+                if (a.dueDay != b.dueDay) return a.dueDay < b.dueDay ? -1 : 1;
+                return a.front.compareToIgnoreCase(b.front);
+            }
+        });
+    }
+
+    public void srsSyncPlay(int idx) {
+        if (idx < 0 || idx >= ui.srsSyncItems.size()) return;
+        final OnlineApi.SrsItem it = ui.srsSyncItems.get(idx);
+        if (it.vid == null || it.vid.isEmpty()) {
+            ui.toast("「" + ui.shortTxt(it.front, 18) + "」未绑定原声出处（可直接看释义评分）");
+            return;
+        }
+        String text = (it.sourceSentence != null && !it.sourceSentence.trim().isEmpty()) ? it.sourceSentence : it.front;
+        int start = Math.max(0, it.startMs);
+        int end = it.endMs > start ? it.endMs : start + 2500;
+        Model.Sentence s = new Model.Sentence(text, start, end, end - start, new Model.Word[0], new Model.Change[0], new String[0]);
+        playReviewSentence(it.vid, s, it.front);
+    }
+
+    public void srsSyncGrade(final int idx, int rating) {
+        if (idx < 0 || idx >= ui.srsSyncItems.size()) return;
+        final OnlineApi.SrsItem target = ui.srsSyncItems.get(idx);
+        ui.srsSyncStatus = "正在提交 FSRS 评分…";
+        ui.api.rateSrs(target, rating, new OnlineApi.Cb<OnlineApi.SrsItem>() {
+            @Override public void ok(OnlineApi.SrsItem v) {
+                for (int i = 0; i < ui.srsSyncItems.size(); i++) {
+                    if (ui.srsSyncItems.get(i).id.equals(v.id)) { ui.srsSyncItems.set(i, v); break; }
+                }
+                sortSrsSyncItems();
+                int due = 0;
+                for (OnlineApi.SrsItem it : ui.srsSyncItems) if (it.dueDay <= ui.todayDays()) due++;
+                ui.srsSyncStatus = "共 " + ui.srsSyncItems.size() + " 张卡 · 到期 " + due + " 张";
+                int maxFocus = ui.srsSyncItems.isEmpty() ? 0 : (ui.srsSyncItems.size() * 4 - 1);
+                if (ui.foc > maxFocus) ui.foc = maxFocus;
+                ui.traceEvt("srs_sync_rate\",\"text\":\"" + ui.esc(target.front) + "\",\"rating\":" + rating + ",\"dueDay\":" + v.dueDay);
+                if (rating == 1) ui.toast("不认识 · 已记录遗忘并同步 Mac（保留在今天队列，稍后重练）");
+                else if (v.dueDay <= ui.todayDays()) ui.toast("模糊 · 已保留在今天复习队列（Mac 同步完成）");
+                else ui.toast("认识 · 已同步 Mac · " + (v.dueDay - ui.todayDays()) + " 天后再见");
+                ui.host.invalidate();
+                ui.traceState();
+            }
+            @Override public void fail(String err) {
+                ui.srsSyncStatus = "评分同步失败：" + err;
+                ui.toast("评分同步失败：" + err);
+                ui.host.invalidate();
+                ui.traceState();
+            }
+        });
+    }
+
     void playReviewSentence(final String vid, final Model.Sentence s, final String label) {
         Runnable start = new Runnable() {
             @Override public void run() {

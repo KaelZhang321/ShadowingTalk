@@ -102,6 +102,15 @@ final class PracticeSession: ObservableObject {
     // 三卡精讲
     @Published var activeLesson: IntensiveLesson?
     @Published var lessonLoading = false
+    // v2.0 增量：一键跟读姿势、临时揭晓、右侧对话与自定义 Prompt 运行态
+    @Published var poseState = ShadowPoseState()
+    @Published var revealedStartMs: Int? = nil
+    var reconcilingPose = false
+    @Published var chatMessages: [PracticeChatTurn] = []
+    @Published var chatLoading = false
+    @Published var promptOutput = ""
+    @Published var promptLoading = false
+    @Published var activePromptTitle = ""
     @Published var lessonError = ""
 
     // 播放与音频源
@@ -994,6 +1003,7 @@ final class PracticeSession: ObservableObject {
         speed = v
         P.speed = v
         player.updateRate(v)
+        reconcileShadowPoseAfterManualChange()
     }
 
     func updateLoopCfg(_ cfg: LoopConfig) {
@@ -1456,6 +1466,7 @@ extension PracticeSession {
         subMode = m
         ccOn = (m != .hidden)
         P.cc = ccOn
+        reconcileShadowPoseAfterManualChange()
     }
 
     func toggleCc() {
@@ -2115,6 +2126,13 @@ extension PracticeSession {
             app.showToast("已打开本地缓存精讲（免 Token 复看）")
             return
         }
+        if !forceLLM, let shared = app.lessonStore.reusable(english: s.text) {
+            // 跨材料原文 Hash 复用：同一句在不同课程/切分里出现时不重复烧 Token
+            activeLesson = shared
+            lessonError = ""
+            app.showToast("已复用同原文精讲（跨材料免 Token）")
+            return
+        }
 
         var pool = course.sections.flatMap { $0.sentences } + sentences
         if let cachedFull = app.courseCache[course.id] {
@@ -2139,7 +2157,10 @@ extension PracticeSession {
         Task { [weak self] in
             guard let self else { return }
             do {
-                let r = try await APIClient.shared.ai(self.app.baseURL, kind: "sent", prompt: prompt)
+                let r = try await APIClient.shared.ai(
+                    self.app.baseURL, kind: "custom", prompt: prompt,
+                    systemPrompt: "你是专业中英双语精讲教练。严格按用户提示输出单个合法 JSON 对象（含 meaning/scene/difficulty/cultural/tips/vocab/cards 字段），不要用 ①②③ 格式，不要输出 JSON 以外的文字。",
+                    maxTokens: 2400)
                 if let text = r.text,
                    let llmLesson = LessonBuilder.parseLLM(text: text, model: r.model, vid: self.course.id,
                                                          courseTitle: self.course.title, sectionN: self.section.n,
@@ -3292,5 +3313,6 @@ extension PracticeSession {
             lapLabel = mode == .ls100 ? "已关闭单句循环并暂停 · 空格重播" : "已关闭单句循环并暂停"
             app.showToast("单句循环已关闭")
         }
+        reconcileShadowPoseAfterManualChange()
     }
 }

@@ -24,6 +24,20 @@ struct ShelfView: View {
                     Text("\(filtered.count) / \(app.catalog.count) 门").font(.callout).foregroundStyle(.secondary)
                     Spacer()
                     Button {
+                        app.showMaterialImportSheet = true
+                    } label: {
+                        Label("导入材料", systemImage: "doc.badge.plus")
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(Theme.brandGreen)
+                    .help("导入 TXT/EPUB/SRT/本地音视频转跟读课，文本自动合成离线朗读音频")
+                    Button {
+                        app.showExampleSearchSheet = true
+                    } label: {
+                        Label("全库搜句", systemImage: "text.magnifyingglass")
+                    }
+                    .buttonStyle(.bordered)
+                    Button {
                         app.importModel.openSheet()
                     } label: {
                         Label(app.importModel.isRunning ? "导入中…" : "添加链接", systemImage: "plus.link")

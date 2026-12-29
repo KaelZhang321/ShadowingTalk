@@ -823,6 +823,84 @@ enum UISnapshot {
             check("整课完整模式样本课程至少有 2 个有字幕小节", false)
         }
 
+        // 第 40~45 屏：v2.0.0 新增功能界面（思维导图 / Prompt 自定义库 / 多材料导入 / 全库搜句 / 战报卡 / 悬浮小窗）
+        @discardableResult
+        func capturePanel<V: View>(_ name: String, size: NSSize, title: String, waitMs: UInt64 = 650_000_000, @ViewBuilder content: () -> V) -> Bool {
+            let view = content().environmentObject(app)
+            let panel = NSWindow(contentRect: NSRect(x: 160, y: 120, width: size.width, height: size.height),
+                                 styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            panel.title = title
+            panel.backgroundColor = NSColor.white
+            panel.contentView = NSHostingView(rootView: view)
+            panel.isReleasedWhenClosed = false
+            panel.makeKeyAndOrderFront(nil)
+            panel.displayIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(TimeInterval(waitMs) / 1_000_000_000.0))
+            let dir = URL(fileURLWithPath: "/tmp/parrot_ui_shots", isDirectory: true)
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let okShot = saveCGWindow(panel, to: dir.appendingPathComponent("\(name).png"), name: name, app: app)
+            panel.orderOut(nil)
+            return okShot && panel.isVisible == false
+        }
+
+        if let mapCourse = app.courseCache.values.first(where: { $0.sections.flatMap(\.sentences).count >= 6 }) ?? app.detailCourse {
+            let shotOk = capturePanel("40_course_mindmap", size: NSSize(width: 1180, height: 780), title: "思维导图", waitMs: 1_400_000_000) {
+                CourseMapView(course: mapCourse)
+            }
+            check("v2.0 思维导图可视化画布完整渲染并截图", shotOk)
+        }
+
+        check("v2.0 Prompt 自定义卡片库弹窗渲染并截图",
+              capturePanel("41_prompt_library", size: NSSize(width: 1020, height: 700), title: "Prompt 功能卡片库") {
+                  PromptLibraryView()
+              })
+        check("v2.0 多格式材料导入弹窗渲染并截图",
+              capturePanel("42_material_import", size: NSSize(width: 900, height: 740), title: "导入学习材料") {
+                  MaterialImportView()
+              })
+        check("v2.0 全库例句搜索弹窗渲染并截图",
+              capturePanel("43_example_search", size: NSSize(width: 980, height: 700), title: "全库例句搜索") {
+                  ExampleSearchView()
+              })
+        check("v2.0 跟读战报分享卡弹窗渲染并截图",
+              capturePanel("44_report_card", size: NSSize(width: 860, height: 860), title: "跟读战报分享卡", waitMs: 1_000_000_000) {
+                  ReportCardView()
+              })
+
+        // 复习中心（统一 FSRS 牌组）在主窗口内截图，测试支持目录已隔离
+        let todayDay = Dates.today()
+        for (idx, sample) in [("resilient", "有韧性的", "/rɪˈzɪliənt/"), ("break the ice", "打破僵局", ""), ("look forward to", "期待", "")].enumerated() {
+            _ = app.srsDeck.upsert(SrsCard(id: "", kind: idx == 0 ? SrsCardKind.word.rawValue : SrsCardKind.phrase.rawValue,
+                                          front: sample.0, back: sample.1, ipa: sample.2,
+                                          sourceSentence: "It helps us " + sample.0 + " in daily conversation.",
+                                          stability: 3.2 + Double(idx), difficulty: 4.5, dueDay: todayDay, updatedAt: Double(todayDay) * 86_400))
+        }
+        app.notifyStudyChange()
+        let prevSelForReview = app.selection
+        app.selection = .review
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let shotsBefore = hashes.count
+        capture("45_review_fsrs_center", app: app)
+        check("v2.0 统一 FSRS 复习中心渲染并截图", hashes.count == shotsBefore + 1)
+        app.selection = prevSelForReview
+
+        // 悬浮迷你播放器 NSPanel 截图
+        if let miniCourse = app.courseCache.values.first(where: { $0.sections.filter(\.hasSentences).count >= 1 }) {
+            let sec = miniCourse.sections.first(where: \.hasSentences)!
+            let prevP = app.activePractice
+            let ps = PracticeSession(app: app, full: miniCourse, section: sec, resumeS: 0, mode: .sevenStep, autoplayOnEnter: false)
+            app.activePractice = ps
+            FloatingMiniPlayerController.shared.show(app: app)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.6))
+            let dir = URL(fileURLWithPath: "/tmp/parrot_ui_shots", isDirectory: true)
+            let miniWin = NSApp.windows.first { $0 is NSPanel && abs($0.frame.width - 392) < 4 }
+            let okMini = miniWin.flatMap { w in saveCGWindow(w, to: dir.appendingPathComponent("46_floating_mini_player.png"), name: "46_floating_mini_player", app: app) } ?? false
+            check("v2.0 悬浮迷你播放器 NSPanel 完整渲染并截图", okMini)
+            FloatingMiniPlayerController.shared.hide()
+            ps.stopAll()
+            app.activePractice = prevP
+        }
+
         // 校验截图非空白、哈希互不相同，并且所有功能断言通过
         let values = Array(hashes.values)
         let unique = Set(values).count

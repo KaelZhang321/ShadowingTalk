@@ -112,15 +112,18 @@ actor APIClient {
         return info
     }
 
-    func ai(_ base: String, kind: String, prompt: String) async throws -> AIResponse {
+    func ai(_ base: String, kind: String, prompt: String, systemPrompt: String? = nil, maxTokens: Int? = nil) async throws -> AIResponse {
         let b = normalizeBase(base)
         guard let url = URL(string: b + "/api/ai") else { throw APIError.badURL }
-        // 本地 Ollama 14B 深解冷启动/生成实测可达 50s+，deep 超时放宽到 170s
-        let timeout: TimeInterval = kind == "deep" ? 170 : 65
+        // 本地 Ollama 14B 深解/结构化生成冷启动实测可达 50s+，超时放宽到 170s
+        let timeout: TimeInterval = (kind == "deep" || kind == "custom") ? 175 : 65
         var req = URLRequest(url: url, timeoutInterval: timeout)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try JSONSerialization.data(withJSONObject: ["kind": kind, "prompt": prompt])
+        var body: [String: Any] = ["kind": kind, "prompt": prompt]
+        if let sp = systemPrompt, !sp.isEmpty { body["systemPrompt"] = sp }
+        if let mt = maxTokens { body["maxTokens"] = mt }
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, resp) = try await sessionForURL(url).data(for: req)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         let r = try JSONDecoder().decode(AIResponse.self, from: data)

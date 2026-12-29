@@ -93,7 +93,9 @@ public class DataTest {
     @Test public void wordIndexAt() {
         Model.Sentence s = corpus.videos.get(0).sections[0].sentences[0];
         assertEquals(-1, s.wordIndexAt(-1));
-        assertEquals(0, s.wordIndexAt(0));
+        // 词级时间对齐后首词可相对句首有前导偏移（如 t=140ms），按首词真实时间戳断言
+        assertEquals(0, s.wordIndexAt(s.words[0].t));
+        if (s.words[0].t > 0) assertEquals(-1, s.wordIndexAt(s.words[0].t - 1));
         if (s.words.length > 1) {
             assertEquals(0, s.wordIndexAt(s.words[1].t - 1));
             assertEquals(1, s.wordIndexAt(s.words[1].t));

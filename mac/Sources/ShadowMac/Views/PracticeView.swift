@@ -30,6 +30,7 @@ struct PracticeView: View {
     @State private var popSpeed = false
     @State private var popLoop = false
     @State private var highlightedRowIdx: Int? = nil
+    @State private var showCourseMap = false
 
     private static let speedPresets: [Double] = [0.6, 0.7, 0.8, 0.9, 1.0, 1.15, 1.3, 1.5]
 
@@ -84,6 +85,11 @@ struct PracticeView: View {
         .sheet(isPresented: $session.aiSheetOpen) { AISentenceSheet(session: session) }
         .sheet(isPresented: $session.summaryOpen) { SummarySheet(session: session) }
         .sheet(isPresented: $showAllSections) { AllSectionsSheet(session: session) }
+        .sheet(isPresented: $showCourseMap) {
+            CourseMapView(course: session.course, practiceSession: session)
+                .environmentObject(app)
+        }
+        .onChange(of: session.P.s) { _ in session.revealedStartMs = nil }
     }
 
     // MARK: - PlayerTopBar（参考 player_top_bar.dart）
@@ -202,6 +208,23 @@ struct PracticeView: View {
             }
             .buttonStyle(.plain)
 
+            Menu {
+                Button("一键跟读姿势（盲听+循环+0.75x）") { session.toggleShadowPose() }
+                Button("思维导图 / 时间轴大纲") { showCourseMap = true }
+                Button("悬浮迷你播放器") { FloatingMiniPlayerController.shared.toggle(app: app) }
+                Divider()
+                Button("Prompt 自定义卡片库") { app.showPromptLibrarySheet = true }
+                Button("全库例句搜索") { app.showExampleSearchSheet = true }
+                Button("今日跟读战报卡") { app.showReportCardSheet = true }
+                Button("导出本段跟读留白音频包") { exportDrillFromPractice() }
+            } label: {
+                Image(systemName: "ellipsis.circle")
+                    .font(.system(size: 17, weight: .bold)).foregroundStyle(Theme.brandGreenDark)
+                    .frame(width: 30, height: 30).background(Circle().fill(Theme.greenTint))
+            }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .help("更多学习工具：跟读姿势、导图大纲、悬浮小窗、Prompt 库、例句搜索、战报卡与练习音频导出")
+
             Button {
                 app.selection = .guide
             } label: {
@@ -244,9 +267,26 @@ struct PracticeView: View {
         }
     }
 
+    private func exportDrillFromPractice() {
+        let slice = session.sentences.dropFirst(session.P.s).prefix(30)
+        let items: [[String: Any]] = slice.map { ["startMs": $0.startMs, "endMs": $0.endMs, "text": $0.text, "zh": $0.zh] }
+        guard !items.isEmpty else { app.showToast("当前没有可导出的字幕句"); return }
+        app.showToast("正在导出跟读留白音频包…")
+        Task {
+            do {
+                let res = try await APIClient.shared.exportDrill(app.localEngine.baseURL.isEmpty ? app.baseURL : app.localEngine.baseURL, vid: session.course.id, items: items)
+                app.showToast("已导出练习音频与字幕到引擎 exports 目录")
+                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: res.m4a)])
+            } catch {
+                app.showToast("导出失败：\(error.localizedDescription)")
+            }
+        }
+    }
+
     private var compactSubtitleCard: some View {
         let s = session.displaySentence
-        let showText = session.subMode != .hidden
+        let poseRevealed = (s != nil) && session.revealedStartMs != nil && session.revealedStartMs == s?.startMs
+        let showText = session.subMode != .hidden || poseRevealed
         let absElapsed = player.currentAbsMs - Double(session.subtitleDelayMs) - Double(s?.startMs ?? 0)
         let activeWord = (player.isPlaying && showText) ? (s?.wordIndexAt(elapsedMs: absElapsed) ?? -1) : -1
 
@@ -314,6 +354,7 @@ struct PracticeView: View {
                                     showLiaison: liaisonMarksOn,
                                     fontSize: fontSize,
                                     activeWord: activeWord,
+                                    collectedForms: app.srsDeck.collectedSurfaceForms,
                                     onTapWord: { raw, idx in
                                         session.tapWord(raw, wordIdx: idx, sentIdx: session.displaySentenceIndex, sentence: s)
                                     }
@@ -321,6 +362,19 @@ struct PracticeView: View {
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .frame(maxHeight: showWordGloss ? 112 : 76)
+                        }
+                    } else if session.shadowPoseActive {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Label("跟读姿势进行中 · 盲听遮罩 + 单句循环 + 0.75x", systemImage: "headphones")
+                                .font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.greenTint)
+                            Text("手动改语速、字幕或循环任一设置会自动退出姿势并恢复其余项")
+                                .font(.system(size: 11)).foregroundStyle(Color(hex: 0x94A3B8))
+                            Button { session.revealCurrentTemporarily() } label: {
+                                Label("临时揭晓本句（切句后自动重遮）", systemImage: "eye.fill")
+                                    .font(.system(size: 11.5, weight: .bold)).foregroundStyle(Theme.stageBg)
+                                    .padding(.horizontal, 10).padding(.vertical, 5)
+                                    .background(Capsule().fill(Theme.greenTint))
+                            }.buttonStyle(.plain)
                         }
                     } else {
                         VStack(alignment: .leading, spacing: 3) {
@@ -1103,11 +1157,12 @@ struct PracticeView: View {
                 }
             }
 
-            // 单句 / 完整 / 精讲 三选一分段控件（参考 ButtonSegment 灰白边框）
+            // 单句 / 完整 / 精讲 / 对话 分段控件（保留原有样式增量扩展对话页签）
             HStack(spacing: 0) {
                 segmentBtn(0, "单句")
                 segmentBtn(1, "完整")
                 segmentBtn(2, "精讲")
+                segmentBtn(3, "对话")
             }
             .padding(3)
             .background(RoundedRectangle(cornerRadius: 12).fill(Color.white))
@@ -1128,6 +1183,8 @@ struct PracticeView: View {
                 sentenceListTab
             } else if session.rightTab == 1 {
                 FullTranscriptPanel(session: session)
+            } else if session.rightTab == 3 {
+                PracticeChatPanel(session: session)
             } else {
                 InlineLessonPanel(session: session)
             }
@@ -1220,6 +1277,22 @@ struct PracticeView: View {
                     highlightRow(cur)
                 }
                 .help("从头重听当前句本句原声")
+
+                topToolPill(session.shadowPoseActive ? "跟读姿势：开" : "一键跟读姿势",
+                            icon: "headphones", active: session.shadowPoseActive) {
+                    session.toggleShadowPose()
+                }
+                .help("三态合一：盲听遮罩 + 单句循环 + 0.75x 语速；开启后可临时揭晓本句")
+
+                topToolPill("导图大纲", icon: "point.3.connected.trianglepath.dotted", active: showCourseMap) {
+                    showCourseMap = true
+                }
+                .help("生成课程思维导图（节点跳时间码）与时间轴大纲")
+
+                topToolPill("悬浮小窗", icon: "pip", active: false) {
+                    FloatingMiniPlayerController.shared.toggle(app: app)
+                }
+                .help("打开跨桌面/全屏可见的悬浮迷你播放器，可最小化主窗口继续跟读")
 
                 if (session.subMode == .english || session.subMode == .gloss),
                    session.mode != .ls100 || session.ls100Progress.lsStage.needsEnglishSubsAllowed {
@@ -1719,6 +1792,7 @@ struct PracticeView: View {
                     showLiaison: liaisonMarksOn,
                     fontSize: session.subMode == .gloss ? 14.5 : 15,
                     activeWord: activeWord,
+                    collectedForms: app.srsDeck.collectedSurfaceForms,
                     onTapWord: { raw, wi in session.tapWord(raw, wordIdx: wi, sentIdx: idx, sentence: s) }
                 )
 

@@ -277,6 +277,11 @@ public final class Ui {
 
     public String reviewFrom = "home";
 
+    public boolean srsSyncMode = false;                  // 复习页切换到「Mac 同步」FSRS 牌组
+    public final java.util.List<OnlineApi.SrsItem> srsSyncItems = new java.util.ArrayList<>();
+    public String srsSyncStatus = "尚未拉取 Mac 复习牌组";
+    public boolean srsSyncLoading = false;
+
     public boolean llmConfigured = false, llmChecked = false, llmBusy = false;
 
     public String llmModel = "", llmHost = "", llmNote = "", llmErr = "", llmVersion = "";
@@ -630,6 +635,14 @@ public final class Ui {
     public void playReviewItem(int idx) {
         this.study.playReviewItem(idx);
     }
+
+    public void toggleReviewSource() { this.study.toggleReviewSource(); }
+
+    public void fetchSrsSync() { this.study.fetchSrsSync(); }
+
+    public void srsSyncPlay(int idx) { this.study.srsSyncPlay(idx); }
+
+    public void srsSyncGrade(int idx, int rating) { this.study.srsSyncGrade(idx, rating); }
 
     void playReviewSentence(final String vid, final Model.Sentence s, final String label) {
         this.study.playReviewSentence(vid, s, label);

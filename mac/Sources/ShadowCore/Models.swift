@@ -148,13 +148,15 @@ public struct Video: Codable, Identifiable, Equatable {
     public var restSections: [CourseSection]
     public var customUrl: String
     public var captionVersion: Int
+    public var chapters: [CourseChapter]
+    public var noOriginalVideo: Bool
 
     public init(id: String, videoId: String, title: String, titleFull: String, speaker: String,
                 channel: String, duration: String, durationSec: Int, viewsLabel: String, uploadDate: String,
                 category: String, level: String, wpm: Int, topic: String, topics: [String], thumbnail: String,
                 captionsKind: String, levelBasis: String, totalSentences: Int, totalSections: Int,
                 audioSource: String, audioPlayable: Bool, sections: [CourseSection], restSections: [CourseSection],
-                customUrl: String = "", captionVersion: Int = 0) {
+                customUrl: String = "", captionVersion: Int = 0, chapters: [CourseChapter] = [], noOriginalVideo: Bool = false) {
         self.id = id; self.videoId = videoId; self.title = title; self.titleFull = titleFull
         self.speaker = speaker; self.channel = channel; self.duration = duration; self.durationSec = durationSec
         self.viewsLabel = viewsLabel; self.uploadDate = uploadDate; self.category = category
@@ -163,14 +165,15 @@ public struct Video: Codable, Identifiable, Equatable {
         self.totalSentences = totalSentences; self.totalSections = totalSections
         self.audioSource = audioSource; self.audioPlayable = audioPlayable
         self.sections = sections; self.restSections = restSections
-        self.customUrl = customUrl; self.captionVersion = captionVersion
+        self.customUrl = customUrl; self.captionVersion = captionVersion; self.chapters = chapters
+        self.noOriginalVideo = noOriginalVideo
     }
 
     enum CodingKeys: String, CodingKey {
         case id, videoId, title, titleFull, speaker, channel, duration, durationSec, viewsLabel, uploadDate
         case category, level, wpm, topic, topics, thumbnail, captionsKind, levelBasis
         case totalSentences, totalSections, audioSource, audioPlayable, sections, restSections
-        case customUrl, captionVersion
+        case customUrl, captionVersion, chapters, noOriginalVideo
     }
 
     public init(from decoder: Decoder) throws {
@@ -202,6 +205,8 @@ public struct Video: Codable, Identifiable, Equatable {
         restSections = (try? c.decode([CourseSection].self, forKey: .restSections)) ?? []
         customUrl = (try? c.decode(String.self, forKey: .customUrl)) ?? ""
         captionVersion = (try? c.decode(Int.self, forKey: .captionVersion)) ?? 0
+        chapters = (try? c.decode([CourseChapter].self, forKey: .chapters)) ?? []
+        noOriginalVideo = (try? c.decode(Bool.self, forKey: .noOriginalVideo)) ?? (audioSource == "tts")
     }
 
     public var isCustomImport: Bool { id.hasPrefix("imp_") || !customUrl.isEmpty }

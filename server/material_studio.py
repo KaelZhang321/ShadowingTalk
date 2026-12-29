@@ -11,6 +11,7 @@
 4. 课程覆盖库的加载、校验、原子写盘与查询。
 """
 import copy
+import glob
 import json
 import os
 import re
@@ -180,6 +181,14 @@ def _interpolate_words(txt, dur):
     return out
 
 
+def STATE_SNAPSHOT_FALLBACK(app_ref, vid):
+    try:
+        v = app_ref.STATE['videos'].get(vid)
+        return json.loads(json.dumps(v, ensure_ascii=False)) if v else None
+    except Exception:
+        return None
+
+
 def save_course_override(app_ref, v_in):
     v = validate_and_sanitize_course(v_in, app_ref.F)
     vid = v['id']
@@ -195,6 +204,25 @@ def save_course_override(app_ref, v_in):
                     items = (json.load(_f) or {}).get('items') or {}
             except Exception:
                 items = {}
+        # 覆盖前自动快照到用户主目录持久目录（即使服务端 cache 在 /tmp 重启清理也不丢原版字幕/精讲）
+        try:
+            prev = items.get(vid) or STATE_SNAPSHOT_FALLBACK(app_ref, vid)
+            if prev:
+                bdir = os.path.join(os.path.expanduser('~'), '.parrot_shadowing', 'course_backups', vid)
+                os.makedirs(bdir, exist_ok=True)
+                bp = os.path.join(bdir, time.strftime('%Y%m%d_%H%M%S') + '.json')
+                if not os.path.exists(bp):
+                    with open(bp, 'w', encoding='utf-8') as bf:
+                        json.dump({'savedAt': time.time(), 'course': prev}, bf, ensure_ascii=False, separators=(',', ':'))
+                old_files = sorted(glob.glob(os.path.join(bdir, '*.json')), key=os.path.getmtime)
+                while len(old_files) > 6:
+                    victim = old_files.pop(0)
+                    try:
+                        os.remove(victim)
+                    except OSError:
+                        break
+        except Exception as be:  # noqa
+            log('覆盖前自动备份跳过：', str(be)[:120])
         items[vid] = v
         os.makedirs(os.path.dirname(fp), exist_ok=True)
         tmp = fp + '.tmp'
@@ -895,7 +923,18 @@ def _run_lessons_task(app_ref, v, body, job_id, progress_range=(0.85, 0.96)):
     sec_n = int(body.get('sectionN') or 0)
     target_sents = []
     if scope == 'all':
-        target_sents = sp_flat(v)[:160]  # 整课精讲上限 160 句防失控，UI 已说明
+        # 成本闸门：整课默认仍需显式确认；未确认时最多按当前起 20 句处理，防止误触全课烧 Token
+        all_flat = sp_flat(v)
+        if not body.get('confirmCost'):
+            sec_start = next((s['startMs'] for s in (v.get('sections') or []) if s['n'] == sec_n), 0)
+            target_sents = [s for s in all_flat if int(s.get('startMs') or 0) >= int(sec_start or 0)][:20]
+            _step(job_id, 'lessons', 'info', '成本闸门：未确认全课批量，自动按「当前起 20 句」窗口生成（待处理池共 %d 句）' % len(all_flat))
+        else:
+            target_sents = all_flat[:160]  # 确认后的整课硬上限 160 句
+    elif scope == 'window20':
+        all_flat = sp_flat(v)
+        sec_start = next((s['startMs'] for s in (v.get('sections') or []) if s['n'] == sec_n), 0)
+        target_sents = [s for s in all_flat if int(s.get('startMs') or 0) >= int(sec_start or 0)][:20]
     else:
         secs = v.get('sections') or []
         chosen = next((s for s in secs if s['n'] == sec_n), None) or (secs[0] if secs else None)

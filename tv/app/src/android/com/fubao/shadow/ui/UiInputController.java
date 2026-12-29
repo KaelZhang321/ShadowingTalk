@@ -306,6 +306,12 @@ final class UiInputController {
             case "reviewPlay": ui.playReviewItem(ui.parseInt(e.data, 0)); break;
             case "reviewKnow": ui.reviewKnow(ui.parseInt(e.data, 0)); break;
             case "reviewForgot": ui.reviewForgot(ui.parseInt(e.data, 0)); break;
+            case "reviewSourceToggle": ui.toggleReviewSource(); break;
+            case "srsSyncRefresh": ui.fetchSrsSync(); break;
+            case "srsSyncPlay": ui.srsSyncPlay(ui.parseInt(e.data, 0)); break;
+            case "srsSyncForgot": ui.srsSyncGrade(ui.parseInt(e.data, 0), 1); break;
+            case "srsSyncHard": ui.srsSyncGrade(ui.parseInt(e.data, 0), 2); break;
+            case "srsSyncGood": ui.srsSyncGrade(ui.parseInt(e.data, 0), 3); break;
             case "reviewBack": ui.show("home"); break;
             case "listen": ui.openListen(); break;
             case "listenToggle": ui.toggleListen(); break;
