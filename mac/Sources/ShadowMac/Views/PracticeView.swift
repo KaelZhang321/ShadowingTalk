@@ -381,6 +381,21 @@ struct PracticeView: View {
 
     private var bottomControlArea: some View {
         VStack(spacing: 7) {
+            if session.waitingForOriginalVideo {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("原视频画面准备中 · 画面出来后自动播放，不会先响声音")
+                        .font(.system(size: 11.5, weight: .bold)).foregroundStyle(Theme.brandGreenDark)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Button("不等画面，先听声音") { session.playIgnoringOriginalVideoGate() }
+                        .toyOutline(Theme.brandGreenDark, fontSize: 10.5)
+                    Button("取消等待") { session.pausePlayback() }
+                        .buttonStyle(.plain).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Theme.textSecondary)
+                }
+                .padding(.horizontal, 12).padding(.vertical, 7)
+                .background(RoundedRectangle(cornerRadius: 12).fill(Theme.greenTint))
+            }
             if session.recorder.isRecording || player.isPreparing {
                 stageRecordingBar
             } else if session.streamPreparing && !session.streamReady {
@@ -615,9 +630,14 @@ struct PracticeView: View {
             StageScrubBar(session: session, player: player)
 
             HStack(spacing: 8) {
-                // 左：上一句 / 重听 / 下一句 白圆钮
+                // 左：上一句 / 播放·暂停 / 下一句 白圆钮（中间圆钮随播放状态实时切换播放/暂停图标；重听保留 R 快捷键）
+                let transportActive = player.isPlaying || (player.isPreparing && session.P.playing)
                 circleWhiteBtn(icon: "backward.end.fill", help: "上一句 (←)") { session.prevSentence() }
-                circleWhiteBtn(icon: "arrow.counterclockwise", help: "重听 (R)") { session.replay() }
+                circleWhiteBtn(icon: ModePolicy.transportCenterIcon(isPlaying: transportActive),
+                               help: transportActive ? "暂停（空格）· 重听当前句按 R" : "播放 / 继续（空格）",
+                               fontSize: 14.5) {
+                    if transportActive { session.pausePlayback() } else { session.togglePlay() }
+                }
                 circleWhiteBtn(icon: "forward.end.fill", help: "下一句 (→)") { session.nextSentence() }
 
                 Spacer(minLength: 4)
@@ -827,10 +847,10 @@ struct PracticeView: View {
         .buttonStyle(.plain)
     }
 
-    private func circleWhiteBtn(icon: String, help: String, action: @escaping () -> Void) -> some View {
+    private func circleWhiteBtn(icon: String, help: String, fontSize: CGFloat = 13, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: icon)
-                .font(.system(size: 13, weight: .bold))
+                .font(.system(size: fontSize, weight: .bold))
                 .foregroundStyle(Color(hex: 0x334155))
                 .frame(width: 36, height: 36)
                 .background(Circle().fill(Color.white))

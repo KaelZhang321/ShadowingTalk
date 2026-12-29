@@ -1,0 +1,13 @@
+test_config_permissions_and_masking (__main__.SOEClientTests.test_config_permissions_and_masking) ... ok
+test_wav_pcm_parse_and_non_wav_reject (__main__.SOEClientTests.test_wav_pcm_parse_and_non_wav_reject) ... ok
+test_local_window_alignment_and_no_tail_bleed (__main__.SubtitlePipelineTests.test_local_window_alignment_and_no_tail_bleed) ... ok
+test_short_exclamation_not_dropped (__main__.SubtitlePipelineTests.test_short_exclamation_not_dropped) ... ok
+test_speaker_label_stripped_and_curly_quote_kept (__main__.SubtitlePipelineTests.test_speaker_label_stripped_and_curly_quote_kept) ... ok
+test_ollama_offline_reports_error_not_fake_ready (__main__.ZhTranslateTests.test_ollama_offline_reports_error_not_fake_ready) ... ok
+test_priority_texts_first_batch_and_runtime_preemption (__main__.ZhTranslateTests.test_priority_texts_first_batch_and_runtime_preemption) ... ok
+test_tagged_parse_partial (__main__.ZhTranslateTests.test_tagged_parse_partial) ... ok
+
+----------------------------------------------------------------------
+Ran 8 tests in 0.197s
+
+OK

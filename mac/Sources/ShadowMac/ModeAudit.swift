@@ -295,6 +295,52 @@ enum ModeAudit {
         check(!zhS.waitingForZhSubtitles, "用户主动暂停时取消字幕等待挂起，不后台自动偷播")
         zhS.stopAll()
 
+        // 18. 原视频画面就绪闸门：画面未 readyToPlay/首帧未上屏时不先放声音，画面就绪自动续播，可取消/可显式放行/失败回退纯音频
+        let vg = PracticeSession(app: app, full: course, section: sec1, resumeS: 0, mode: .ls100, autoplayOnEnter: false)
+        vg.enterLS100Stage(LS100Stage.blindPass.rawValue, autoplay: false)
+        check(!vg.shouldHoldOriginalVideo, "未挂载视频组件（默认 expected=false）时不触发画面闸门拦截")
+        vg.videoGateLoadingStarted(expected: true)
+        check(vg.shouldHoldOriginalVideo && vg.originalVideoPreparing && !vg.originalVideoReady,
+              "原视频开始准备后进入未就绪态并开启画面闸门")
+        vg.playLS100Range()
+        check(vg.waitingForOriginalVideo && !vg.player.isPlaying && !vg.P.playing && vg.primaryButtonTitle == "画面准备中…",
+              "画面准备中调用整节播放被挂起：不偷放声音且主按钮显示画面准备中")
+        vg.pausePlayback()
+        check(!vg.waitingForOriginalVideo, "画面等待中用户点暂停可取消挂起")
+        vg.videoGateLoadingStarted(expected: true)
+        var firedOnVideoReady = 0
+        _ = vg.holdPlaybackForOriginalVideo { firedOnVideoReady += 1 }
+        vg.videoGateBecameReady()
+        check(firedOnVideoReady == 1 && !vg.waitingForOriginalVideo && !vg.shouldHoldOriginalVideo && vg.originalVideoReady,
+              "原视频首帧就绪回调后一次性执行挂起的播放动作并撤掉闸门")
+        vg.videoGateBecameReady()
+        check(firedOnVideoReady == 1, "重复收到画面就绪回调不会重复起播")
+
+        vg.videoGateLoadingStarted(expected: true)
+        var cancelledFire = 0
+        _ = vg.holdPlaybackForOriginalVideo { cancelledFire += 1 }
+        vg.pausePlayback()
+        vg.videoGateBecameReady()
+        check(cancelledFire == 0 && !vg.waitingForOriginalVideo, "画面等待挂起被取消后即使画面随后就绪也不偷播")
+
+        vg.videoGateLoadingStarted(expected: true)
+        var earlyFire = 0
+        _ = vg.holdPlaybackForOriginalVideo { earlyFire += 1 }
+        vg.playIgnoringOriginalVideoGate()
+        check(earlyFire == 1 && vg.videoAllowPlayEarly && !vg.shouldHoldOriginalVideo && !vg.waitingForOriginalVideo,
+              "用户点「不等画面，先听声音」立即放行并本会话不再拦截")
+
+        vg.videoAllowPlayEarly = false
+        vg.videoGateLoadingStarted(expected: true)
+        var failOpenFire = 0
+        _ = vg.holdPlaybackForOriginalVideo { failOpenFire += 1 }
+        vg.videoGateFailed("模拟视频下载失败")
+        check(failOpenFire == 1 && !vg.originalVideoExpected && !vg.shouldHoldOriginalVideo && !vg.waitingForOriginalVideo,
+              "原视频加载失败自动回退纯音频并执行挂起的播放，不无限卡死")
+        vg.videoGateLoadingStarted(expected: false)
+        check(!vg.shouldHoldOriginalVideo, "远程/不支持视频来源关闭画面期望后正常纯音频播放")
+        vg.stopAll()
+
         print("MODE_AUDIT_DONE failures=\(failures)/\(totalChecks)")
         return failures == 0
     }

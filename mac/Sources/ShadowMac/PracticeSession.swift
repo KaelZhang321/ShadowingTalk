@@ -59,6 +59,14 @@ final class PracticeSession: ObservableObject {
     /// 用户显式点了「不等字幕直接播放」后本次阶段内不再拦截
     @Published var zhAllowPlayEarly: Bool = false
     var zhWaitToken = 0
+    /// 原视频画面就绪闸门：原视频拉流/首帧未上屏时不先放声音，就绪后自动执行挂起的播放动作
+    @Published var originalVideoExpected: Bool = false
+    @Published var originalVideoReady: Bool = false
+    @Published var originalVideoPreparing: Bool = false
+    @Published var waitingForOriginalVideo: Bool = false
+    /// 用户显式点「不等画面，先听声音」后本次会话内不再被画面闸门拦截
+    @Published var videoAllowPlayEarly: Bool = false
+    var pendingAfterOriginalVideo: (() -> Void)?
     @Published var autoRepeatBlind = false
     private var lsSpeakTimer: Timer?
     private var zhPollTask: Task<Void, Never>?
@@ -209,7 +217,11 @@ final class PracticeSession: ObservableObject {
     }
     var secWpm: Int { section.wpm > 0 ? section.wpm : course.wpm }
     var stepLabel: String { P.quick ? Steps.quickName(P.step) : Steps.name(P.step, loopCfg) }
+    var shouldHoldOriginalVideo: Bool {
+        ModePolicy.shouldHoldForOriginalVideo(videoExpected: originalVideoExpected, videoReady: originalVideoReady, allowEarly: videoAllowPlayEarly)
+    }
     var primaryButtonTitle: String {
+        if waitingForOriginalVideo && !player.isPlaying { return "画面准备中…" }
         if mode == .ls100 {
             if streamFailed != nil && !streamReady { return "重试音频" }
             if P.recording { return "结束并评分" }
@@ -261,6 +273,7 @@ final class PracticeSession: ObservableObject {
 
     func stopAll() {
         cancelZhWait()
+        cancelOriginalVideoHold()
         epoch += 1; sentencePlayToken += 1; previewToken += 1
         lsSpeakTimer?.invalidate(); lsSpeakTimer = nil
         zhPollTask?.cancel(); zhPollTask = nil
@@ -303,6 +316,7 @@ final class PracticeSession: ObservableObject {
         if lsPhase == .speak || lsPhase == .listen { lsPhase = .idle }
         stopRangeFollow()
         cancelZhWait()
+        cancelOriginalVideoHold()
         if player.isPlaying || player.isPreparing {
             pausePlayback()
         } else {
@@ -342,12 +356,8 @@ final class PracticeSession: ObservableObject {
                 prepareIdleReadyLabel()
                 return
             }
-            if mode == .ls100 {
-                enterLS100Stage(ls100Progress.stage, autoplay: ls100Progress.lsStage != .enSubtitle)
-            } else if mode == .freeListen {
-                lapLabel = sentences.isEmpty ? "原声区间精听 · 空格播放/暂停" : "自由精听 · 空格播放本句，←/→ 切句，A 开 AB 循环"
-            } else if P.isUserStep || !sentences.isEmpty { startStep() }
-            else { startSegmentLap() }
+            if holdPlaybackForOriginalVideo({ [weak self] in self?.startEntryPlaybackAfterStreamReady() }) { return }
+            startEntryPlaybackAfterStreamReady()
             return
         }
         if streamPreparing { return }
@@ -366,15 +376,9 @@ final class PracticeSession: ObservableObject {
                 startCachingAudio(proxyPath: info.resolvedURLPath)
                 return
             }
-            if mode == .ls100 {
-                enterLS100Stage(ls100Progress.stage, autoplay: ls100Progress.lsStage != .enSubtitle)
-            } else if mode == .freeListen {
-                if sentences.isEmpty { startSegmentLap() }
-                else { lapLabel = "自由精听就绪 · 点句子即播，空格暂停/播放" }
-            } else {
-                startStep()
-            }
             startCachingAudio(proxyPath: info.resolvedURLPath)
+            if holdPlaybackForOriginalVideo({ [weak self] in self?.startEntryPlaybackAfterStreamReady() }) { return }
+            startEntryPlaybackAfterStreamReady()
         } catch {
             streamPreparing = false
             streamReady = false
@@ -514,7 +518,21 @@ final class PracticeSession: ObservableObject {
         }
     }
 
+    private func startEntryPlaybackAfterStreamReady() {
+        if mode == .ls100 {
+            enterLS100Stage(ls100Progress.stage, autoplay: ls100Progress.lsStage != .enSubtitle)
+        } else if mode == .freeListen {
+            if sentences.isEmpty { startSegmentLap() }
+            else { lapLabel = "自由精听就绪 · 点句子即播，空格暂停/播放" }
+        } else if P.isUserStep || !sentences.isEmpty {
+            startStep()
+        } else {
+            startSegmentLap()
+        }
+    }
+
     private func playRange(startMs: Int, endMs: Int, onEnd: @escaping () -> Void) {
+        if holdPlaybackForOriginalVideo({ [weak self] in self?.playRange(startMs: startMs, endMs: endMs, onEnd: onEnd) }) { return }
         let idx = sentences.firstIndex(where: { $0.startMs == startMs && $0.endMs == endMs })
         P.playing = true; P.paused = false; P.recording = false
         let myEpoch = epoch
@@ -664,6 +682,10 @@ final class PracticeSession: ObservableObject {
     }
 
     func handlePrimary() {
+        if waitingForOriginalVideo && !player.isPlaying {
+            app.showToast("原视频画面还在准备，画面出来后自动播放；想先听声音可点「不等画面，先听声音」")
+            return
+        }
         if !streamReady {
             retryStream()
             return
@@ -700,6 +722,7 @@ final class PracticeSession: ObservableObject {
     }
 
     private func resumePausedLap() {
+        if holdPlaybackForOriginalVideo({ [weak self] in self?.resumePausedLap() }) { return }
         guard let s = curSentence, effectiveAudioURL() != nil else { playCurrentLap(); return }
         let pos = Int(player.currentAbsMs)
         // 断点仍在当前精剪片段内：直接从本地 WAV 的断点采样继续，不重剪也不越界
@@ -738,6 +761,7 @@ final class PracticeSession: ObservableObject {
         lsSpeakTimer?.invalidate(); lsSpeakTimer = nil
         if shadowPending { shadowPending = false; micRequestToken += 1 }
         cancelZhWait()
+        cancelOriginalVideoHold()
         // 区间跟播中暂停：自由精听把当前跟播句落定为选中句，避免右侧列表跳回起点句；100LS 整节保持原书学习位置不变
         stopRangeFollow(commitPosition: true)
         stopAuxiliaryPlayback()
@@ -1268,6 +1292,7 @@ final class PracticeSession: ObservableObject {
 
     func startSegmentLap() {
         guard streamReady else { Task { await ensureStreamAndStart() }; return }
+        if holdPlaybackForOriginalVideo({ [weak self] in self?.startSegmentLap() }) { return }
         let s0 = section.startMs, e0 = max(s0 + 1000, section.endMs)
         segLoopCount += 1
         lapLabel = segInfiniteLoop ? "区间循环第 \(segLoopCount) 遍 · \(Fmt.fmtMs(s0))–\(Fmt.fmtMs(e0))" : "区间播放中 · \(Fmt.fmtMs(s0))–\(Fmt.fmtMs(e0))"
@@ -1284,8 +1309,10 @@ final class PracticeSession: ObservableObject {
 
     func toggleSegmentPlay() {
         if player.isPlaying { pausePlayback() }
-        else if P.paused { P.paused = false; player.resume() }
-        else { startSegmentLap() }
+        else if P.paused {
+            if holdPlaybackForOriginalVideo({ [weak self] in self?.startSegmentLap() }) { return }
+            P.paused = false; player.resume()
+        } else { startSegmentLap() }
     }
 
     func markRestDone() {
@@ -1400,6 +1427,7 @@ extension PracticeSession {
     }
 
     func playFreeCurrent() {
+        if holdPlaybackForOriginalVideo({ [weak self] in self?.playFreeCurrent() }) { return }
         stopRangeFollow()
         // 第2遍中文字幕单句播放入口同样遵守「本节字幕未就绪不先放」
         if mode == .ls100, ls100Progress.lsStage == .zhSubtitle, shouldHoldZhPlayback, streamReady {
@@ -1458,6 +1486,7 @@ extension PracticeSession {
             return
         }
         if player.isPlaying { pausePlayback(); return }
+        if holdPlaybackForOriginalVideo({ [weak self] in self?.toggleFreePlay() }) { return }
         // 若暂停发生在当前句播放区间内，断点恢复
         if P.paused, !player.isSeeking, !player.isPreparing, !abLoopOn, let s = curSentence {
             let pos = Int(player.currentAbsMs)
@@ -1500,6 +1529,7 @@ extension PracticeSession {
         }
         stopRangeFollow()
         guard streamReady, let url = effectiveAudioURL() else { retryStream(); return }
+        if holdPlaybackForOriginalVideo({ [weak self] in self?.startABLoop(a: a, b: b, explicitFirst: explicitFirst, explicitLast: explicitLast) }) { return }
         // 注意：刚播过单句精剪 WAV 时 player.durationSec 只是那一句几秒的时长，不能拿它夹紧整段多句 AB 循环边界
         let timelineBound = max(timelineMaxMs + subtitleDelayMs + 30_000, b + 10_000)
         let durBound = max(timelineBound, player.durationSec > 0 ? Int(player.durationSec * 1000) + 30_000 : 0)
@@ -2103,6 +2133,7 @@ extension PracticeSession {
         if recorder.isRecording || P.recording { finishRecordingAndScore() }
         lsSpeakTimer?.invalidate(); lsSpeakTimer = nil
         cancelZhWait()
+        cancelOriginalVideoHold()
         zhAllowPlayEarly = false
         epoch += 1; scheduleTask?.cancel(); scheduleTask = nil
         shadowPending = false; replayOnce = false; micRequestToken += 1
@@ -2151,6 +2182,7 @@ extension PracticeSession {
     }
 
     func playLS100Range() {
+        if holdPlaybackForOriginalVideo({ [weak self] in self?.playLS100Range() }) { return }
         guard streamReady, let url = effectiveAudioURL() else { retryStream(); return }
         // 100LS 第2遍中文字幕阶段：字幕未全部就绪前绝不先放视频/声音，等就绪后自动开始
         if ls100Progress.lsStage == .zhSubtitle {
@@ -2216,6 +2248,7 @@ extension PracticeSession {
     }
 
     func playLS100ListenPass() {
+        if holdPlaybackForOriginalVideo({ [weak self] in self?.playLS100ListenPass() }) { return }
         stopRangeFollow()
         guard !sentences.isEmpty, let s = curSentence else { toggleSegmentPlay(); return }
         guard streamReady else { retryStream(); return }
@@ -2315,6 +2348,7 @@ extension PracticeSession {
             }
             if player.isPlaying { pausePlayback() }
             else if P.paused, !player.isSeeking, !player.isPreparing {
+                if holdPlaybackForOriginalVideo({ [weak self] in self?.playLS100Range() }) { return }
                 P.paused = false; P.playing = true; lsPhase = .listen
                 player.resume()
                 startRangeFollow()
@@ -2451,6 +2485,102 @@ extension PracticeSession {
             zhProgressText = "中文字幕暂未就绪（本节 \(done)/\(total) 句）"
         }
         lapLabel = "等待中文字幕就位 · 本节 \(done)/\(total) 句（就绪后自动开始第2遍）"
+    }
+
+    // MARK: - 原视频画面就绪闸门（v1.6.5：画面未出来不先放声音，画面出来自动起播）
+
+    /// 若当前画面未就绪且需拦截，则挂起声音、登记画面就绪后执行的闭包并返回 true；否则原样放行返回 false。
+    @discardableResult
+    func holdPlaybackForOriginalVideo(_ resume: @escaping () -> Void) -> Bool {
+        guard shouldHoldOriginalVideo else { return false }
+        pendingAfterOriginalVideo = resume
+        epoch += 1
+        scheduleTask?.cancel(); scheduleTask = nil
+        lsSpeakTimer?.invalidate(); lsSpeakTimer = nil
+        stopRangeFollow()
+        player.pause()
+        P.playing = false
+        if lsPhase == .listen { lsPhase = .idle }
+        waitingForOriginalVideo = true
+        lapLabel = "原视频画面准备中 · 画面出来后自动播放（也可点「先听声音」）"
+        return true
+    }
+
+    func cancelOriginalVideoHold() {
+        pendingAfterOriginalVideo = nil
+        waitingForOriginalVideo = false
+    }
+
+    /// 由 VideoSyncController 在开始准备原视频时调用：登记画面尚未就绪，并立即收住任何已抢先起播的声音。
+    func videoGateLoadingStarted(expected: Bool) {
+        guard expected else {
+            disableOriginalVideoGate()
+            return
+        }
+        originalVideoExpected = true
+        originalVideoReady = false
+        originalVideoPreparing = true
+        if shouldHoldOriginalVideo, player.isPlaying || player.isPreparing || P.playing {
+            _ = holdPlaybackForOriginalVideo { [weak self] in self?.resumeDefaultPlaybackForVideoGate() }
+        }
+    }
+
+    /// 原视频已 readyToPlay 且首帧上屏后回调：撤掉闸门并执行挂起的自动播放动作（仅一次）。
+    func videoGateBecameReady() {
+        originalVideoExpected = true
+        originalVideoReady = true
+        originalVideoPreparing = false
+        let pending = pendingAfterOriginalVideo
+        pendingAfterOriginalVideo = nil
+        waitingForOriginalVideo = false
+        pending?()
+    }
+
+    /// 原视频加载失败时回退为纯音频跟读（与失败占位卡承诺一致），不无限卡住用户。
+    func videoGateFailed(_ message: String) {
+        originalVideoExpected = false
+        originalVideoReady = false
+        originalVideoPreparing = false
+        let pending = pendingAfterOriginalVideo
+        pendingAfterOriginalVideo = nil
+        waitingForOriginalVideo = false
+        if pending != nil, !message.isEmpty {
+            app.showToast("原视频画面暂不可用，已自动切为纯音频跟读")
+        }
+        pending?()
+    }
+
+    /// 视频视图退出/非本地引擎不支持视频时关闭闸门，不触发自动起播。
+    func disableOriginalVideoGate() {
+        originalVideoExpected = false
+        originalVideoReady = false
+        originalVideoPreparing = false
+        pendingAfterOriginalVideo = nil
+        waitingForOriginalVideo = false
+    }
+
+    /// 用户显式选择「不等画面，先听声音」：本次会话不再被画面闸门拦截；若画面稍后出来会自动对齐当前音频时钟。
+    func playIgnoringOriginalVideoGate() {
+        videoAllowPlayEarly = true
+        let pending = pendingAfterOriginalVideo
+        pendingAfterOriginalVideo = nil
+        waitingForOriginalVideo = false
+        lapLabel = "已按你的选择先播放声音 · 画面准备好后自动对齐"
+        if let pending { pending() } else { resumeDefaultPlaybackForVideoGate() }
+    }
+
+    private func resumeDefaultPlaybackForVideoGate() {
+        if mode == .ls100 {
+            switch ls100Progress.lsStage {
+            case .blindPass, .zhSubtitle, .blindHundred: playLS100Range()
+            case .segmentDrill: playLS100ListenPass()
+            case .enSubtitle: playFreeCurrent()
+            }
+        } else if mode == .freeListen {
+            if sentences.isEmpty { startSegmentLap() } else { playFreeCurrent() }
+        } else {
+            startStep()
+        }
     }
 
     func cancelZhWait() {
@@ -2696,6 +2826,12 @@ extension PracticeSession {
         P.s = idx; P.repeatCount = 0; P.elapsedMs = 0; P.recording = false
 
         guard mode == .ls100 else {
+            if shouldHoldOriginalVideo, streamReady {
+                _ = holdPlaybackForOriginalVideo({ [weak self] in self?.playFreeCurrent() })
+                lapLabel = "原视频画面准备中 · 就绪后自动播放第 \(idx + 1) 句"
+                flashCardNotice(idx, icon: "clock.fill", text: "原视频画面准备中 · 画面出来后自动播放第 \(idx + 1) 句", tone: "amber", duration: 6)
+                return
+            }
             if streamReady {
                 playFreeCurrent()
                 lapLabel = "正在播放第 \(idx + 1) 句 · 点按钮可暂停"
@@ -2728,6 +2864,10 @@ extension PracticeSession {
             return
         }
 
+        if holdPlaybackForOriginalVideo({ [weak self] in self?.tapQueuePlay(idx) }) {
+            flashCardNotice(idx, icon: "clock.fill", text: "原视频画面准备中 · 画面出来后自动播放第 \(idx + 1) 句", tone: "amber", duration: 6)
+            return
+        }
         preparingSentenceIdx = idx
         if ls100Progress.lsStage == .segmentDrill {
             playLS100ListenPass()

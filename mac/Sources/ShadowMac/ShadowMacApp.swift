@@ -28,7 +28,7 @@ struct ShadowMacApp: App {
                 Button("关于 鹦鹉跟读 Mac") {
                     NSApplication.shared.orderFrontStandardAboutPanel(options: [
                         NSApplication.AboutPanelOptionKey.applicationName: "鹦鹉跟读 Mac",
-                        NSApplication.AboutPanelOptionKey.applicationVersion: "1.6.4",
+                        NSApplication.AboutPanelOptionKey.applicationVersion: "1.6.5",
                         NSApplication.AboutPanelOptionKey.credits: "原生 Swift / SwiftUI · 七步影子跟读法\n内置本机独立引擎（语料/取流/切句/链接导入，无需外部服务器）\n内置 Anki 词根词库与本地节奏评分引擎"
                     ])
                 }

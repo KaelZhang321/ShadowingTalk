@@ -61,6 +61,7 @@ final class VideoSyncController: ObservableObject {
         started = false
         lastFrameCI = nil
         cachedMosaic = nil
+        session?.disableOriginalVideoGate()
     }
 
     func retry() {
@@ -77,8 +78,10 @@ final class VideoSyncController: ObservableObject {
         let base = APIClient.shared.normalizeBase(session.app.baseURL)
         guard LocalEngine.isLocalhostURL(base) else {
             state = .failed("原视频画面仅在本机独立引擎模式下提供（当前为远程音频服务，下方字幕与全部跟读操作照常可用）")
+            session.videoGateLoadingStarted(expected: false)
             return
         }
+        session.videoGateLoadingStarted(expected: true)
         state = .loading("正在准备原视频（首次从视频源下载并缓存到本机，完成后永久离线可看）…")
         do {
             let rel = try await APIClient.shared.prepareLocalVideo(base, session.course.id)
@@ -101,15 +104,41 @@ final class VideoSyncController: ObservableObject {
                 let w = abs(sz.width), h = abs(sz.height)
                 if w > 0, h > 0 { aspectRatio = w / h }
             }
+            guard !Task.isCancelled else { return }
             avPlayer.isMuted = true
             avPlayer.replaceCurrentItem(with: item)
+
+            // 不能只 replaceCurrentItem 就标 .ready：必须等 AVPlayerItem 真正 readyToPlay 并完成首帧定位
+            let statusDeadline = Date().addingTimeInterval(20)
+            while !Task.isCancelled, item.status != .readyToPlay {
+                if item.status == .failed {
+                    if let e = item.error { throw e }
+                    throw APIError.http(500, "视频解码器初始化失败")
+                }
+                if Date() > statusDeadline {
+                    throw APIError.http(504, "原视频流加载超时，请点重试加载视频")
+                }
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+            guard !Task.isCancelled, item.status == .readyToPlay else { return }
+            let targetSec = max(0, session.player.currentAbsMs / 1000.0)
+            await avPlayer.seek(to: CMTime(seconds: targetSec, preferredTimescale: 60_000),
+                                toleranceBefore: .zero, toleranceAfter: .zero)
+            guard !Task.isCancelled else { return }
             lastFrameCI = nil
             cachedMosaic = nil
+            // 等首帧实际可渲染到 AVPlayerLayer（最多 3 秒保护性兜底，极端解码环境也不会无限卡死）
+            let frameDeadline = Date().addingTimeInterval(3.0)
+            while !Task.isCancelled, !playerLayer.isReadyForDisplay, Date() < frameDeadline {
+                try? await Task.sleep(nanoseconds: 80_000_000)
+            }
+            guard !Task.isCancelled else { return }
             state = .ready
-            seekVideo(toSec: max(0, (session.player.currentAbsMs) / 1000.0), exact: true)
+            session.videoGateBecameReady()
         } catch {
             guard !Task.isCancelled else { return }
             state = .failed("原视频暂不可用：\(error.localizedDescription)（下方字幕与音频跟读不受影响）")
+            session.videoGateFailed(error.localizedDescription)
         }
     }
 
@@ -276,6 +305,7 @@ struct VideoStageView: View {
 
     @State private var mosaicFrameTick = 0
     @State private var showHeightPreset = false
+    @State private var spinDeg: Double = 0
 
     private let mosaicTimer = Timer.publish(every: 1.0 / 20.0, on: .main, in: .common).autoconnect()
 
@@ -304,14 +334,24 @@ struct VideoStageView: View {
                         .help("空格键：播放 / 继续")
                     }
                 case .loading(let msg):
-                    placeholderState(icon: "arrow.down.circle", title: "正在准备原视频画面", detail: msg, spin: true)
+                    VStack(spacing: 14) {
+                        placeholderState(icon: "arrow.down.circle", title: "正在准备原视频画面",
+                                         detail: msg + (session.waitingForOriginalVideo ? "\n声音已为你挂起，画面出来后自动同步开始播放，不会先响声音。" : "\n画面就绪后再同步播放。"), spin: true)
+                        HStack(spacing: 12) {
+                            Button("重新加载画面") { controller.retry() }.toyOutline(.white, fontSize: 11.5)
+                            if session.shouldHoldOriginalVideo || session.waitingForOriginalVideo {
+                                Button("不等画面，先听声音") { session.playIgnoringOriginalVideoGate() }
+                                    .toyOutline(Theme.brandGreen, fontSize: 11.5)
+                            }
+                        }
+                    }
                 case .failed(let msg):
-                    placeholderState(icon: "video.slash", title: "原视频画面暂不可用", detail: msg, spin: false)
+                    placeholderState(icon: "video.slash", title: "原视频画面暂不可用", detail: msg + "\n已自动切换为纯音频跟读，可直接播放。", spin: false)
                         .overlay(alignment: .bottom) {
                             Button("重试加载视频") { controller.retry() }.toyOutline(.white, fontSize: 12).padding(.bottom, 14)
                         }
                 case .idle:
-                    placeholderState(icon: "play.tv", title: "原视频播放器就绪中", detail: "", spin: true)
+                    placeholderState(icon: "play.tv", title: "原视频播放器就绪中", detail: "画面出来后自动同步开始播放", spin: true)
                 }
 
                 // 顶部浮层：当前句/100LS 状态 + 马赛克开关与高度快捷调节
@@ -464,10 +504,16 @@ struct VideoStageView: View {
             Image(systemName: spin ? "arrow.triangle.2.circlepath" : icon)
                 .font(.system(size: 32, weight: .bold))
                 .foregroundStyle(Theme.brandGreen)
+                .rotationEffect(.degrees(spin ? spinDeg : 0))
+                .onAppear {
+                    guard spin else { return }
+                    spinDeg = 0
+                    withAnimation(.linear(duration: 1.2).repeatForever(autoreverses: false)) { spinDeg = 360 }
+                }
             Text(title).font(.system(size: 15, weight: .heavy)).foregroundStyle(.white)
             if !detail.isEmpty {
                 Text(detail).font(.system(size: 11.5)).foregroundStyle(Color.white.opacity(0.72))
-                    .multilineTextAlignment(.center).lineLimit(3).padding(.horizontal, 40)
+                    .multilineTextAlignment(.center).lineLimit(4).padding(.horizontal, 40)
             }
         }
     }

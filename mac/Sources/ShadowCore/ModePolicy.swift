@@ -42,6 +42,17 @@ public enum ModePolicy {
         return zhReadyCount < zhTotalCount
     }
 
+    /// 原视频画面闸门：原视频仍在准备/首帧未上屏且用户未显式选择「不等画面先听声音」时，挂起声音等待画面。
+    /// 画面加载失败会回退为纯音频模式（videoExpected=false），不阻塞正常跟读。
+    public static func shouldHoldForOriginalVideo(videoExpected: Bool, videoReady: Bool, allowEarly: Bool) -> Bool {
+        videoExpected && !videoReady && !allowEarly
+    }
+
+    /// 舞台底部控制条中央白圆钮图标：播放中显示暂停、暂停或未播显示播放（不再用重听箭头）。
+    public static func transportCenterIcon(isPlaying: Bool) -> String {
+        isPlaying ? "pause.fill" : "play.fill"
+    }
+
     /// 100LS 阶段切换或句切换后的字幕模式：
     /// - 第1遍盲听、第5步盲跟：一律收回隐藏（临时亮英文核对只对当前这一次生效，切句/切阶段绝不把英文带过去）；
     /// - 第2遍中文字幕：只开中文；

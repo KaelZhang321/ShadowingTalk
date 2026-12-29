@@ -647,6 +647,32 @@ enum UISnapshot {
                 }
                 s7.stopAll()
             }
+
+            // 第 36 屏：原视频画面未就绪时挂起等待提示条 + 中央白圆钮 play.fill 图标实拍（挂载独立真实会话抓真实加载占位）
+            lsSession.pausePlayback()
+            let gateSession = PracticeSession(app: app, full: full, section: secZh, resumeS: 0, mode: .ls100, autoplayOnEnter: false)
+            gateSession.player.setMuted(true)
+            gateSession.enterLS100Stage(LS100Stage.segmentDrill.rawValue, autoplay: false)
+            // 先置未就绪期望，确保起播请求在视图挂载前后都被画面闸门稳定挂起
+            gateSession.originalVideoExpected = true
+            gateSession.originalVideoReady = false
+            gateSession.originalVideoPreparing = true
+            gateSession.videoAllowPlayEarly = false
+            gateSession.playLS100ListenPass()
+            gateSession.player.setMuted(true)
+            check("原视频画面未就绪时播放被挂起且不偷跑声音",
+                  gateSession.waitingForOriginalVideo && !gateSession.player.isPlaying && gateSession.shouldHoldOriginalVideo)
+            check("中央传输圆钮未播时显示 play.fill、播放中显示 pause.fill",
+                  ModePolicy.transportCenterIcon(isPlaying: false) == "play.fill" &&
+                  ModePolicy.transportCenterIcon(isPlaying: true) == "pause.fill")
+            app.activePractice = gateSession
+            app.selection = .practice
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            gateSession.player.setMuted(true)
+            capture("36_video_preparing_gate", app: app)
+            gateSession.pausePlayback()
+            gateSession.stopAll()
+            gateSession.disableOriginalVideoGate()
         } else {
             check("100LS / 深解测试会话课程存在", false)
         }
