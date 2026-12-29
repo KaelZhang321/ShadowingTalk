@@ -2,7 +2,7 @@
 
 与「鹦鹉跟读 TV」同源的 **macOS 原生桌面客户端**：界面、播放、录音与评分用 **Swift + SwiftUI / AppKit + AVFoundation** 原生编写，不使用 Electron 或 WebView 网页套壳；自 v1.4.0 起在 App 资源目录内**内置本机独立引擎运行时**（完整服务端逻辑随包分发，仅监听本机回环地址）。
 
-- 当前版本：**`1.6.6`**（`CFBundleVersion = 14`，`CFBundleIdentifier = com.fubao.shadow.mac`）
+- 当前版本：**`1.6.7`**（`CFBundleVersion = 15`，`CFBundleIdentifier = com.fubao.shadow.mac`）
 - 系统要求：**macOS 13.0+**，**Apple Silicon（arm64）**
 - 默认数据来源：**本机独立引擎**（内置在 App 内的 Python 3.12 + yt-dlp + deno + 语料/字幕/切句/导入服务端代码，只在 `127.0.0.1` 回环地址运行，**不依赖任何外部服务器**，也不要求用户另装 Python/Homebrew/ffmpeg/Node/Deno）
 - 远程服务端：仅作可选模式（例如 Android 电视仍在使用的 `http://152.136.109.23:8765`，或自建服务器）；可在「设置 → 数据来源与本机独立引擎」一键切换。
@@ -10,14 +10,14 @@
 
 ## 下载与安装
 
-最新版 v1.6.6 发布在独立 GitHub Release **`mac-v1.6.6`**（与历史 TV 包、Mac 1.0.0 / 1.1.0 / 1.2.0 / 1.3.0 / 1.3.1 / 1.4.0 / 1.5.0 / 1.6.0 / 1.6.1 / 1.6.2 / 1.6.3 / 1.6.4 / 1.6.5 分开，永久保留不覆盖）：
+最新版 v1.6.7 发布在独立 GitHub Release **`mac-v1.6.7`**（与历史 TV 包、Mac 1.0.0 / 1.1.0 / 1.2.0 / 1.3.0 / 1.3.1 / 1.4.0 / 1.5.0 / 1.6.0 / 1.6.1 / 1.6.2 / 1.6.3 / 1.6.4 / 1.6.5 / 1.6.6 分开，永久保留不覆盖）：
 
-- `ParrotShadowingMac-v1.6.6-macOS-arm64.dmg`（推荐，约 65 MB）：打开后把 `ParrotShadowingMac.app` 拖入 `Applications`（镜像内已带 `/Applications` 快捷方式）。
-  - SHA-256：`bbbac36ee603c7619642ad070a73cd7a648359c76e72e31f554636934f3eed8b`
-- `ParrotShadowingMac-v1.6.6-macOS-arm64.zip`（约 61 MB）：解压后把 App 拖入「应用程序」。
-  - SHA-256：`7f5aa47983c338850ae4a4b52f888cad2bdc053261570531925077a88bdde517`
+- `ParrotShadowingMac-v1.6.7-macOS-arm64.dmg`（推荐，约 65 MB）：打开后把 `ParrotShadowingMac.app` 拖入 `Applications`（镜像内已带 `/Applications` 快捷方式）。
+  - SHA-256：`f2fbd61bd70df7120537f65949f611158447e7127a231d1c71c7e01b0dec1304`
+- `ParrotShadowingMac-v1.6.7-macOS-arm64.zip`（约 61 MB）：解压后把 App 拖入「应用程序」。
+  - SHA-256：`56c4d6b8edccbdab629eea9247adb78263030c7532047e00469481868e92055e`
 
-> 历史版本保留位置：Mac 1.6.5 在 `mac-v1.6.5`，Mac 1.6.4 在 `mac-v1.6.4`，Mac 1.6.3 在 `mac-v1.6.3`，Mac 1.6.2 在 `mac-v1.6.2`，Mac 1.6.1 在 `mac-v1.6.1`，Mac 1.6.0 在 `mac-v1.6.0`，Mac 1.5.0 在 `mac-v1.5.0`，Mac 1.4.0 在 `mac-v1.4.0`，Mac 1.3.1 在 `mac-v1.3.1`，Mac 1.3.0 在 `mac-v1.3.0`，Mac 1.2.0 在 `mac-v1.2.0`，Mac 1.1.0 在 `mac-v1.1.0`，Mac 1.0.0 在原 Release `v1.4.0` 资产中（`v1.4.0` tag 是历史 TV/Mac 1.0 包，请勿混淆）。
+> 历史版本保留位置：Mac 1.6.6 在 `mac-v1.6.6`，Mac 1.6.5 在 `mac-v1.6.5`，Mac 1.6.4 在 `mac-v1.6.4`，Mac 1.6.3 在 `mac-v1.6.3`，Mac 1.6.2 在 `mac-v1.6.2`，Mac 1.6.1 在 `mac-v1.6.1`，Mac 1.6.0 在 `mac-v1.6.0`，Mac 1.5.0 在 `mac-v1.5.0`，Mac 1.4.0 在 `mac-v1.4.0`，Mac 1.3.1 在 `mac-v1.3.1`，Mac 1.3.0 在 `mac-v1.3.0`，Mac 1.2.0 在 `mac-v1.2.0`，Mac 1.1.0 在 `mac-v1.1.0`，Mac 1.0.0 在原 Release `v1.4.0` 资产中（`v1.4.0` tag 是历史 TV/Mac 1.0 包，请勿混淆）。
 
 > **给其他 Mac 安装**：拷过去 `.dmg`（或 `.zip`）即可，**对方不需要安装任何其它应用**（不用装 Homebrew、Python、yt-dlp、ffmpeg、Node、Deno）。硬性前提：对方电脑必须是 **Apple Silicon（arm64）+ macOS 13.0 及以上**（Intel Mac 不支持）。首次打开因未做 Apple 公证可能提示「无法验证开发者」：在 Finder 中**右键 App → 打开**，或执行：
 >
@@ -26,6 +26,28 @@
 > ```
 
 > **权限说明**：本包为 ad-hoc 签名（`codesign -s -`），非沙盒运行（保留本机数据目录读写与内嵌本地服务子进程能力）。首次使用麦克风跟读或导入「无英文字幕」的链接需要本机语音识别时，系统会弹窗请求「麦克风」与「语音识别」权限，点击允许即可（在「系统设置 → 隐私与安全性」中也可手动开启）。所有数据保存在 `~/Library/Application Support/ParrotShadowing/`，本机引擎数据与自定义课程保存在其下 `local_engine/`。
+
+
+- **v1.6.7 构建与实测结论**：
+  - `swift test --disable-sandbox` **78/78 PASS**（新增 `CourseLibraryTests` 4 项）；`python3 server/test_v16_pipeline.py` **10/10 OK**。
+  - 最终包内二进制 `--selfcheck` PASS、`--mode-audit` **60/60** PASS、`--ui-snapshot` **37 屏 37 个唯一哈希 PASS**（新增第 38 屏首页书架与三档排序实拍、第 37 屏带收藏与第 4 节「正在学」标记实拍，均已目检；首页三档排序实测序列 `[0, 0, 1, 1, 1, 2, 2, 2]`）。
+  - 产物：`ParrotShadowingMac-v1.6.7-macOS-arm64.zip` **64,298,997 B**（SHA-256 `56c4d6b8edccbdab629eea9247adb78263030c7532047e00469481868e92055e`）、`ParrotShadowingMac-v1.6.7-macOS-arm64.dmg` **69,188,897 B**（SHA-256 `f2fbd61bd70df7120537f65949f611158447e7127a231d1c71c7e01b0dec1304`）；`codesign --verify --deep --strict` 通过，`1.6.7 (15)`，`SERVER_VERSION` 保持 `1.6.0`。
+
+## v1.6.7：课程收藏、「我在学」章节标记、最近学习标识与首页三档优先排序
+
+1. **三层学习状态模型（`ShadowCore/CourseLibrary.swift`，独立持久化 `course_library.json`）**
+   - **收藏 ★**：`favorite` + `favoriteAt`。点击课程卡右上角星标、详情页「收藏课程」、练习页顶栏星标或卡片右键菜单即可收藏/取消收藏。
+   - **「正在学」章节标记**：`markedSection`（精确到某门课的第几节）+ `markedAt`。在课程详情小节卡片点「标记在学」、详情页右上「标记正在学」、练习页顶栏「标记在学」或右键菜单均可设置；重复点击同一节取消标记。手动标记不会被实际播放位置覆盖。
+   - **「最近学习」自动记录**：`lastStudiedAt / lastStudiedSec / lastStudiedSentence`，挂在 `AppState.saveLastSession` 上（进入练习、切句、切节自动记录，15 秒节流写盘）；首次升级时从原 `progress.json` 的 `last` 与文件修改时间自动迁移。
+2. **首页优先排序与「我的学习书架」**
+   - 首页下方课程列表严格按 **我在学（手动标记了章节的课，按最近活跃倒序）→ 我收藏（按最近收藏/学习倒序）→ 其他（保持原目录顺序）** 三档排序，展示前 12 门可播课程。
+   - 三张主卡下方新增 **「我的学习书架」**：`在学 & 收藏`（聚合去重）/ `正在学` / `我的收藏` / `最近学习` 四个页签，方便直接浏览最近学习过的课程并一键点 ☆ 收藏。
+3. **课程卡、详情页、语料册、练习页标识与操作**
+   - 课程卡：显示绿色实底 `正在学 P X` + `最近时间 · 学到 P X`（绿边框），或橙色 `最近学习` + 时间与学到的小节；仅收藏的课带金色描边与黄色实心星；右键菜单支持一键收藏、标记/取消正在学、直接练「正在学」小节（断点续句）。
+   - 课程详情页：右上显示收藏按钮、`正在学 P X` 状态与「最近学习：时间 · 学到第 X 节」；主按钮优先跳到被标记的小节；被标记小节卡片带绿框与「正在学这节」标识，最近学到的小节带橙色「最近学到这节」标识；被标记小节若返回目录页，`继续` 主按钮与 `开始` 逻辑均对齐该节。
+   - 语料册（学习页）：新增 `全部课程 / 正在学 / 我的收藏 / 最近学习` 分段筛选，排序下拉默认改为 `在学 → 收藏优先`，另加 `最近学习优先` 排序选项。
+   - 练习页：顶栏课程名旁直接放星标收藏与本节「标记在学 / 正在学这节」切换；「全部小节」弹窗标出「正在学标记」。
+4. **测试**：新增 `CourseLibraryTests` 4 项单测（收藏与标记独立、三档排序与 Tier 2 稳定性、手动标记不被覆盖、Codable 持久化与时间标签），全量 Swift **78/78** 通过；`--ui-snapshot` 第 37 屏验证详情页收藏+第 4 节标记，新增第 38 屏验证首页书架与三档排序序列。
 
 ## v1.6.6：长课全文逐句字幕补全 + 逐句精听完整目录页重做 + 中文缓存回填
 
@@ -457,7 +479,7 @@ mac/
 # 单测（外层沙箱环境中需加 --disable-sandbox；本机终端直接运行可省略）
 swift test --disable-sandbox
 
-# 完整构建 + 打包 dist/ParrotShadowingMac.app、v1.6.6 zip、dmg（保留历史本地旧版安装包）
+# 完整构建 + 打包 dist/ParrotShadowingMac.app、v1.6.7 zip、dmg（保留历史本地旧版安装包）
 ./tools/build_app.sh
 ```
 

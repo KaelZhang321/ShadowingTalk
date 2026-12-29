@@ -684,6 +684,11 @@ enum UISnapshot {
             ?? app.catalog.first(where: { $0.audioPlayable && $0.sections.count >= 3 })
         if let longLite, let longFull = try? await APIClient.shared.video(app.baseURL, longLite.id, useDiskCache: false) {
             app.setLearningTrack(.ls100)
+            // 预置收藏与「正在学」第 4 节标记，验证详情页标记高亮与首句进度定位
+            app.courseLibrary = CourseLibraryData()
+            app.courseLibrary.setFavorite(true, vid: longFull.id)
+            app.courseLibrary.recordStudy(vid: longFull.id, sec: 4, sentence: 1)
+            app.courseLibrary.markStudying(vid: longFull.id, section: 4)
             app.courseCache[longFull.id] = longFull
             app.detailCourse = longFull
             app.detailLoading = false
@@ -695,11 +700,52 @@ enum UISnapshot {
                   longFull.id != "8KkKuTCFvzI" || (longFull.sections.count >= 15 &&
                   CourseDirectory.isFullTextSubtitled(longFull.sections) && longFull.restSections.isEmpty),
                   "id=\(longFull.id) 节=\(longFull.sections.count) 句=\(CourseDirectory.sentenceCount(longFull.sections)) rest=\(longFull.restSections.count)")
+            let entry37 = app.courseLibrary.entry(for: longFull.id)
+            check("详情页收藏与第4节「正在学」章节标记已写入并可读取",
+                  app.courseLibrary.isFavorite(longFull.id) && entry37?.markedSection == 4 &&
+                  (entry37?.lastStudiedSec ?? 0) == 4 && (entry37?.lastStudiedAt ?? 0) > 0)
             capture("37_course_detail_full", app: app)
         } else {
             check("第37屏长课加载成功", false)
         }
         app.setLearningTrack(.sevenStep)
+
+        // 第 38 屏：首页「我的学习书架」+ 推荐课程严格按 我在学 → 我收藏 → 其他 三档排序
+        let playablePool = app.catalog.filter { $0.audioPlayable }
+        if playablePool.count >= 5 {
+            app.courseLibrary = CourseLibraryData()
+            let m1 = playablePool[0], m2 = playablePool[3]
+            let f1 = playablePool[1], f2 = playablePool[2]
+            let r1 = playablePool[4]
+            app.courseLibrary.markStudying(vid: m1.id, section: 3, now: Date().timeIntervalSince1970 - 100)
+            app.courseLibrary.markStudying(vid: m2.id, section: 2, now: Date().timeIntervalSince1970 - 50)
+            app.courseLibrary.setFavorite(true, vid: f1.id, now: Date().timeIntervalSince1970 - 40)
+            app.courseLibrary.setFavorite(true, vid: f2.id, now: Date().timeIntervalSince1970 - 30)
+            app.courseLibrary.setFavorite(true, vid: m1.id, now: Date().timeIntervalSince1970 - 60) // 同时在学与收藏应去重且只在在学档
+            app.courseLibrary.recordStudy(vid: r1.id, sec: 5, sentence: 2, now: Date().timeIntervalSince1970 - 20)
+            // 模拟真实入口：点收藏触发 AppState 保存与通知链路
+            let extraFav = playablePool[5 % playablePool.count]
+            if extraFav.id != m1.id && extraFav.id != m2.id && extraFav.id != f1.id && extraFav.id != f2.id {
+                app.toggleFavoriteCourse(extraFav.id)
+            }
+            let sortedIds = CourseLibraryData.sortedVideos(playablePool, using: app.courseLibrary).map { $0.id }
+            let tiers = sortedIds.map { app.courseLibrary.priorityTier(for: $0) }
+            let monotonic = zip(tiers, tiers.dropFirst()).allSatisfy { $0 <= $1 }
+            let shelfIds = app.courseLibrary.focusShelfIDs()
+            check("首页推荐课程严格满足 我在学(0) → 我收藏(1) → 其他(2) 三档单调排序", monotonic && tiers.first == 0,
+                  "前8档序列=\(tiers.prefix(8))")
+            check("我的学习书架聚合去重（既在学又收藏的课程只出现一次且排在在学组）",
+                  Set(shelfIds).count == shelfIds.count && shelfIds.contains(m1.id) && (shelfIds.firstIndex(of: m1.id) ?? 99) < (shelfIds.firstIndex(of: f1.id) ?? 0))
+
+            app.detailCourse = nil
+            app.detailLoading = false
+            app.selection = .home
+            try? await Task.sleep(nanoseconds: 900_000_000)
+            capture("38_home_priority_shelf", app: app)
+            app.courseLibrary = CourseLibraryData()
+        } else {
+            check("第38屏可播放课程数量足够构造三档排序测试", false, "playable=\(playablePool.count)")
+        }
 
         // 校验截图非空白、哈希互不相同，并且所有功能断言通过
         let values = Array(hashes.values)

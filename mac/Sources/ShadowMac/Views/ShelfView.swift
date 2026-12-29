@@ -10,7 +10,8 @@ struct ShelfView: View {
     @State private var levelFilter = "全部"
     @State private var topicFilter = "全部主题"
     @State private var channelFilter = "全部频道"
-    @State private var sortMode = 0 // 0 默认, 1 wpm升, 2 wpm降, 3 时长短优先, 4 完成进度少优先
+    @State private var sortMode = 0 // 0 在学→收藏智能排序, 1 wpm升, 2 wpm降, 3 时长短优先, 5 最近学习优先
+    @State private var scopeFilter = 0 // 0 全部 / 1 正在学 / 2 我的收藏 / 3 最近学习
 
     private let cols = [GridItem(.adaptive(minimum: 265, maximum: 360), spacing: 16)]
 
@@ -72,11 +73,32 @@ struct ShelfView: View {
                     }.frame(width: 180).labelsHidden()
 
                     Picker("排序", selection: $sortMode) {
-                        Text("默认顺序").tag(0)
+                        Text("在学 → 收藏优先").tag(0)
+                        Text("最近学习优先").tag(5)
                         Text("语速慢 → 快").tag(1)
                         Text("语速快 → 慢").tag(2)
                         Text("时长短 → 长").tag(3)
-                    }.frame(width: 130).labelsHidden()
+                    }.frame(width: 150).labelsHidden()
+                }
+
+                HStack(spacing: 12) {
+                    Picker("课程范围", selection: $scopeFilter) {
+                        Text("全部课程").tag(0)
+                        Text("正在学 (\(app.courseLibrary.markedIDsSorted().count))").tag(1)
+                        Text("我的收藏 (\(app.courseLibrary.favoriteIDsSorted().count))").tag(2)
+                        Text("最近学习").tag(3)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(maxWidth: 470)
+                    if scopeFilter != 0 || sortMode != 0 {
+                        Button("恢复智能排序") {
+                            scopeFilter = 0
+                            sortMode = 0
+                        }.font(.caption.weight(.semibold)).buttonStyle(.borderless).foregroundStyle(Theme.brandGreenDark)
+                    }
+                    Spacer()
+                    Text("默认按「我在学 → 我收藏 → 其他」排序").font(.caption2).foregroundStyle(Theme.textSecondary)
                 }
             }
             .padding(.horizontal, 24).padding(.top, 20)
@@ -115,6 +137,12 @@ struct ShelfView: View {
             if levelFilter != "全部" && v.level != levelFilter { return false }
             if topicFilter != "全部主题" && v.topic != topicFilter && !v.topics.contains(topicFilter) { return false }
             if channelFilter != "全部频道" && v.channel != channelFilter { return false }
+            switch scopeFilter {
+            case 1: if (app.courseLibrary.markedSection(for: v.id) ?? 0) <= 0 { return false }
+            case 2: if !app.courseLibrary.isFavorite(v.id) { return false }
+            case 3: if (app.courseLibrary.entry(for: v.id)?.lastStudiedAt ?? 0) <= 0 { return false }
+            default: break
+            }
             if !q.isEmpty {
                 let hay = "\(v.title) \(v.titleFull) \(v.channel) \(v.topic) \(v.speaker)".lowercased()
                 if !hay.contains(q) { return false }
@@ -125,7 +153,14 @@ struct ShelfView: View {
         case 1: list.sort { $0.wpm < $1.wpm }
         case 2: list.sort { $0.wpm > $1.wpm }
         case 3: list.sort { $0.durationSec < $1.durationSec }
-        default: break
+        case 5:
+            list.sort { (app.courseLibrary.entry(for: $0.id)?.lastStudiedAt ?? 0) > (app.courseLibrary.entry(for: $1.id)?.lastStudiedAt ?? 0) }
+        default:
+            if scopeFilter == 3 {
+                list.sort { (app.courseLibrary.entry(for: $0.id)?.lastStudiedAt ?? 0) > (app.courseLibrary.entry(for: $1.id)?.lastStudiedAt ?? 0) }
+            } else {
+                list = CourseLibraryData.sortedVideos(list, using: app.courseLibrary)
+            }
         }
         return list
     }
@@ -140,21 +175,30 @@ struct CourseCardView: View {
     var body: some View {
         let done = app.progress.doneCount(video.id)
         let totalSec = max(1, video.sections.count)
+        let entry = app.courseLibrary.entry(for: video.id)
+        let markedSec = entry?.markedSection ?? 0
+        let isMarked = markedSec > 0
+        let isFav = entry?.favorite ?? false
+        let lastAt = entry?.lastStudiedAt ?? 0
+        let lastSec = entry?.lastStudiedSec ?? 0
+        let borderColor: Color = isMarked ? Theme.brandGreen : (isFav ? Theme.yellow.opacity(0.75) : (hovering ? Theme.orange.opacity(0.7) : Theme.stroke))
+        let borderWidth: CGFloat = (isMarked || hovering) ? 1.8 : (isFav ? 1.5 : 1)
 
         Button(action: onTap) {
             VStack(alignment: .leading, spacing: 10) {
                 ZStack(alignment: .topLeading) {
                     AsyncThumb(urlString: video.thumbnail, baseURL: app.baseURL)
-                    HStack {
+                    HStack(spacing: 5) {
                         BrandBadge(text: video.level.isEmpty ? "B1" : video.level, color: Theme.levelColor(video.level), filled: true)
-                        Spacer()
                         if video.audioPlayable {
                             BrandBadge(text: video.audioSource == "bilibili" ? "B站源 · 可播" : "可播放", color: Theme.teal, onDark: true)
                         } else {
                             BrandBadge(text: "字幕练习", color: Color.white, onDark: true)
                         }
+                        Spacer()
                     }
                     .padding(8)
+                    .padding(.trailing, 42)
                     VStack {
                         Spacer()
                         HStack {
@@ -176,6 +220,22 @@ struct CourseCardView: View {
                         .frame(height: 36, alignment: .top)
                     Text("\(video.channel) · \(video.topic)")
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    if isMarked || lastAt > 0 {
+                        HStack(spacing: 5) {
+                            if isMarked {
+                                BrandBadge(text: "正在学 P\(markedSec)", color: Theme.brandGreen, filled: true)
+                            } else {
+                                BrandBadge(text: "最近学习", color: Theme.orange)
+                            }
+                            if lastAt > 0 {
+                                let rel = CourseLibraryData.relativeTimeLabel(lastAt)
+                                Text(lastSec > 0 ? "\(rel) · 学到 P\(lastSec)" : rel)
+                                    .font(.caption2).foregroundStyle(Theme.textSecondary).lineLimit(1)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .frame(height: 20, alignment: .leading)
+                    }
                     HStack(spacing: 8) {
                         Text("\(video.wpm) wpm").font(.caption2).foregroundStyle(.secondary)
                         Text("·").font(.caption2).foregroundStyle(.secondary)
@@ -185,17 +245,52 @@ struct CourseCardView: View {
                             Text("已练 \(done)/\(totalSec)").font(.caption2).foregroundStyle(Theme.teal)
                         }
                     }
-                    ProgressView(value: Double(done), total: Double(totalSec))
-                        .tint(Theme.teal).scaleEffect(y: 0.6)
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Theme.softGray)
+                        Capsule().fill(Theme.teal)
+                            .frame(width: done <= 0 ? 0 : max(5, 240 * Double(done) / Double(totalSec)))
+                    }
+                    .frame(height: 4)
+                    .frame(maxWidth: .infinity)
                 }
             }
             .padding(10)
             .background(RoundedRectangle(cornerRadius: 14).fill(Theme.surface))
-            .overlay(RoundedRectangle(cornerRadius: 14)
-                .strokeBorder(hovering ? Theme.orange.opacity(0.7) : Theme.stroke, lineWidth: hovering ? 1.8 : 1))
+            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(borderColor, lineWidth: borderWidth))
             .shadow(color: Color.black.opacity(hovering ? 0.10 : 0.04), radius: hovering ? 12 : 6, y: 3)
         }
         .buttonStyle(.plain)
+        .overlay(alignment: .topTrailing) {
+            Button {
+                app.toggleFavoriteCourse(video.id)
+            } label: {
+                Image(systemName: isFav ? "star.fill" : "star")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(isFav ? Theme.yellow : Theme.textSecondary)
+                    .frame(width: 28, height: 28)
+                    .background(Circle().fill(Color.white.opacity(0.94)))
+                    .shadow(color: Color.black.opacity(0.14), radius: 3, y: 1)
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 11).padding(.trailing, 11)
+            .help(isFav ? "取消收藏本课" : "收藏本课（收藏后首页与语料册优先展示）")
+        }
+        .contextMenu {
+            Button(isFav ? "取消收藏本课" : "收藏本课") { app.toggleFavoriteCourse(video.id) }
+            if isMarked {
+                Button("取消「正在学」标记") { app.clearStudyMark(video.id) }
+            } else {
+                Button("标记正在学（第 \(lastSec > 0 ? lastSec : 1) 节）") {
+                    app.markCourseStudying(video.id, section: lastSec > 0 ? lastSec : 1)
+                }
+            }
+            if isMarked || lastAt > 0 {
+                Divider()
+                Button(isMarked ? "直接练「正在学」第 \(markedSec) 节" : "直接继续上次小节") {
+                    Task { await app.startMarkedStudy(video) }
+                }
+            }
+        }
         .onHover { hovering = $0 }
     }
 }

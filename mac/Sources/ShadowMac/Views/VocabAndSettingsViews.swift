@@ -869,7 +869,7 @@ struct SettingsView: View {
                     .padding(16)
                 }
 
-                Text("鹦鹉跟读 Mac v1.6.6 · 本机独立引擎 · 100LS 原书五阶段 / 七步跟读互斥双模式 · AI 深解 · 腾讯云 SOE 评分")
+                Text("鹦鹉跟读 Mac v1.6.7 · 本机独立引擎 · 100LS 原书五阶段 / 七步跟读互斥双模式 · AI 深解 · 腾讯云 SOE 评分")
                     .font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
                     .frame(maxWidth: .infinity, alignment: .center).padding(.top, 4)
             }

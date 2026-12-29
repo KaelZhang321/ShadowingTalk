@@ -120,6 +120,37 @@ struct PracticeView: View {
                 .padding(.horizontal, 10).padding(.vertical, 4)
                 .background(Capsule().fill(Color(hex: 0xECFDF5)))
 
+            let isFav = app.courseLibrary.isFavorite(session.course.id)
+            let markedSec = app.courseLibrary.markedSection(for: session.course.id) ?? 0
+            Button {
+                app.toggleFavoriteCourse(session.course.id)
+            } label: {
+                Image(systemName: isFav ? "star.fill" : "star")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(isFav ? Theme.amber : Theme.textSecondary)
+                    .frame(width: 34, height: 34)
+                    .background(Circle().fill(isFav ? Theme.yellow.opacity(0.14) : Color.white))
+                    .overlay(Circle().strokeBorder(Theme.stroke, lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            .help(isFav ? "已收藏本课，点击取消收藏" : "收藏本课（收藏后首页优先展示）")
+
+            Button {
+                app.toggleStudyMark(vid: session.course.id, section: session.section.n)
+            } label: {
+                Label(markedSec == session.section.n ? "正在学这节" : (markedSec > 0 ? "标到这节" : "标记在学"),
+                      systemImage: markedSec == session.section.n ? "bookmark.fill" : "bookmark")
+                    .font(.system(size: 11.5, weight: .bold))
+                    .foregroundStyle(markedSec == session.section.n ? Color.white : Theme.brandGreenDark)
+                    .padding(.horizontal, 10).padding(.vertical, 7)
+                    .background(Capsule().fill(markedSec == session.section.n ? Theme.brandGreen : Theme.greenTint.opacity(0.6)))
+                    .overlay(Capsule().strokeBorder(Theme.brandGreen.opacity(0.3), lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            .help(markedSec == session.section.n
+                  ? "本节已被标记为「我现在在学」，点击取消标记"
+                  : "把本课第 \(session.section.n) 节标记为「我现在在学」\(markedSec > 0 ? "（当前标记在第 \(markedSec) 节，点击改标到本节）" : "")")
+
             Spacer(minLength: 8)
 
             // 全站唯一学习模式：只在首页右上角选择，练习页仅显示当前模式徽章，不出现另一种模式切换器
@@ -2203,6 +2234,7 @@ private struct WaveformOverlayView: View {
 
 private struct AllSectionsSheet: View {
     @ObservedObject var session: PracticeSession
+    @EnvironmentObject var app: AppState
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -2223,6 +2255,9 @@ private struct AllSectionsSheet: View {
                                 Text("第 \(sec.n) 节").font(.body.weight(.bold))
                                 Text("\(sec.startLabel)–\(sec.endLabel) · \(sec.sentences.count) 句")
                                     .font(.caption).foregroundStyle(Theme.textSecondary)
+                                if app.courseLibrary.markedSection(for: session.course.id) == sec.n {
+                                    BrandBadge(text: "正在学标记", color: Theme.brandGreen, filled: true)
+                                }
                                 Spacer()
                                 if sec.n == session.section.n {
                                     Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.brandGreen)

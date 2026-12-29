@@ -69,6 +69,13 @@ struct CourseDetailView: View {
         course.sections.first { !app.progress.isDone(course.id, $0.n) } ?? course.sections.first
     }
 
+    /// 优先返回用户手动标记为「我在学」的小节，其次为下一未练小节。
+    private func preferredSection(_ course: Video) -> CourseSection? {
+        let ms = app.courseLibrary.markedSection(for: course.id) ?? 0
+        if ms > 0, let found = course.sections.first(where: { $0.n == ms }) { return found }
+        return nextSection(course)
+    }
+
     private func filteredSections(_ course: Video) -> [CourseSection] {
         CourseDirectory.filterSections(course.sections, query: searchText, filterRaw: filterMode) {
             app.progress.isDone(course.id, $0)
@@ -79,7 +86,7 @@ struct CourseDetailView: View {
         let totalSents = totalSentenceCount(course)
         let zhReady = zhReadyCount(course)
         let doneSec = doneSectionCount(course)
-        let next = nextSection(course)
+        let next = preferredSection(course)
         let shown = filteredSections(course)
 
         ScrollView {
@@ -208,9 +215,59 @@ struct CourseDetailView: View {
                             .font(.caption).foregroundStyle(Theme.textSecondary)
                     }.padding(.top, 2)
                 }
-                Spacer(minLength: 0)
+                Spacer(minLength: 10)
+                heroLibraryActions(course, next: next)
             }
         }
+    }
+
+    private func heroLibraryActions(_ course: Video, next: CourseSection?) -> some View {
+        let entry = app.courseLibrary.entry(for: course.id)
+        let isFav = entry?.favorite ?? false
+        let ms = entry?.markedSection ?? 0
+        let lastAt = entry?.lastStudiedAt ?? 0
+        let lastSec = entry?.lastStudiedSec ?? 0
+
+        return VStack(alignment: .trailing, spacing: 8) {
+            HStack(spacing: 8) {
+                Button {
+                    app.toggleFavoriteCourse(course.id)
+                } label: {
+                    Label(isFav ? "已收藏" : "收藏课程", systemImage: isFav ? "star.fill" : "star")
+                }
+                .buttonStyle(.bordered)
+                .tint(isFav ? Theme.amber : Theme.brandGreen)
+                .help(isFav ? "取消收藏本课" : "收藏本课（收藏后首页优先展示）")
+
+                if ms > 0 {
+                    Button {
+                        app.clearStudyMark(course.id)
+                    } label: {
+                        Label("正在学 P\(ms)", systemImage: "bookmark.fill")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Theme.brandGreen)
+                    .help("本课已标记第 \(ms) 节为正在学习；点击取消此标记")
+                } else {
+                    Button {
+                        app.markCourseStudying(course.id, section: lastSec > 0 ? lastSec : (next?.n ?? 1))
+                    } label: {
+                        Label("标记正在学", systemImage: "bookmark")
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(Theme.brandGreenDark)
+                    .help("把本课第 \(lastSec > 0 ? lastSec : (next?.n ?? 1)) 节标记为「我现在在学」，也可在下方小节卡片上单独指定章节")
+                }
+            }
+            if lastAt > 0 {
+                HStack(spacing: 5) {
+                    Image(systemName: "clock.fill").font(.caption2).foregroundStyle(Theme.orange)
+                    Text("最近学习：\(CourseLibraryData.relativeTimeLabel(lastAt))" + (lastSec > 0 ? " · 学到第 \(lastSec) 节" : ""))
+                        .font(.caption).foregroundStyle(Theme.textSecondary)
+                }
+            }
+        }
+        .frame(minWidth: 210, alignment: .trailing)
     }
 
     private func nextSentencePracticeAllowed(_ course: Video) -> Bool {
@@ -220,6 +277,8 @@ struct CourseDetailView: View {
     private func primaryHeroTitle(_ course: Video, next: CourseSection?) -> String {
         guard let next else { return app.learningTrack == .sevenStep ? "开始七步跟读" : "开始 100LS 练习" }
         let doneAll = doneSectionCount(course) == course.sections.count && !course.sections.isEmpty
+        let ms = app.courseLibrary.markedSection(for: course.id) ?? 0
+        if ms > 0, next.n == ms { return "继续学「正在学」第 \(ms) 节" }
         if doneAll { return "全部练完 · 再练第 1 节" }
         if next.n == 1 && doneSectionCount(course) == 0 {
             return app.learningTrack == .sevenStep ? "开始第 1 节七步跟读" : "开始第 1 节 100LS"
@@ -362,6 +421,10 @@ struct CourseDetailView: View {
         let first = sents.first
         let firstZh = first?.zh.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let secLevel = sec.level.isEmpty ? course.level : sec.level
+        let markedSec = app.courseLibrary.markedSection(for: course.id) ?? 0
+        let isMarkedSec = markedSec == sec.n
+        let entry = app.courseLibrary.entry(for: course.id)
+        let isLastStudiedSec = !isMarkedSec && (entry?.lastStudiedSec ?? 0) == sec.n && (entry?.lastStudiedAt ?? 0) > 0
         let diffColor: Color = sec.difficulty == "难" ? Theme.orangeAccent : (sec.difficulty == "易" ? Theme.brandGreen : Theme.primaryBlue)
 
         return SurfaceCard(padding: 14, radius: 16) {
@@ -381,7 +444,12 @@ struct CourseDetailView: View {
                             .font(.caption).foregroundStyle(Theme.textSecondary)
                     }
                     Spacer(minLength: 4)
-                    if done {
+                    if isMarkedSec {
+                        Label("正在学这节", systemImage: "bookmark.fill")
+                            .font(.caption.weight(.bold)).foregroundStyle(Theme.brandGreen)
+                    } else if isLastStudiedSec {
+                        BrandBadge(text: "最近学到这节", color: Theme.orange)
+                    } else if done {
                         Label("已完成", systemImage: "checkmark.circle.fill")
                             .font(.caption.weight(.bold)).foregroundStyle(Theme.brandGreen)
                     } else if app.learningTrack == .ls100 && lsStarted {
@@ -413,6 +481,14 @@ struct CourseDetailView: View {
                             .font(.system(size: 10.5)).foregroundStyle(Theme.textSecondary).lineLimit(1)
                     }
                     Spacer(minLength: 4)
+                    Button {
+                        app.toggleStudyMark(vid: course.id, section: sec.n)
+                    } label: {
+                        Label(isMarkedSec ? "取消在学" : "标记在学", systemImage: isMarkedSec ? "bookmark.fill" : "bookmark")
+                            .font(.system(size: 12))
+                    }
+                    .buttonStyle(.bordered).tint(isMarkedSec ? Theme.brandGreen : Theme.textSecondary)
+                    .help(isMarkedSec ? "取消本节「正在学」标记" : "把本课第 \(sec.n) 节标记为「我现在在学」的章节")
                     Button("区间循环") { startSectionInterval(course, sec) }
                         .buttonStyle(.bordered).controlSize(.regular)
                         .help("以自由精听打开本节（保留全部句子字幕），配合区间循环工具磨耳朵")
@@ -426,6 +502,8 @@ struct CourseDetailView: View {
                 }
             }
         }
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
+            .strokeBorder(isMarkedSec ? Theme.brandGreen : (isLastStudiedSec ? Theme.orange.opacity(0.45) : Color.clear), lineWidth: isMarkedSec ? 2.2 : 1.2))
     }
 
     private func restRow(_ course: Video, _ sec: CourseSection) -> some View {

@@ -74,6 +74,7 @@ final class AppState: ObservableObject {
     let lessonStore = LessonStore()
     let attemptLog = AttemptLog()
     @Published var prefs = StudyPrefs()
+    @Published var courseLibrary = CourseLibraryData()
     @Published var growthLedger = GrowthLedger()
     @Published var learningTrack: LearningTrack
     @Published var soeConfig = SOEPublicConfig()
@@ -125,10 +126,24 @@ final class AppState: ObservableObject {
         } else {
             baseURL = UserDefaults.standard.string(forKey: "shadow.serverBase") ?? AppDefaults.defaultBase
         }
+        var localProgress = ProgressStore()
         if let d = try? Data(contentsOf: dir.appendingPathComponent("progress.json")),
            let p = try? JSONDecoder().decode(ProgressStore.self, from: d) {
-            progress = p
+            localProgress = p
         }
+        progress = localProgress
+        var localLib = CourseLibraryData()
+        let libURL = dir.appendingPathComponent("course_library.json")
+        if let d = try? Data(contentsOf: libURL),
+           let lib = try? JSONDecoder().decode(CourseLibraryData.self, from: d) {
+            localLib = lib
+        } else if !localProgress.last.vid.isEmpty, localProgress.last.sec > 0 {
+            // 首次升级到带课程收藏/标记的版本：从上次学习进度迁移一条「最近学习」记录（沿用 progress.json 修改时间）
+            let mtime = (try? FileManager.default.attributesOfItem(atPath: dir.appendingPathComponent("progress.json").path))?[.modificationDate] as? Date
+            localLib.recordStudy(vid: localProgress.last.vid, sec: localProgress.last.sec,
+                                 sentence: localProgress.last.s, now: mtime?.timeIntervalSince1970 ?? Date().timeIntervalSince1970)
+        }
+        courseLibrary = localLib
         if let d = try? Data(contentsOf: dir.appendingPathComponent("review.json")) { review.restore(from: d) }
         if let d = try? Data(contentsOf: dir.appendingPathComponent("vocab.json")) { vocab.restore(from: d) }
         if let d = try? Data(contentsOf: dir.appendingPathComponent("phrases.json")) { phraseBook.restore(from: d) }
@@ -262,6 +277,81 @@ final class AppState: ObservableObject {
         if let d = try? JSONEncoder().encode(growthLedger) {
             try? d.write(to: fileDir.appendingPathComponent("growth.json"), options: .atomic)
         }
+        saveCourseLibraryNow()
+    }
+
+    func saveCourseLibraryNow() {
+        if let d = try? JSONEncoder().encode(courseLibrary) {
+            try? d.write(to: fileDir.appendingPathComponent("course_library.json"), options: .atomic)
+        }
+    }
+
+    // MARK: - 课程收藏、正在学章节标记与最近学习记录
+
+    @discardableResult
+    func toggleFavoriteCourse(_ vid: String) -> Bool {
+        let fav = courseLibrary.toggleFavorite(vid: vid)
+        saveCourseLibraryNow()
+        objectWillChange.send()
+        showToast(fav ? "已收藏课程，首页与语料册将优先展示" : "已取消收藏")
+        return fav
+    }
+
+    func markCourseStudying(_ vid: String, section: Int) {
+        guard section > 0 else { return }
+        courseLibrary.markStudying(vid: vid, section: section)
+        saveCourseLibraryNow()
+        objectWillChange.send()
+        showToast("已标记「我在学」：本课第 \(section) 节")
+    }
+
+    func toggleStudyMark(vid: String, section: Int) {
+        if courseLibrary.markedSection(for: vid) == section {
+            clearStudyMark(vid)
+        } else {
+            markCourseStudying(vid, section: section)
+        }
+    }
+
+    func clearStudyMark(_ vid: String) {
+        courseLibrary.clearMark(vid: vid)
+        saveCourseLibraryNow()
+        objectWillChange.send()
+        showToast("已取消本课的「正在学」标记（收藏与学习记录保留）")
+    }
+
+    private var studyActivityThrottle: [String: Double] = [:]
+
+    /// 进入练习、切句或切节时自动更新「最近学习」时间与学到的小节（15 秒内同节同句不重复写盘）。
+    func recordStudyActivity(vid: String, sec: Int, sentence: Int) {
+        guard !vid.isEmpty, sec > 0 else { return }
+        let now = Date().timeIntervalSince1970
+        let prevTs = studyActivityThrottle[vid] ?? 0
+        let prev = courseLibrary.entry(for: vid)
+        if prev?.lastStudiedSec != sec || prev?.lastStudiedSentence != sentence || now - prevTs >= 15 {
+            studyActivityThrottle[vid] = now
+            courseLibrary.recordStudy(vid: vid, sec: sec, sentence: sentence, now: now)
+            saveCourseLibraryNow()
+        }
+    }
+
+    /// 直接进入课程被标记为「我在学」的小节（未手动标记时退回最近学习小节或下一未练小节）。
+    func startMarkedStudy(_ lite: Video) async {
+        let secN = courseLibrary.markedSection(for: lite.id) ?? 0
+        if let full = try? await fetchFullVideo(lite, forceRefresh: false) {
+            let target = full.sections.first(where: { $0.n == secN })
+                ?? full.sections.first(where: { $0.n == courseLibrary.entry(for: lite.id)?.lastStudiedSec })
+                ?? full.sections.first(where: { !progress.isDone(full.id, $0.n) })
+                ?? full.sections.first
+            if let target {
+                let e = courseLibrary.entry(for: lite.id)
+                let resumeS = (e?.lastStudiedSec == target.n) ? (e?.lastStudiedSentence ?? 0) : 0
+                startPractice(full: full, section: target, resumeS: min(max(0, resumeS), max(0, target.sentences.count - 1)))
+            }
+        } else {
+            await openCourse(lite, origin: .home)
+            showToast("正在打开课程目录，请手动选择小节开始学习")
+        }
     }
 
     func loadLS100Progress(vid: String, sec: Int) -> LS100SectionProgress {
@@ -369,6 +459,7 @@ final class AppState: ObservableObject {
 
     func saveLastSession(_ s: LastSession) {
         progress.last = s
+        recordStudyActivity(vid: s.vid, sec: s.sec, sentence: s.s)
         saveStudyDebounced()
     }
 

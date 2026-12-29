@@ -3,6 +3,7 @@ import ShadowCore
 
 struct HomeView: View {
     @EnvironmentObject var app: AppState
+    @State private var shelfTab = 0 // 0 在学 & 收藏 / 1 正在学 / 2 我的收藏 / 3 最近学习
 
     private let quickCols = Array(repeating: GridItem(.flexible(), spacing: 14), count: 4)
 
@@ -76,6 +77,9 @@ struct HomeView: View {
                     heroShelfCard
                 }
 
+                // 我的学习书架：正在学（含章节标记）、我的收藏、最近学习课程
+                myLearningShelf
+
                 // 数据指标
                 LazyVGrid(columns: quickCols, spacing: 14) {
                     statTile("今日专注", "\(app.progress.todayMinutes())", "分钟", "clock.fill", Theme.orange)
@@ -114,11 +118,11 @@ struct HomeView: View {
                 .background(RoundedRectangle(cornerRadius: 16).fill(Theme.surface))
                 .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Theme.stroke))
 
-                // 可播课程推荐
+                // 可播课程推荐（严格按 我在学 → 我收藏 → 其他 排序）
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
                         Text("精选可播放课程").font(.title3.weight(.semibold))
-                        Text("已映射哔哩哔哩音频源，点开即播").font(.caption).foregroundStyle(.secondary)
+                        Text("已按「我在学 → 我收藏 → 其他」优先排序 · 其余可播放课程在语料册").font(.caption).foregroundStyle(.secondary)
                         Spacer()
                         Button("查看全部语料 →") { app.detailCourse = nil; app.selection = .shelf }
                             .buttonStyle(.link)
@@ -168,7 +172,100 @@ struct HomeView: View {
 
     private var playableRecommendations: [Video] {
         let p = app.catalog.filter { $0.audioPlayable }
-        return Array(p.prefix(8))
+        return Array(CourseLibraryData.sortedVideos(p, using: app.courseLibrary).prefix(12))
+    }
+
+    // MARK: - 我的学习书架（在学 / 收藏 / 最近学习）
+
+    private var shelfVideos: [Video] {
+        let ids: [String]
+        switch shelfTab {
+        case 1: ids = app.courseLibrary.markedIDsSorted()
+        case 2: ids = app.courseLibrary.favoriteIDsSorted()
+        case 3: ids = app.courseLibrary.recentStudiedIDs(limit: 12)
+        default: ids = app.courseLibrary.focusShelfIDs()
+        }
+        let map = Dictionary(app.catalog.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        return ids.compactMap { map[$0] }
+    }
+
+    private var myLearningShelf: some View {
+        let lib = app.courseLibrary
+        let list = shelfVideos
+        return SurfaceCard(padding: 16) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 12) {
+                    Label("我的学习书架", systemImage: "bookmark.fill")
+                        .font(.title3.weight(.semibold)).foregroundStyle(Theme.heading)
+                    Picker("书架分类", selection: $shelfTab) {
+                        Text("在学 & 收藏 (\(lib.focusShelfIDs().count))").tag(0)
+                        Text("正在学 (\(lib.markedIDsSorted().count))").tag(1)
+                        Text("我的收藏 (\(lib.favoriteIDsSorted().count))").tag(2)
+                        Text("最近学习 (\(lib.recentStudiedIDs(limit: 99).count))").tag(3)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 510)
+                    Spacer()
+                    Text("点卡片右上角 ☆ 收藏 · 点卡片看章节详情").font(.caption2).foregroundStyle(Theme.textSecondary)
+                }
+
+                if list.isEmpty {
+                    HStack(spacing: 14) {
+                        ZStack {
+                            Circle().fill(Theme.greenTint).frame(width: 42, height: 42)
+                            Image(systemName: shelfTab == 3 ? "clock" : (shelfTab == 2 ? "star" : "bookmark"))
+                                .font(.title3).foregroundStyle(Theme.brandGreenDark)
+                        }
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(shelfEmptyTitle).font(.callout.weight(.bold)).foregroundStyle(Theme.heading)
+                            Text(shelfEmptySubtitle).font(.caption).foregroundStyle(Theme.textSecondary)
+                        }
+                        Spacer()
+                        if shelfTab != 3 {
+                            Button("去选课收藏") { app.detailCourse = nil; app.selection = .shelf }
+                                .buttonStyle(.bordered).controlSize(.small)
+                        }
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 12).fill(Theme.surface2))
+                } else {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: 4), spacing: 14) {
+                        ForEach(Array(list.prefix(8))) { v in
+                            CourseCardView(video: v) {
+                                Task { await app.openCourse(v, origin: .home) }
+                            }
+                        }
+                    }
+                    if list.count > 8 {
+                        HStack {
+                            Spacer()
+                            Button("查看全部 \(list.count) 门 →") { app.detailCourse = nil; app.selection = .shelf }
+                                .font(.caption.weight(.semibold)).buttonStyle(.link)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var shelfEmptyTitle: String {
+        switch shelfTab {
+        case 1: return "还没有手动标记「正在学」的课程章节"
+        case 2: return "还没有收藏课程"
+        case 3: return "还没有最近学习记录"
+        default: return "书架还是空的，收藏或标记一门正在学的课吧"
+        }
+    }
+
+    private var shelfEmptySubtitle: String {
+        switch shelfTab {
+        case 1: return "在课程详情页或练习页点「标记在学」，就能指定哪门课的哪一节是你当前正在学习的。"
+        case 2: return "点任意课程卡片右上角的 ☆，或进入课程详情点「收藏课程」即可加入书架并在首页优先显示。"
+        case 3: return "开始学习任意课程后，这里会自动记录最近学过的课程、学到第几节以及学习时间。"
+        default: return "支持给课程加 ☆ 收藏、标记某门课的某一节为「我在学」，学过的课会自动带上最近学习时间与学到的小节标识。"
+        }
     }
 
     private var heroContinueCard: some View {
