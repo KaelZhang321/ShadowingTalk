@@ -34,6 +34,14 @@ public enum ModePolicy {
         }
     }
 
+    /// 100LS 第2遍中文字幕阶段：本节字幕未全部就绪且用户未显式允许提前播放时，挂起播放等待字幕。
+    public static func shouldHoldForZhSubtitles(sessionMode: PracticeMode, lsStage: LS100Stage,
+                                                zhReadyCount: Int, zhTotalCount: Int, allowEarly: Bool) -> Bool {
+        guard sessionMode == .ls100, lsStage == .zhSubtitle, !allowEarly else { return false }
+        guard zhTotalCount > 0 else { return false }
+        return zhReadyCount < zhTotalCount
+    }
+
     /// 100LS 阶段切换或句切换后的字幕模式：
     /// - 第1遍盲听、第5步盲跟：一律收回隐藏（临时亮英文核对只对当前这一次生效，切句/切阶段绝不把英文带过去）；
     /// - 第2遍中文字幕：只开中文；

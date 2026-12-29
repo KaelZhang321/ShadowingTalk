@@ -53,6 +53,12 @@ final class PracticeSession: ObservableObject {
     private var micRequestToken = 0
     private var hardCheckedForStep: Int?
     @Published var zhProgressText: String = ""
+    /// 100LS 第2遍：本节中文字幕未全部就绪时挂起播放（视频与声音均保持暂停），全部就绪后自动起播
+    @Published var waitingForZhSubtitles: Bool = false
+    @Published var zhWaitError: String = ""
+    /// 用户显式点了「不等字幕直接播放」后本次阶段内不再拦截
+    @Published var zhAllowPlayEarly: Bool = false
+    var zhWaitToken = 0
     @Published var autoRepeatBlind = false
     private var lsSpeakTimer: Timer?
     private var zhPollTask: Task<Void, Never>?
@@ -254,6 +260,7 @@ final class PracticeSession: ObservableObject {
     }
 
     func stopAll() {
+        cancelZhWait()
         epoch += 1; sentencePlayToken += 1; previewToken += 1
         lsSpeakTimer?.invalidate(); lsSpeakTimer = nil
         zhPollTask?.cancel(); zhPollTask = nil
@@ -295,6 +302,7 @@ final class PracticeSession: ObservableObject {
         lsSpeakTimer?.invalidate(); lsSpeakTimer = nil
         if lsPhase == .speak || lsPhase == .listen { lsPhase = .idle }
         stopRangeFollow()
+        cancelZhWait()
         if player.isPlaying || player.isPreparing {
             pausePlayback()
         } else {
@@ -410,11 +418,8 @@ final class PracticeSession: ObservableObject {
                 self.cacheDone = true
                 self.cacheFraction = 1
                 self.cacheText = "本机音频已就绪（句子秒开，可离线循环）"
-                // 若当时因为远端缓冲卡住，缓存好后立即切到本地文件重播当前步
-                if self.P.playing && !self.P.recording {
-                    self.player.releaseAll()
-                    self.startStep()
-                }
+                // 不在缓存完成瞬间 releaseAll 打断当前播放（原先 100LS 会被 startStep 重置暂停）；
+                // localAudioURL 已更新，下一次单句/区间起播会自动切到本地精剪与物理切片。
             } catch {
                 self.cacheText = "后台缓存未完成（不影响在线流播放）：\(error.localizedDescription)"
             }
@@ -466,7 +471,7 @@ final class PracticeSession: ObservableObject {
         let na = nextSentenceStartMs(forIndex: idx)
         let wc = max(1, s.text.split(whereSeparator: { $0.isWhitespace }).count)
         Task.detached(priority: .utility) {
-            _ = await SentenceClipBuilder.shared.build(source: local, approxA: a, approxB: b, nextA: na, wordCount: wc)
+            _ = await SentenceClipBuilder.shared.build(source: local, approxA: a, approxB: b, nextA: na, wordCount: wc, lastWordStartAbsMs: s.words.last.map { a + $0.t }, lastWordText: s.words.last?.w ?? "")
         }
     }
 
@@ -488,7 +493,7 @@ final class PracticeSession: ObservableObject {
         targetPlayer.pause()
         if let local = localAudioURL ?? localCacheHit() {
             Task { [weak self] in
-                let clip = await SentenceClipBuilder.shared.build(source: local, approxA: a, approxB: b, nextA: na, wordCount: wc)
+                let clip = await SentenceClipBuilder.shared.build(source: local, approxA: a, approxB: b, nextA: na, wordCount: wc, lastWordStartAbsMs: s.words.last.map { a + $0.t }, lastWordText: s.words.last?.w ?? "")
                 guard let self, isStillCurrent() else { return }
                 let tight = IntervalModel.tightSentenceRange(for: s, delayMs: self.subtitleDelayMs, nextStartMs: na)
                 if let clip {
@@ -732,6 +737,7 @@ final class PracticeSession: ObservableObject {
         scheduleTask = nil
         lsSpeakTimer?.invalidate(); lsSpeakTimer = nil
         if shadowPending { shadowPending = false; micRequestToken += 1 }
+        cancelZhWait()
         // 区间跟播中暂停：自由精听把当前跟播句落定为选中句，避免右侧列表跳回起点句；100LS 整节保持原书学习位置不变
         stopRangeFollow(commitPosition: true)
         stopAuxiliaryPlayback()
@@ -1146,7 +1152,7 @@ final class PracticeSession: ObservableObject {
             var refOverride: (startMs: Int, endMs: Int)? = nil
             if let local {
                 let a = max(0, s.startMs + delay), b = max(a + 200, s.endMs + delay)
-                if let clip = await SentenceClipBuilder.shared.build(source: local, approxA: a, approxB: b, nextA: nextA, wordCount: wc) {
+                if let clip = await SentenceClipBuilder.shared.build(source: local, approxA: a, approxB: b, nextA: nextA, wordCount: wc, lastWordStartAbsMs: s.words.last.map { a + $0.t }, lastWordText: s.words.last?.w ?? "") {
                     refOverride = (clip.cutStartMs, clip.cutEndMs)
                 }
             }
@@ -1395,6 +1401,11 @@ extension PracticeSession {
 
     func playFreeCurrent() {
         stopRangeFollow()
+        // 第2遍中文字幕单句播放入口同样遵守「本节字幕未就绪不先放」
+        if mode == .ls100, ls100Progress.lsStage == .zhSubtitle, shouldHoldZhPlayback, streamReady {
+            beginZhWaitForCurrentSection()
+            return
+        }
         guard !sentences.isEmpty else { toggleSegmentPlay(); return }
         guard streamReady, effectiveAudioURL() != nil else { retryStream(); return }
         guard let s = curSentence else { return }
@@ -1489,7 +1500,9 @@ extension PracticeSession {
         }
         stopRangeFollow()
         guard streamReady, let url = effectiveAudioURL() else { retryStream(); return }
-        let durBound = player.durationSec > 0 ? Int(player.durationSec * 1000) : max(timelineMaxMs + 60_000, b + 10_000)
+        // 注意：刚播过单句精剪 WAV 时 player.durationSec 只是那一句几秒的时长，不能拿它夹紧整段多句 AB 循环边界
+        let timelineBound = max(timelineMaxMs + subtitleDelayMs + 30_000, b + 10_000)
+        let durBound = max(timelineBound, player.durationSec > 0 ? Int(player.durationSec * 1000) + 30_000 : 0)
         let clampedA = max(0, min(max(0, durBound - 200), min(a, b)))
         let clampedB = min(max(clampedA + 200, max(a, b)), max(clampedA + 200, durBound))
         epoch += 1; scheduleTask?.cancel()
@@ -1509,7 +1522,8 @@ extension PracticeSession {
         let s = sentences[idx]
         P.s = idx
         saveProgressSnapshot()
-        startABLoop(a: s.startMs + subtitleDelayMs, b: s.endMs + subtitleDelayMs, explicitFirst: idx, explicitLast: idx)
+        let tight = tightRange(for: s, idx: idx)
+        startABLoop(a: tight.startMs, b: tight.endMs, explicitFirst: idx, explicitLast: idx)
     }
 
     func toggleABLoop() {
@@ -1518,7 +1532,10 @@ extension PracticeSession {
             return
         }
         if abLoopOn { exitLoopAtStart() } else {
-            if let s = curSentence { startABLoop(a: s.startMs + subtitleDelayMs, b: s.endMs + subtitleDelayMs, explicitFirst: P.s, explicitLast: P.s) }
+            if let s = curSentence {
+                let tight = tightRange(for: s, idx: P.s)
+                startABLoop(a: tight.startMs, b: tight.endMs, explicitFirst: P.s, explicitLast: P.s)
+            }
             else { startABLoop(a: section.startMs, b: min(section.endMs, section.startMs + 6000)) }
         }
     }
@@ -1871,7 +1888,7 @@ extension PracticeSession {
         let wc = max(1, s.text.split(whereSeparator: { $0.isWhitespace }).count)
         Task { [weak self] in
             guard let self else { return }
-            if let clip = await SentenceClipBuilder.shared.build(source: local, approxA: a, approxB: b, nextA: na, wordCount: wc) {
+            if let clip = await SentenceClipBuilder.shared.build(source: local, approxA: a, approxB: b, nextA: na, wordCount: wc, lastWordStartAbsMs: s.words.last.map { a + $0.t }, lastWordText: s.words.last?.w ?? "") {
                 self.exportLocalAudioClip(startMs: clip.cutStartMs, endMs: clip.cutEndMs, defaultName: name)
             } else {
                 let tight = IntervalModel.tightSentenceRange(for: s, delayMs: self.subtitleDelayMs, nextStartMs: na)
@@ -2085,6 +2102,8 @@ extension PracticeSession {
         // 录音中切换阶段先正常结束并出分，绝不能只改 P.recording=false 让麦克风在后台空录
         if recorder.isRecording || P.recording { finishRecordingAndScore() }
         lsSpeakTimer?.invalidate(); lsSpeakTimer = nil
+        cancelZhWait()
+        zhAllowPlayEarly = false
         epoch += 1; scheduleTask?.cancel(); scheduleTask = nil
         shadowPending = false; replayOnce = false; micRequestToken += 1
         stopRangeFollow()
@@ -2133,6 +2152,14 @@ extension PracticeSession {
 
     func playLS100Range() {
         guard streamReady, let url = effectiveAudioURL() else { retryStream(); return }
+        // 100LS 第2遍中文字幕阶段：字幕未全部就绪前绝不先放视频/声音，等就绪后自动开始
+        if ls100Progress.lsStage == .zhSubtitle {
+            if shouldHoldZhPlayback {
+                beginZhWaitForCurrentSection()
+                return
+            }
+            cancelZhWait()
+        }
         lsSpeakTimer?.invalidate(); lsSpeakTimer = nil
         epoch += 1; scheduleTask?.cancel(); scheduleTask = nil
         sentencePlayToken += 1
@@ -2282,6 +2309,10 @@ extension PracticeSession {
         guard streamReady else { retryStream(); return }
         switch ls100Progress.lsStage {
         case .blindPass, .zhSubtitle, .blindHundred:
+            if ls100Progress.lsStage == .zhSubtitle && shouldHoldZhPlayback {
+                beginZhWaitForCurrentSection()
+                return
+            }
             if player.isPlaying { pausePlayback() }
             else if P.paused, !player.isSeeking, !player.isPreparing {
                 P.paused = false; P.playing = true; lsPhase = .listen
@@ -2317,7 +2348,9 @@ extension PracticeSession {
         case .enSubtitle:
             if wasActive { playFreeCurrent() } else { lapLabel = "英文字幕精学 · 第 \(P.s + 1) 句，空格播放 · 点「AI 深解」拆解" }
         case .zhSubtitle:
-            if streamReady { playFreeCurrent(); setSubMode(.chinese) }
+            cancelZhWait()
+            if streamReady && !shouldHoldZhPlayback { playFreeCurrent(); setSubMode(.chinese) }
+            else if streamReady { beginZhWaitForCurrentSection() }
             else { lapLabel = "中文字幕核对 · 第 \(P.s + 1) 句" }
         case .blindPass, .blindHundred:
             if subMode != .hidden { setSubMode(.hidden) }
@@ -2394,28 +2427,125 @@ extension PracticeSession {
 
     // MARK: 中文字幕生成（本机 Ollama hy-mt2）与进度刷新
 
-    func startZhTranslationAndPolling() {
+    /// 当前小节中文字幕就绪句数（用于第2遍起播闸门）
+    var sectionZhReadyCount: Int {
+        section.sentences.filter { !$0.zh.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count
+    }
+
+    var isCurrentSectionZhReady: Bool {
+        !section.sentences.isEmpty && sectionZhReadyCount >= section.sentences.count
+    }
+
+    var shouldHoldZhPlayback: Bool {
+        ModePolicy.shouldHoldForZhSubtitles(sessionMode: mode, lsStage: ls100Progress.lsStage,
+                                            zhReadyCount: sectionZhReadyCount,
+                                            zhTotalCount: section.sentences.count,
+                                            allowEarly: zhAllowPlayEarly)
+    }
+
+    func updateZhWaitingText() {
+        let done = sectionZhReadyCount
+        let total = section.sentences.count
+        zhProgressText = "本节中文字幕准备中（\(done)/\(total) 句）· 字幕就绪后自动播放，视频暂不抢跑"
+        if !zhWaitError.isEmpty {
+            zhProgressText = "中文字幕暂未就绪（本节 \(done)/\(total) 句）"
+        }
+        lapLabel = "等待中文字幕就位 · 本节 \(done)/\(total) 句（就绪后自动开始第2遍）"
+    }
+
+    func cancelZhWait() {
+        if waitingForZhSubtitles {
+            waitingForZhSubtitles = false
+            zhWaitToken += 1
+        }
+    }
+
+    func beginZhWaitForCurrentSection() {
+        guard mode == .ls100, ls100Progress.lsStage == .zhSubtitle else { return }
+        player.pause()
+        player.stopRepeat()
+        P.playing = false; P.paused = false
+        lsPhase = .idle
+        stopRangeFollow()
+        stopAuxiliaryPlayback()
+        setSubMode(.chinese)
+        zhWaitError = ""
+        zhWaitToken += 1
+        waitingForZhSubtitles = true
+        updateZhWaitingText()
+        if zhPollTask == nil {
+            startZhTranslationAndPolling()
+        }
+    }
+
+    /// 字幕全部就绪且当前仍在等待状态 → 自动开始第2遍整节播放（只触发一次）
+    @discardableResult
+    func tryAutoStartAfterZhMerge() -> Bool {
+        guard waitingForZhSubtitles else { return false }
+        guard mode == .ls100, ls100Progress.lsStage == .zhSubtitle else {
+            waitingForZhSubtitles = false
+            return false
+        }
+        guard isCurrentSectionZhReady else { return false }
+        waitingForZhSubtitles = false
+        zhWaitError = ""
+        zhProgressText = "本节中文字幕已就绪（\(section.sentences.count)/\(section.sentences.count) 句）· 已自动开始播放"
+        playLS100Range()
+        return true
+    }
+
+    /// 用户显式选择「不等字幕直接播放」：立即放行本次阶段播放，后台翻译继续（补齐后只更新文本不打断声音）
+    func playZhAnywayIgnoringSubtitles() {
+        zhAllowPlayEarly = true
+        waitingForZhSubtitles = false
+        zhWaitError = ""
+        zhProgressText = "已按你的选择先播放本节 · 中文字幕补齐后自动填入"
+        if streamReady { playLS100Range() } else { retryStream() }
+    }
+
+    func startZhTranslationAndPolling(forceRetry: Bool = false) {
         guard app.engineMode == "local" else {
-            zhProgressText = "中文字幕由本机引擎离线翻译生成"
+            zhProgressText = "当前为远程音频服务：中文字幕若未随语料提供，请切回本机独立引擎生成"
+            if waitingForZhSubtitles {
+                zhWaitError = "远程模式暂不支持本机离线翻译中文字幕"
+            }
             return
         }
         zhPollTask?.cancel()
         let vid = course.id
-        zhPollTask = Task { [weak self] in
+        let priorityTexts = section.sentences.map { $0.text }
+                zhPollTask = Task { [weak self] in
             guard let self else { return }
-            _ = try? await APIClient.shared.translateZh(self.app.baseURL, videoId: vid)
-            for _ in 0..<160 {
+            // 先拉一次服务端内存/缓存里已有的中文（后台预翻可能已备好），命中则零等待直接起播
+            await self.mergeFreshZhFromServer()
+            if self.tryAutoStartAfterZhMerge() { return }
+            if forceRetry { self.zhWaitError = "" }
+            _ = try? await APIClient.shared.translateZh(self.app.baseURL, videoId: vid, priorityTexts: priorityTexts)
+            var sawError = ""
+            for tick in 0..<180 {
                 guard !Task.isCancelled else { return }
-                try? await Task.sleep(nanoseconds: 2_800_000_000)
-                guard !Task.isCancelled, let prog = try? await APIClient.shared.fetchZhProgress(self.app.baseURL, videoId: vid) else { continue }
+                let napMs: UInt64 = tick < 30 ? 1_000_000_000 : 2_000_000_000
+                try? await Task.sleep(nanoseconds: napMs)
+                guard !Task.isCancelled else { return }
+                guard let prog = try? await APIClient.shared.fetchZhProgress(self.app.baseURL, videoId: vid) else { continue }
+                await self.mergeFreshZhFromServer()
+                if self.tryAutoStartAfterZhMerge() { return }
                 await MainActor.run {
-                    self.zhProgressText = prog.running
-                        ? "本机翻译中文字幕：\(prog.done)/\(prog.total) 句…"
-                        : "中文字幕已就绪：\(prog.done)/\(prog.total) 句（离线本机生成）"
+                    if self.waitingForZhSubtitles {
+                        self.updateZhWaitingText()
+                    } else {
+                        self.zhProgressText = prog.running
+                            ? "本机翻译中文字幕：\(prog.done)/\(prog.total) 句…"
+                            : (prog.error.isEmpty ? "中文字幕进度：\(prog.done)/\(prog.total) 句" : "中文字幕翻译提示：\(prog.error)")
+                    }
+                    if !prog.error.isEmpty {
+                        sawError = prog.error
+                        if self.waitingForZhSubtitles { self.zhWaitError = prog.error }
+                    }
                 }
-                if prog.done > 0 { await self.mergeFreshZhFromServer() }
                 if !prog.running && prog.error.isEmpty { break }
             }
+            _ = sawError
         }
     }
 

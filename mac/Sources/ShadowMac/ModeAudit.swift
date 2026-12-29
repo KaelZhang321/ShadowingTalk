@@ -268,6 +268,33 @@ enum ModeAudit {
         lff.stopAll()
         ff.stopAll()
 
+        // 17. 100LS 第2遍中文字幕就绪闸门：本节中文字幕未全部就绪时挂起播放，补齐后自动放行，暂停可取消
+        var secZh = makeSection(3, count: 5, baseMs: 90_000)
+        secZh.sentences[4].zh = ""
+        let zhS = PracticeSession(app: app, full: course, section: secZh, resumeS: 0, mode: .ls100, autoplayOnEnter: false)
+        zhS.enterLS100Stage(LS100Stage.zhSubtitle.rawValue, autoplay: false)
+        check(zhS.sectionZhReadyCount == 4 && zhS.shouldHoldZhPlayback,
+              "第2遍本节 4/5 句有中文时判定为未就绪并触发播放拦截")
+        zhS.beginZhWaitForCurrentSection()
+        check(zhS.waitingForZhSubtitles && !zhS.player.isPlaying && !zhS.P.playing && zhS.subMode == .chinese,
+              "字幕未就绪进入等待态：暂停声音/画面且只显示中文字幕")
+        check(!zhS.tryAutoStartAfterZhMerge() && zhS.waitingForZhSubtitles,
+              "仍缺中文字幕句时轮询合并不触发自动起播")
+        zhS.zhAllowPlayEarly = true
+        check(!zhS.shouldHoldZhPlayback, "用户显式选择「不等字幕直接播放」后放行")
+        zhS.zhAllowPlayEarly = false
+        check(zhS.shouldHoldZhPlayback, "未放行状态恢复后仍继续等待字幕")
+        zhS.section.sentences[4].zh = "你好世界第五句。"
+        check(zhS.isCurrentSectionZhReady && zhS.tryAutoStartAfterZhMerge() && !zhS.waitingForZhSubtitles,
+              "本节中文全部补齐后自动结束等待并放行起播")
+        zhS.stopAll()
+        zhS.section.sentences[2].zh = ""
+        zhS.beginZhWaitForCurrentSection()
+        check(zhS.waitingForZhSubtitles, "再次缺句可重新进入等待态")
+        zhS.pausePlayback()
+        check(!zhS.waitingForZhSubtitles, "用户主动暂停时取消字幕等待挂起，不后台自动偷播")
+        zhS.stopAll()
+
         print("MODE_AUDIT_DONE failures=\(failures)/\(totalChecks)")
         return failures == 0
     }

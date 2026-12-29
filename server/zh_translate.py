@@ -147,17 +147,32 @@ def course_zh_progress(v):
     return {'total': total, 'done': done, 'running': bool(j.get('running')), 'model': j.get('model', ''), 'error': j.get('error', '')}
 
 
-def translate_course(v, local_data_dir, persist_cb=None, force=False, model_pref=''):
-    """后台线程翻译一门课的所有英文字幕句；支持断点续翻（缓存 + 已有 zh）。"""
+def translate_course(v, local_data_dir, persist_cb=None, force=False, model_pref='', priority_texts=None):
+    """后台线程翻译一门课的所有英文字幕句；支持断点续翻（缓存 + 已有 zh）。
+    priority_texts：当前学习小节的句子原文列表，优先单独成批翻译并最先落盘；若任务已在运行也会动态插队到下一批最前。
+    """
     vid = v.get('id')
+    pkeys = []
+    for t in (priority_texts or [])[:60]:
+        k = _cache_key(str(t or ''))
+        if k and k not in pkeys:
+            pkeys.append(k)
     with ZH_LOCK:
         cur = ZH_JOBS.get(vid)
         if cur and cur.get('running'):
+            if pkeys:
+                old = list(cur.get('priorityKeys') or [])
+                cur['priorityKeys'] = [k for k in pkeys if k not in old] + [k for k in old if k not in pkeys]
             return False
-        ZH_JOBS[vid] = {'running': True, 'done': 0, 'total': 0, 'model': model_pref, 'error': ''}
+        ZH_JOBS[vid] = {'running': True, 'done': 0, 'total': 0, 'model': model_pref, 'error': '', 'priorityKeys': list(pkeys)}
 
     def _run():
         try:
+            # 先检查 Ollama 是否在线：离线时立即如实报错并结束，避免逐句超时后伪装「已就绪 0/N」
+            if not list_ollama_models():
+                with ZH_LOCK:
+                    ZH_JOBS[vid]['error'] = '未检测到本机 Ollama 服务：请先打开 Ollama 应用并拉取 hy-mt2:latest 翻译模型'
+                return
             cache = _load_cache(local_data_dir)
             sents = [s for sec in (v.get('sections') or []) for s in (sec.get('sentences') or [])]
             for s in sents:
@@ -171,19 +186,37 @@ def translate_course(v, local_data_dir, persist_cb=None, force=False, model_pref
             with ZH_LOCK:
                 ZH_JOBS[vid]['total'] = total
                 ZH_JOBS[vid]['done'] = 0
-            done = 0
-            for off in range(0, total, 20):
-                batch = [s['text'] for s in pending[off:off + 20]]
-                trans, model_used = translate_batch(batch, model_pref=model_pref)
-                for s, zh in zip(pending[off:off + 20], trans):
+            remaining = list(pending)
+            batch_index = 0
+            while remaining:
+                with ZH_LOCK:
+                    cur_pkeys = list(ZH_JOBS.get(vid, {}).get('priorityKeys') or [])
+                ordered = remaining
+                is_priority_batch = False
+                if cur_pkeys:
+                    rank = {k: idx for idx, k in enumerate(cur_pkeys)}
+                    pri = [s for s in remaining if _cache_key(s.get('text', '')) in rank]
+                    pri.sort(key=lambda s: rank[_cache_key(s.get('text', ''))])
+                    pri_ids = set(id(s) for s in pri)
+                    ordered = pri + [s for s in remaining if id(s) not in pri_ids]
+                    is_priority_batch = bool(pri)
+                # 当前小节优先批单独成小批（<=10 句）先翻完先出字幕，不被后面几十句拖慢
+                bsize = 10 if is_priority_batch else 20
+                batch_sents = (pri[:bsize] if is_priority_batch else ordered[:bsize])
+                batch_texts = [s['text'] for s in batch_sents]
+                trans, model_used = translate_batch(batch_texts, model_pref=model_pref)
+                for s, zh in zip(batch_sents, trans):
                     if zh:
                         s['zh'] = zh
                         cache[_cache_key(s['text'])] = zh
-                done += len(batch)
+                batch_ids = set(id(s) for s in batch_sents)
+                remaining = [s for s in remaining if id(s) not in batch_ids]
+                batch_index += 1
                 with ZH_LOCK:
-                    ZH_JOBS[vid]['done'] = done
+                    ZH_JOBS[vid]['done'] = total - len(remaining)
                     ZH_JOBS[vid]['model'] = model_used
-                if (off // 20) % 2 == 1 or off + 20 >= total:
+                # 第一批（当前小节优先批）必落盘，其余每 2 批或最后一批落盘一次
+                if batch_index == 1 or batch_index % 2 == 0 or not remaining:
                     _save_cache(local_data_dir)
                     if persist_cb:
                         try:
@@ -196,6 +229,10 @@ def translate_course(v, local_data_dir, persist_cb=None, force=False, model_pref
                     persist_cb()
                 except Exception:
                     pass
+            missing_left = sum(1 for s in sents if not (s.get('zh') or '').strip())
+            if missing_left > 0:
+                with ZH_LOCK:
+                    ZH_JOBS[vid]['error'] = '仍有 %d 句未生成中文字幕：请确认 Ollama 的 hy-mt2:latest 或 qwen2.5:14b 模型可正常输出中文' % missing_left
         except Exception as e:  # noqa
             with ZH_LOCK:
                 ZH_JOBS[vid]['error'] = str(e)[:200]

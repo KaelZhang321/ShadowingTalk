@@ -15,6 +15,8 @@ struct PracticeView: View {
 
     @AppStorage("shadow.mosaicOn") private var mosaicOn = true
     @AppStorage("shadow.mosaicHeightPct") private var mosaicHeight = 0.15
+    @AppStorage("shadow.liaisonMarksOn") private var liaisonMarksOn = true
+    @AppStorage("shadow.segmentDrillGlossOn") private var segmentDrillGlossOn = true
 
     @State private var levels: [Int] = Array(repeating: 3, count: 40)
     @State private var queueFilter = ""
@@ -231,39 +233,36 @@ struct PracticeView: View {
                 if let s {
                     if showText {
                         if session.subMode == .chinese {
-                            Text(s.zh.isEmpty ? (session.zhProgressText.isEmpty ? "本机正在准备中文字幕…" : session.zhProgressText) : s.zh)
-                                .font(.system(size: min(22, max(15, session.fontSize * 0.72)), weight: .bold))
-                                .foregroundStyle(s.zh.isEmpty ? Theme.textSecondary : Theme.heading)
-                                .lineLimit(3)
-                                .fixedSize(horizontal: false, vertical: true)
-                        } else if session.subMode == .gloss {
-                            FlowLayout(spacing: 6, rowSpacing: 4, alignment: .leading) {
-                                ForEach(Array(s.words.prefix(18).enumerated()), id: \.offset) { idx, w in
-                                    let gloss = LessonBuilder.wordGloss(deck: app.deck, token: w.w)
-                                    Button { session.tapWord(w.w, wordIdx: idx, sentIdx: session.displaySentenceIndex) } label: {
-                                        HStack(spacing: 3) {
-                                            Text(w.w).font(.system(size: 14, weight: .bold)).foregroundStyle(activeWord == idx ? Theme.brandGreenDark : Theme.heading)
-                                            Text(gloss.isEmpty ? "" : gloss).font(.system(size: 10)).foregroundStyle(Theme.textSecondary)
-                                        }
-                                        .padding(.horizontal, 4).padding(.vertical, 2)
-                                        .background(RoundedRectangle(cornerRadius: 5).fill(activeWord == idx ? Theme.greenTint : Color.clear))
-                                    }.buttonStyle(.plain)
-                                }
+                            if s.zh.isEmpty {
+                                zhSubtitleWaitingBlock
+                            } else {
+                                Text(s.zh)
+                                    .font(.system(size: min(22, max(15, session.fontSize * 0.72)), weight: .bold))
+                                    .foregroundStyle(Theme.heading)
+                                    .lineLimit(3)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
                         } else {
-                            FlowLayout(spacing: 4, rowSpacing: 3, alignment: .leading) {
-                                ForEach(Array(s.words.enumerated()), id: \.offset) { idx, w in
-                                    Button { session.tapWord(w.w, wordIdx: idx, sentIdx: session.displaySentenceIndex) } label: {
-                                        Text(w.w)
-                                            .font(.system(size: min(19, max(14, session.fontSize * 0.62)), weight: .bold))
-                                            .foregroundStyle(activeWord == idx ? Theme.brandGreenDark : Color(hex: 0x1E293B))
-                                            .padding(.horizontal, activeWord == idx ? 3 : 0)
-                                            .background(RoundedRectangle(cornerRadius: 4).fill(activeWord == idx ? Theme.greenTint : Color.clear))
+                            let isDrill = session.mode == .ls100 && session.ls100Progress.lsStage == .segmentDrill
+                            let showWordGloss = session.subMode == .gloss || (session.subMode == .english && isDrill && segmentDrillGlossOn)
+                            let fontSize: CGFloat = showWordGloss
+                                ? min(18, max(14.5, (s.words.count > 18 ? 13.5 : session.fontSize * 0.62)))
+                                : min(19, max(14, (s.words.count > 22 ? 14 : session.fontSize * 0.64)))
+                            ScrollView(.vertical, showsIndicators: false) {
+                                LiaisonSubtitleView(
+                                    sentence: s,
+                                    deck: app.deck,
+                                    showGloss: showWordGloss,
+                                    showLiaison: liaisonMarksOn,
+                                    fontSize: fontSize,
+                                    activeWord: activeWord,
+                                    onTapWord: { raw, idx in
+                                        session.tapWord(raw, wordIdx: idx, sentIdx: session.displaySentenceIndex, sentence: s)
                                     }
-                                    .buttonStyle(.plain)
-                                    .help("点击查看「\(w.w)」词卡")
-                                }
+                                )
                             }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .frame(maxHeight: showWordGloss ? 112 : 76)
                         }
                     } else {
                         VStack(alignment: .leading, spacing: 3) {
@@ -290,29 +289,90 @@ struct PracticeView: View {
                     Button { session.startShadowRecording(playOriginalFirst: true) } label: {
                         Image(systemName: session.P.recording ? "stop.circle.fill" : "mic.fill")
                             .font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(session.P.recording ? Color.white : Color.white)
+                            .foregroundStyle(Color.white)
                             .frame(width: 32, height: 30)
                             .background(RoundedRectangle(cornerRadius: 9).fill(session.P.recording ? Theme.red : Theme.brandGreen))
                     }.buttonStyle(.plain).help("听原声后跟读录音评分 (S)")
                 }
             }
 
-            if let s, showText, session.subMode != .gloss, session.subMode != .chinese {
-                let glossLine = LessonBuilder.phraseGloss(deck: app.deck, text: s.text)
-                if !glossLine.isEmpty {
-                    Text("词义参考：" + glossLine)
-                        .font(.system(size: 10.5)).foregroundStyle(Color(hex: 0x94A3B8)).lineLimit(1)
+            // 底部：连读颜色图例 + 快捷开关（替代旧的「词义参考：……」灰字行）
+            if showText, session.subMode != .chinese, session.subMode != .hidden {
+                HStack(spacing: 8) {
+                    LiaisonLegendBar(compact: true, showGloss: session.subMode == .gloss || (session.mode == .ls100 && session.ls100Progress.lsStage == .segmentDrill && segmentDrillGlossOn))
+                    Spacer(minLength: 4)
+                    if session.mode == .ls100 && session.ls100Progress.lsStage == .segmentDrill {
+                        Button { segmentDrillGlossOn.toggle() } label: {
+                            Text(segmentDrillGlossOn ? "词下中文：开" : "词下中文：关")
+                                .font(.system(size: 9.5, weight: .bold))
+                                .foregroundStyle(segmentDrillGlossOn ? Theme.brandGreenDark : Theme.textSecondary)
+                                .padding(.horizontal, 7).padding(.vertical, 3)
+                                .background(Capsule().fill(segmentDrillGlossOn ? Theme.greenTint : Theme.softGray))
+                        }
+                        .buttonStyle(.plain)
+                        .help("第4步片段循环：切换是否在英文单词正下方显示中文短释义")
+                    }
+                    Button { liaisonMarksOn.toggle() } label: {
+                        Text(liaisonMarksOn ? "连读标注：开" : "连读标注：关")
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundStyle(liaisonMarksOn ? Color(hex: 0x7C5CBF) : Theme.textSecondary)
+                            .padding(.horizontal, 7).padding(.vertical, 3)
+                            .background(Capsule().fill(liaisonMarksOn ? Color(hex: 0xF1EDFA) : Theme.softGray))
+                    }
+                    .buttonStyle(.plain)
+                    .help("显示 / 关闭绿浪线连读、紫线变音、红字母不完全爆破与绿词重读标注")
                 }
             } else if session.subMode == .chinese, !session.zhProgressText.isEmpty {
                 Text(session.zhProgressText).font(.system(size: 10)).foregroundStyle(Theme.textSecondary).lineLimit(1)
             }
         }
         .padding(.horizontal, 14).padding(.vertical, 9)
-        .frame(minHeight: 106, idealHeight: 112, maxHeight: 128)
+        .frame(minHeight: 132, idealHeight: 152, maxHeight: 198)
         .frame(maxWidth: .infinity)
         .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color(hex: 0xE2E8F0), lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(
+            (session.waitingForZhSubtitles || session.shouldHoldZhPlayback) ? Theme.orangeAccent.opacity(0.55) : Color(hex: 0xE2E8F0),
+            lineWidth: (session.waitingForZhSubtitles || session.shouldHoldZhPlayback) ? 1.5 : 1))
         .shadow(color: Color(hex: 0x0F172A).opacity(0.05), radius: 10, y: 4)
+    }
+
+    private var zhSubtitleWaitingBlock: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 7) {
+                if session.zhWaitError.isEmpty {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 14)).foregroundStyle(Theme.orangeAccent)
+                }
+                Text(session.zhWaitError.isEmpty ? "中文字幕准备中 · 字幕未齐前视频暂不播放" : "中文字幕生成遇到问题")
+                    .font(.system(size: 14, weight: .heavy))
+                    .foregroundStyle(session.zhWaitError.isEmpty ? Theme.brandGreenDark : Color(hex: 0xB45309))
+                Text("\(session.sectionZhReadyCount)/\(session.section.sentences.count) 句")
+                    .font(.system(size: 11, weight: .heavy, design: .rounded))
+                    .padding(.horizontal, 7).padding(.vertical, 2)
+                    .background(Capsule().fill(Theme.greenTint))
+            }
+            Text(session.zhWaitError.isEmpty
+                 ? (session.zhProgressText.isEmpty ? "正在优先翻译当前小节中文字幕，就绪后自动开始第2遍播放。" : session.zhProgressText)
+                 : session.zhWaitError)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Theme.textSecondary)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                Button { session.startZhTranslationAndPolling(forceRetry: true) } label: {
+                    Label("重试翻译", systemImage: "arrow.clockwise").font(.system(size: 10.5, weight: .bold))
+                }
+                .buttonStyle(.plain).foregroundStyle(Theme.primaryBlueDark)
+                Button { session.playZhAnywayIgnoringSubtitles() } label: {
+                    Text("不等字幕，直接播放本节 ›").font(.system(size: 10.5, weight: .heavy)).foregroundStyle(Color.white)
+                        .padding(.horizontal, 10).padding(.vertical, 4)
+                        .background(Capsule().fill(Theme.brandGreen))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var sentencesLabel: String {
@@ -386,10 +446,44 @@ struct PracticeView: View {
                     }
                     .menuStyle(.borderlessButton).fixedSize()
                 }
-                if session.ls100Progress.lsStage != .blindHundred {
-                    Button("下一阶段 ›") { session.advanceLS100ToNextStage() }
-                        .toyOutline(Theme.brandGreenDark, fontSize: 11)
+                if session.ls100Progress.lsStage != .blindHundred, let next = LS100Stage(rawValue: session.ls100Progress.lsStage.rawValue + 1) {
+                    Button { session.advanceLS100ToNextStage() } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "arrow.right.circle.fill").font(.system(size: 14, weight: .bold))
+                            Text("下一阶段：\(next.shortTitle)").font(.system(size: 13, weight: .heavy))
+                        }
+                    }
+                    .buttonStyle(ToyButtonStyle(color: Theme.brandGreen, shadowColor: Theme.brandGreenDark,
+                                               hPad: 14, vPad: 9, depth: 4, fontSize: 13))
+                    .help("进入下一阶段：\(next.title)（当前：\(session.ls100Progress.lsStage.shortTitle)）")
                 }
+            }
+
+            // 阶段完成 / 本句循环达标时的醒目横幅 CTA
+            if session.ls100Progress.lsStage != .blindHundred,
+               let next = LS100Stage(rawValue: session.ls100Progress.lsStage.rawValue + 1),
+               (session.lsPhase == .done || (session.ls100Progress.lsStage == .segmentDrill && session.ls100Progress.drillPasses(si: session.P.s) >= session.ls100Progress.segmentTarget)) {
+                HStack(spacing: 10) {
+                    Image(systemName: "checkmark.seal.fill").font(.system(size: 20, weight: .bold)).foregroundStyle(Theme.brandGreenDark)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(session.ls100Progress.lsStage == .segmentDrill ? "本句已达到循环目标遍数，练得很扎实！" : "本阶段已完成一轮！")
+                            .font(.system(size: 12, weight: .heavy)).foregroundStyle(Theme.brandGreenDark)
+                        Text("下一步进入「\(next.shortTitle)」：\(next.title)")
+                            .font(.system(size: 10.5, weight: .medium)).foregroundStyle(Theme.textSecondary).lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                    Button { session.advanceLS100ToNextStage() } label: {
+                        HStack(spacing: 5) {
+                            Text("进入下一阶段：\(next.shortTitle)").font(.system(size: 13.5, weight: .heavy))
+                            Image(systemName: "chevron.right").font(.system(size: 12, weight: .heavy))
+                        }
+                    }
+                    .buttonStyle(ToyButtonStyle(color: Color(hex: 0x16A34A), shadowColor: Color(hex: 0x15803D),
+                                               hPad: 16, vPad: 10, depth: 4, fontSize: 13.5))
+                }
+                .padding(.horizontal, 12).padding(.vertical, 9)
+                .background(RoundedRectangle(cornerRadius: 12).fill(Color(hex: 0xDCFCE7)))
+                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color(hex: 0x22C55E), lineWidth: 1.4))
             }
 
             switch session.ls100Progress.lsStage {
@@ -440,11 +534,16 @@ struct PracticeView: View {
                 }
             case .zhSubtitle:
                 HStack(spacing: 8) {
-                    Image(systemName: "globe").font(.system(size: 11)).foregroundStyle(Theme.primaryBlueDark)
-                    Text(session.zhProgressText.isEmpty ? "中文字幕仅显示中文（英文隐藏）；首次进入自动调用本机模型离线翻译" : session.zhProgressText)
+                    Image(systemName: session.waitingForZhSubtitles || session.shouldHoldZhPlayback ? "pause.circle.fill" : "globe")
+                        .font(.system(size: 11)).foregroundStyle(session.waitingForZhSubtitles ? Theme.orangeAccent : Theme.primaryBlueDark)
+                    Text(session.zhProgressText.isEmpty ? "中文字幕仅显示中文（英文隐藏）；首次进入自动调用本机模型离线翻译，字幕齐后自动播放" : session.zhProgressText)
                         .font(.system(size: 10.5)).foregroundStyle(Theme.textSecondary).lineLimit(1)
                     Spacer(minLength: 4)
-                    Button("刷新中文字幕") { session.startZhTranslationAndPolling() }
+                    if session.shouldHoldZhPlayback || session.waitingForZhSubtitles {
+                        Button("不等字幕直接播放") { session.playZhAnywayIgnoringSubtitles() }
+                            .buttonStyle(.plain).font(.system(size: 10.5, weight: .heavy)).foregroundStyle(Theme.orangeAccent)
+                    }
+                    Button("刷新中文字幕") { session.startZhTranslationAndPolling(forceRetry: true) }
                         .buttonStyle(.plain).font(.system(size: 10.5, weight: .bold)).foregroundStyle(Theme.primaryBlueDark)
                 }
             case .enSubtitle:
@@ -540,9 +639,14 @@ struct PracticeView: View {
                             case .zhSubtitle:
                                 popItem("中文字幕（第2遍只开中文）", icon: "globe", checked: session.subMode == .chinese) { session.setSubMode(.chinese); popSub = false }
                                 popItem("隐藏字幕", icon: "eye.slash", checked: session.subMode == .hidden) { session.setSubMode(.hidden); popSub = false }
-                            case .enSubtitle, .segmentDrill:
+                            case .enSubtitle:
                                 popItem("英文字幕（本阶段理论）", icon: "text.alignleft", checked: session.subMode == .english) { session.setSubMode(.english); popSub = false }
-                                popItem("词下释义（辅助精学）", icon: "character.book.closed", checked: session.subMode == .gloss) { session.setSubMode(.gloss); popSub = false }
+                                popItem("逐词上下对照（词下中文）", icon: "character.book.closed", checked: session.subMode == .gloss) { session.setSubMode(.gloss); popSub = false }
+                                popItem("隐藏字幕", icon: "eye.slash", checked: session.subMode == .hidden) { session.setSubMode(.hidden); popSub = false }
+                            case .segmentDrill:
+                                popItem("词下中文对照（一词一中文）", icon: "character.book.closed.fill", checked: session.subMode == .english && segmentDrillGlossOn) { segmentDrillGlossOn = true; session.setSubMode(.english); popSub = false }
+                                popItem("纯英文字幕（不带词下中文）", icon: "text.alignleft", checked: session.subMode == .english && !segmentDrillGlossOn) { segmentDrillGlossOn = false; session.setSubMode(.english); popSub = false }
+                                popItem("词下释义（辅助精学）", icon: "book.pages", checked: session.subMode == .gloss) { session.setSubMode(.gloss); popSub = false }
                                 popItem("隐藏字幕", icon: "eye.slash", checked: session.subMode == .hidden) { session.setSubMode(.hidden); popSub = false }
                             case .blindHundred:
                                 popItem("关字幕复诵（第5步理论要求）", icon: "eye.slash", checked: session.subMode == .hidden) { session.setSubMode(.hidden); popSub = false }
@@ -1530,38 +1634,18 @@ struct PracticeView: View {
                     .font(.system(size: 15.5, weight: .semibold)).foregroundStyle(s.zh.isEmpty ? Theme.textSecondary : Theme.heading)
                     .fixedSize(horizontal: false, vertical: true)
             } else if showRowText {
-                if session.subMode == .gloss {
-                    FlowLayout(spacing: 8, rowSpacing: 8) {
-                        ForEach(Array(s.words.enumerated()), id: \.offset) { wi, w in
-                            let gloss = LessonBuilder.wordGloss(deck: app.deck, token: w.w)
-                            Button { session.tapWord(w.w, wordIdx: wi, sentIdx: idx, sentence: s) } label: {
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(w.w).font(.system(size: 15, weight: .bold))
-                                        .foregroundStyle(wi == activeWord ? Theme.primaryBlueDark : Theme.heading)
-                                    Text(gloss.isEmpty ? "·" : gloss).font(.system(size: 9.5)).foregroundStyle(Theme.brandGreenDark.opacity(0.8))
-                                }
-                            }.feedbackButton(scale: 0.92)
-                        }
-                    }
-                } else {
-                    FlowLayout(spacing: 4, rowSpacing: 5) {
-                        ForEach(Array(s.words.enumerated()), id: \.offset) { wi, w in
-                            Button { session.tapWord(w.w, wordIdx: wi, sentIdx: idx, sentence: s) } label: {
-                                Text(w.w)
-                                    .font(.system(size: 15.5, weight: .semibold))
-                                    .foregroundStyle(wi == activeWord ? Theme.brandGreenDark : Color(hex: 0x1E293B))
-                                    .background(RoundedRectangle(cornerRadius: 4).fill(wi == activeWord ? Theme.greenTint : Color.clear))
-                            }.feedbackButton(scale: 0.92)
-                        }
-                    }
-                }
+                LiaisonSubtitleView(
+                    sentence: s,
+                    deck: app.deck,
+                    showGloss: session.subMode == .gloss,
+                    showLiaison: liaisonMarksOn,
+                    fontSize: session.subMode == .gloss ? 14.5 : 15,
+                    activeWord: activeWord,
+                    onTapWord: { raw, wi in session.tapWord(raw, wordIdx: wi, sentIdx: idx, sentence: s) }
+                )
 
-                let glossLine = LessonBuilder.phraseGloss(deck: app.deck, text: s.text)
-                if !glossLine.isEmpty {
-                    Text("词义参考：" + glossLine)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(Color(hex: 0x94A3B8))
-                        .lineLimit(2)
+                if session.subMode != .gloss {
+                    glossReferenceCard(for: s)
                 }
             } else if session.subMode == .chinese {
                 Text(s.zh.isEmpty ? "中文字幕生成中…" : s.zh)
@@ -1618,6 +1702,63 @@ struct PracticeView: View {
             } else {
                 session.selectQueueSentence(idx)
             }
+        }
+    }
+
+    /// 右栏「词义参考」升级版：左侧翡翠绿竖条小卡片 + 「英文短语/词 + 中文释义」配对小白块（替代一长串灰字）
+    private func glossReferenceCard(for s: Sentence) -> some View {
+        let analysis = SubtitleCoach.analyze(s: s, deck: app.deck)
+        let toks = s.words.isEmpty ? s.text.components(separatedBy: .whitespaces).filter { !$0.isEmpty } : s.words.map { $0.w }
+        var items: [(String, String)] = []
+        func addItem(_ en: String, _ zh: String) {
+            let cleanEn = en.trimmingCharacters(in: .whitespaces)
+            let cleanZh = zh.trimmingCharacters(in: .whitespaces)
+            guard !cleanEn.isEmpty, !cleanZh.isEmpty else { return }
+            if !items.contains(where: { $0.0.lowercased() == cleanEn.lowercased() }) {
+                items.append((cleanEn, cleanZh))
+            }
+        }
+        for ch in s.chunks.prefix(3) {
+            let ws = ch.components(separatedBy: .whitespaces).filter { !$0.isEmpty }
+            let zhParts = ws.map { SubtitleCoach.shortGloss(deck: app.deck, token: $0) }.filter { !$0.isEmpty }
+            addItem(ch, zhParts.prefix(3).joined(separator: " "))
+        }
+        for st in analysis.words where st.isKeyWord {
+            guard let raw = toks.indices.contains(st.wordIndex) ? toks[st.wordIndex] : nil else { continue }
+            addItem(raw, st.gloss)
+            if items.count >= 6 { break }
+        }
+
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 5) {
+                Image(systemName: "character.book.closed.fill").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.brandGreen)
+                Text("词义参考").font(.system(size: 10.5, weight: .heavy)).foregroundStyle(Theme.brandGreenDark)
+                Text("意群 · 核心词").font(.system(size: 9.5, weight: .medium)).foregroundStyle(Theme.textSecondary)
+                Spacer(minLength: 0)
+            }
+            if items.isEmpty {
+                Text(LessonBuilder.phraseGloss(deck: app.deck, text: s.text))
+                    .font(.system(size: 11)).foregroundStyle(Theme.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                FlowLayout(spacing: 6, rowSpacing: 5, alignment: .leading) {
+                    ForEach(Array(items.prefix(6).enumerated()), id: \.offset) { _, pair in
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(pair.0).font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.heading).lineLimit(1)
+                            Text(pair.1).font(.system(size: 10, weight: .semibold)).foregroundStyle(Color(hex: 0x0E8C8C)).lineLimit(1)
+                        }
+                        .padding(.horizontal, 8).padding(.vertical, 4)
+                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.white))
+                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color(hex: 0xD6E8E2), lineWidth: 1))
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color(hex: 0xF2F8F5)))
+        .overlay(alignment: .leading) {
+            RoundedRectangle(cornerRadius: 2).fill(Theme.brandGreen).frame(width: 3.5).padding(.vertical, 8).padding(.leading, 2)
         }
     }
 

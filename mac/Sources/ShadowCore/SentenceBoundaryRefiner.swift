@@ -22,7 +22,8 @@ public struct SentenceBounds: Equatable, Sendable {
 public enum SentenceBoundaryRefiner {
     public static func refine(samples: [Float], sampleRate: Int,
                               windowStartMs: Int, approxStartMs: Int, approxEndMs: Int,
-                              nextApproxStartMs: Int?, wordCount: Int) -> SentenceBounds {
+                              nextApproxStartMs: Int?, wordCount: Int,
+                              lastWordStartMs: Int? = nil, lastWordText: String = "") -> SentenceBounds {
         let sr = max(8000, sampleRate)
         let windowEndMs = windowStartMs + Int(Double(samples.count) * 1000.0 / Double(sr))
         let safeA = max(windowStartMs, approxStartMs)
@@ -103,12 +104,22 @@ public enum SentenceBoundaryRefiner {
         let na = nextApproxStartMs ?? 0
 
         // 3. 端点选择：终点上限严格在下一句起点之前（绝不使用 na+250 这类把下一句首词包进来的容差）
+        // 若有末词绝对起点（词级时间戳），用末词自然发声时长估算其真实结束时刻，作为候选波谷的硬上限：
+        // 避免短句在字幕 approxEnd 偏高时往后多搜一个波谷，把下一句首词整个包进来。
+        let cleanLast = lastWordText.lowercased().filter { $0.isLetter }
+        let estLastDur = max(150, min(460, cleanLast.count * 62 + 70))
+        let lastEndEst = (lastWordStartMs ?? 0) + estLastDur
+        let hasLastWordHint = lastWordStartMs != nil && cleanLast.count > 0
         let minEnd = max(safeA + 300, safeA + Int(Double(min(wc, 24)) * 115.0))
         let expEnd = min(safeB + 60, safeA + Int(Double(min(wc, 24)) * 165.0))
         let hardMaxT = naValid ? max(safeA + 220, na - 60) : safeB + 360
-        let maxT = min(safeB + 360, hardMaxT)
-        let effMinEnd = min(minEnd, max(safeA + 220, maxT - 30))
-        let candEnd = minima.filter { $0.t >= effMinEnd && $0.t <= maxT && $0.t + 10 <= w1 }
+        var maxT = min(safeB + 360, hardMaxT)
+        if hasLastWordHint {
+            maxT = min(maxT, max(safeA + 240, lastEndEst + 120))
+        }
+        let effMinEnd = max(safeA + 200, min(minEnd, max(safeA + 200, maxT - 30)))
+        let loCand = min(effMinEnd, maxT)
+        let candEnd = minima.filter { $0.t >= loCand && $0.t <= maxT && $0.t + 10 <= w1 }
 
         var cutB: Int
         var refined = false
@@ -116,18 +127,24 @@ public enum SentenceBoundaryRefiner {
             refined = true
             var best = candEnd[0]
             var bestScore = Double.infinity
+            let refEnd = hasLastWordHint ? min(safeB, lastEndEst + 40) : safeB
             for c in candEnd {
                 let t = c.t, v = c.v
-                let dist = Double(abs(t - safeB)) * (t < safeB ? 1.12 : 1.0)
+                // 晚于目标终点下刀必须重罚：宁可切在紧挨末词的静音谷，也不跳去更晚的波谷带进下一个词
+                let dist = Double(abs(t - refEnd)) * (t < refEnd ? 1.0 : (hasLastWordHint ? 1.5 : 1.12))
+                let latePen = hasLastWordHint && t > lastEndEst + 40 ? Double(t - (lastEndEst + 40)) * 2.0 : 0.0
                 let depthPen = max(0.0, v - noise) * 16.0
                 let shortPen = t < expEnd ? Double(expEnd - t) * 0.45 : 0.0
-                let sc = dist + depthPen + shortPen
+                let sc = dist + latePen + depthPen + shortPen
                 if sc < bestScore { bestScore = sc; best = c }
             }
             cutB = best.t + 10
         } else {
             cutB = min(safeB + 20, naValid ? na - 50 : safeB + 20)
             cutB = max(cutB, min(safeA + 300, naValid ? na - 50 : safeA + 300))
+            if hasLastWordHint {
+                cutB = min(cutB, max(safeA + 240, lastEndEst + 120))
+            }
         }
         if naValid { cutB = min(cutB, na - 35) }
         cutB = min(cutB, windowEndMs)

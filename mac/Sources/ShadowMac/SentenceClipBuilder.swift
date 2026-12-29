@@ -25,11 +25,13 @@ actor SentenceClipBuilder {
     private var mem: [String: ExactSentenceClip] = [:]
     private var inflight: [String: Task<ExactSentenceClip?, Never>] = [:]
 
-    func build(source: URL, approxA: Int, approxB: Int, nextA: Int?, wordCount: Int) async -> ExactSentenceClip? {
+    func build(source: URL, approxA: Int, approxB: Int, nextA: Int?, wordCount: Int,
+               lastWordStartAbsMs: Int? = nil, lastWordText: String = "") async -> ExactSentenceClip? {
         let a = max(0, approxA)
         let b = max(a + 200, approxB)
         var h: UInt64 = 1469598103934665603
-        let raw = "\(source.path)|sbv4|\(a)|\(b)|\(nextA ?? -1)|\(min(max(1, wordCount), 200))"
+        let lwKey = lastWordStartAbsMs.map { "\($0)_\(lastWordText)" } ?? "nil"
+        let raw = "\(source.path)|sbv5|\(a)|\(b)|\(nextA ?? -1)|\(min(max(1, wordCount), 200))|\(lwKey)"
         for byte in raw.utf8 { h = (h ^ UInt64(byte)) &* 1099511628211 }
         let key = String(format: "sc_%016llx", h)
 
@@ -62,7 +64,8 @@ actor SentenceClipBuilder {
                 let bounds = SentenceBoundaryRefiner.refine(
                     samples: extracted.samples, sampleRate: sr,
                     windowStartMs: w0, approxStartMs: a, approxEndMs: b,
-                    nextApproxStartMs: nextA, wordCount: wordCount
+                    nextApproxStartMs: nextA, wordCount: wordCount,
+                    lastWordStartMs: lastWordStartAbsMs, lastWordText: lastWordText
                 )
                 let s0 = max(0, min(extracted.samples.count, (bounds.startMs - w0) * sr / 1000))
                 let s1 = max(s0 + 1, min(extracted.samples.count, (bounds.endMs - w0) * sr / 1000))

@@ -281,9 +281,10 @@ actor APIClient {
     }
 
     @discardableResult
-    func translateZh(_ base: String, videoId: String, model: String = "") async throws -> ZhProgress {
+    func translateZh(_ base: String, videoId: String, model: String = "", priorityTexts: [String] = []) async throws -> ZhProgress {
         var body: [String: Any] = ["id": videoId]
         if !model.isEmpty { body["model"] = model }
+        if !priorityTexts.isEmpty { body["priorityTexts"] = Array(priorityTexts.prefix(40)) }
         let (code, data, obj) = try await postJSONObject(base, path: "/api/local/translate_zh", body: body, timeout: 30)
         struct Env: Decodable { var progress: ZhProgress? }
         let env: Env? = try? JSONDecoder().decode(Env.self, from: data)

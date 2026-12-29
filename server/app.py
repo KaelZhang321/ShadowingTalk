@@ -1481,9 +1481,12 @@ class Handler(BaseHTTPRequestHandler):
                     if not v:
                         code = 404; self._send(404, {'ok': False, 'detail': '课程不存在'})
                     else:
+                        raw_pri = body.get('priorityTexts')
+                        pri_texts = [str(x)[:400] for x in raw_pri[:40] if isinstance(x, str)] if isinstance(raw_pri, list) else None
                         started = zh_translate.translate_course(
                             v, LOCAL_DATA_DIR, persist_cb=persist_local_custom_courses,
-                            force=bool(body.get('force')), model_pref=str(body.get('model') or ''))
+                            force=bool(body.get('force')), model_pref=str(body.get('model') or ''),
+                            priority_texts=pri_texts)
                         self._send(200, {'ok': True, 'started': started, 'progress': zh_translate.course_zh_progress(v)})
                 elif path == '/api/local/prepare_video':
                     body = self._read_json(limit=16384) or {}

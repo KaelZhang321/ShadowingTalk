@@ -120,6 +120,7 @@ enum UISnapshot {
                     capture("06_full_transcript", app: app)
 
                     // 三卡精讲：生成并缓存两次，验证按源哈希幂等（复看免 Token）
+                    UISnapshotHints.initialLessonSubTab = 3
                     session.P.s = 0
                     session.rightTab = 2
                     let pool = full.sections.flatMap { $0.sentences }
@@ -149,6 +150,27 @@ enum UISnapshot {
                     try? await Task.sleep(nanoseconds: 900_000_000)
                     capture("07_inline_lesson", app: app)
                     session.rightTab = 0
+                    try? await Task.sleep(nanoseconds: 300_000_000)
+
+                    // 精讲三块（v1.6.4）：重点单词 / 整句语法 / 连读精讲 逐块实拍（挑一句信息丰富的长句展示）
+                    let savedS = session.P.s
+                    let savedSub = session.subMode
+                    let richIdx = session.sentences.indices.max(by: { session.sentences[$0].words.count < session.sentences[$1].words.count }) ?? 0
+                    session.P.s = richIdx
+                    session.objectWillChange.send()
+                    session.setSubMode(.gloss)
+                    for (tag, shotName) in [(0, "33_lesson_keywords"), (1, "34_lesson_grammar"), (2, "35_lesson_liaison")] {
+                        UISnapshotHints.initialLessonSubTab = tag
+                        session.rightTab = 2
+                        try? await Task.sleep(nanoseconds: 800_000_000)
+                        capture(shotName, app: app)
+                        session.rightTab = 0
+                        try? await Task.sleep(nanoseconds: 250_000_000)
+                    }
+                    UISnapshotHints.initialLessonSubTab = nil
+                    session.P.s = savedS
+                    session.setSubMode(savedSub)
+                    session.objectWillChange.send()
 
                     // 单词卡 sheet（独立窗口，抓 sheet 自身）
                     if let firstWord = session.sentences.first?.words.first, let s0 = session.sentences.first {
@@ -317,7 +339,8 @@ enum UISnapshot {
             let expectedRange = IntervalModel.rangeForLines(sentences: session.sentences, first: lo, last: hi, delayMs: session.subtitleDelayMs)
             check("句选确认开启多句 AB 循环且含句间停顿",
                   session.abLoopOn && session.abExplicitFirst == lo && session.abExplicitLast == hi &&
-                  session.abA == expectedRange?.startMs && session.abB == expectedRange?.endMs)
+                  session.abA == expectedRange?.startMs && session.abB == expectedRange?.endMs,
+                  "loopOn=\(session.abLoopOn) exp=[\(lo),\(hi)] abExp=[\(String(describing: session.abExplicitFirst)),\(String(describing: session.abExplicitLast))] ab=\(String(describing: session.abA))..\(String(describing: session.abB)) want=\(String(describing: expectedRange?.startMs))..\(String(describing: expectedRange?.endMs))")
             check("多句 AB 循环开启后右侧逐句跟播下标同步激活", session.rangeDisplayIdx != nil)
             let aBefore = session.abA
             if let a = aBefore {

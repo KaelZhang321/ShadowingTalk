@@ -246,15 +246,375 @@ struct InlineLessonPanel: View {
     @EnvironmentObject var app: AppState
     @ObservedObject var session: PracticeSession
 
+    @State private var subTab: Int = 0   // 0 重点单词 / 1 整句语法 / 2 连读精讲 / 3 AI 三卡
+    @State private var loadedStartMs: Int = -1
+    @State private var kwItems: [KeyWordLesson] = []
+    @State private var gram: GrammarLesson? = nil
+    @State private var lia: LiaisonLesson? = nil
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
+            HStack(spacing: 6) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("这句，讲明白").font(.system(size: 16, weight: .heavy)).foregroundStyle(Theme.heading)
-                    Text(session.lessonLoading ? "正在解析三卡精讲…" : "已自动保存 · 复看不请求 AI")
-                        .font(.system(size: 11)).foregroundStyle(Theme.brandGreenDark)
+                    Text(subTab == 3 ? (session.lessonLoading ? "正在解析 AI 三卡精讲…" : "已自动保存 · 复看不请求 AI") : "本地即时精讲 · 无需等待 AI")
+                        .font(.system(size: 10.5)).foregroundStyle(Theme.brandGreenDark)
                 }
+                Spacer(minLength: 2)
+                if session.curSentence != nil {
+                    Button { if let s = session.curSentence { session.previewSentenceAudio(s) } } label: {
+                        Image(systemName: "speaker.wave.2.fill").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.brandGreenDark)
+                            .frame(width: 28, height: 26)
+                            .background(RoundedRectangle(cornerRadius: 8).fill(Theme.greenTint))
+                    }
+                    .buttonStyle(.plain).help("播放本句原声，结合下方讲解听")
+                }
+            }
+
+            // 三块精讲子页签 + 保留 AI 三卡精讲入口
+            HStack(spacing: 5) {
+                lessonSubTabButton(0, title: "重点单词", icon: "textformat.size.larger")
+                lessonSubTabButton(1, title: "整句语法", icon: "text.quote")
+                lessonSubTabButton(2, title: "连读精讲", icon: "waveform")
+                lessonSubTabButton(3, title: "AI 三卡", icon: "sparkles")
+            }
+
+            if subTab == 3 {
+                aiThreeCardsContent
+            } else if let s = session.curSentence {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) {
+                        // 当前讲解句子锚点
+                        HStack(alignment: .top, spacing: 6) {
+                            Text("\(Fmt.fmtMs(s.startMs))").font(.system(size: 9.5, weight: .bold, design: .rounded)).foregroundStyle(Theme.brandGreenDark)
+                                .padding(.horizontal, 5).padding(.vertical, 2).background(Capsule().fill(Theme.greenTint))
+                            Text(s.text).font(.system(size: 12.5, weight: .bold)).foregroundStyle(Theme.textPrimary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(9)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 11).fill(Theme.softGray.opacity(0.7)))
+
+                        switch subTab {
+                        case 0: keyWordBlock(s)
+                        case 1: grammarBlock(s)
+                        default: liaisonBlock(s)
+                        }
+                    }
+                    .padding(.bottom, 6)
+                }
+                .frame(maxHeight: .infinity)
+            } else {
+                Text("先选择一句字幕，再查看重点单词、整句语法与连读精讲。")
+                    .font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .onAppear {
+            if let forced = UISnapshotHints.initialLessonSubTab { subTab = forced }
+            rebuildBlocksIfNeeded()
+            if subTab == 3 && session.activeLesson == nil && session.curSentence != nil { session.openLessonForCurrent() }
+        }
+        .onChange(of: session.curSentence?.startMs) { _ in rebuildBlocksIfNeeded() }
+        .onChange(of: subTab) { newVal in
+            if newVal == 3 && session.activeLesson == nil && session.curSentence != nil && !session.lessonLoading {
+                session.openLessonForCurrent()
+            }
+        }
+    }
+
+    private func lessonSubTabButton(_ tag: Int, title: String, icon: String) -> some View {
+        let active = subTab == tag
+        return Button {
+            withAnimation(.easeInOut(duration: 0.14)) { subTab = tag }
+        } label: {
+            VStack(spacing: 3) {
+                Image(systemName: icon).font(.system(size: 12, weight: .bold))
+                Text(title).font(.system(size: 10.5, weight: active ? .heavy : .bold)).lineLimit(1)
+            }
+            .foregroundStyle(active ? Color.white : (tag == 3 ? Theme.primaryBlueDark : Theme.textPrimary))
+            .frame(maxWidth: .infinity, minHeight: 42)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(active ? (tag == 3 ? Theme.primaryBlue : Theme.brandGreen) : (tag == 3 ? Theme.skyLight.opacity(0.7) : Theme.softGray)))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(active ? Color.clear : Theme.borderGray, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func rebuildBlocksIfNeeded() {
+        guard let s = session.curSentence else { return }
+        if loadedStartMs == s.startMs, gram != nil { return }
+        loadedStartMs = s.startMs
+        let pool = session.course.sections.flatMap { $0.sentences }
+        kwItems = SubtitleCoach.keyWordLessons(deck: app.deck, s: s, courseSentences: pool)
+        gram = SubtitleCoach.grammarLesson(deck: app.deck, s: s)
+        lia = SubtitleCoach.liaisonLesson(deck: app.deck, s: s)
+    }
+
+    // MARK: 第 1 块：重点单词精讲
+
+    private func keyWordBlock(_ s: Sentence) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 5) {
+                Image(systemName: "star.fill").font(.system(size: 10)).foregroundStyle(Theme.orangeAccent)
+                Text("本句重点单词（\(kwItems.count) 个）").font(.system(size: 12, weight: .heavy)).foregroundStyle(Theme.heading)
                 Spacer()
+                Text("点「词卡」看详解").font(.system(size: 10)).foregroundStyle(Theme.textSecondary)
+            }
+            if kwItems.isEmpty {
+                Text("本句没有需要单拎精讲的生词，可切到「整句语法」或「连读精讲」。")
+                    .font(.system(size: 11.5)).foregroundStyle(Theme.textSecondary)
+            }
+            ForEach(kwItems) { item in
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        Text(item.word).font(.system(size: 17, weight: .heavy)).foregroundStyle(Theme.brandGreenDark)
+                        if !item.pos.isEmpty {
+                            Text(item.pos).font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.primaryBlueDark)
+                                .padding(.horizontal, 6).padding(.vertical, 2)
+                                .background(Capsule().fill(Theme.skyLight))
+                        }
+                        if !item.examTag.isEmpty {
+                            Text(item.examTag).font(.system(size: 9.5, weight: .bold)).foregroundStyle(Theme.orangeDeep)
+                                .padding(.horizontal, 5).padding(.vertical, 2)
+                                .background(Capsule().fill(Color(hex: 0xFFF7E8)))
+                        }
+                        Spacer(minLength: 2)
+                        Button {
+                            session.tapWord(item.token, wordIdx: item.wordIdx, sentIdx: session.P.s, sentence: s)
+                        } label: {
+                            Text("词卡 ›").font(.system(size: 11, weight: .heavy)).foregroundStyle(Theme.brandGreenDark)
+                                .padding(.horizontal, 9).padding(.vertical, 4)
+                                .background(Capsule().fill(Theme.greenTint))
+                        }.buttonStyle(.plain)
+                    }
+                    if !item.phonetic.isEmpty || !item.weakForm.isEmpty {
+                        HStack(spacing: 8) {
+                            if !item.phonetic.isEmpty {
+                                Text(item.phonetic).font(.system(size: 12, weight: .semibold, design: .rounded)).foregroundStyle(Theme.textSecondary)
+                            }
+                            if !item.weakForm.isEmpty {
+                                Text("弱读 \(item.weakForm)").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Theme.orangeDeep)
+                            }
+                        }
+                    }
+                    Text(item.meaning).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true).lineSpacing(2)
+                    FlowLayout(spacing: 5, rowSpacing: 4, alignment: .leading) {
+                        if !item.syllables.isEmpty {
+                            miniTag("拼读：\(item.syllables)", bg: Color(hex: 0xF1EDFA), fg: Theme.violet)
+                        }
+                        if !item.rootText.isEmpty {
+                            miniTag("词根：\(item.rootText)", bg: Theme.warmCardBg, fg: Color(hex: 0x8C5A12))
+                        }
+                        if !item.inflectNote.isEmpty {
+                            miniTag(item.inflectNote, bg: Theme.softGray, fg: Theme.textSecondary)
+                        }
+                    }
+                    ForEach(item.examples.prefix(1)) { ex in
+                        HStack(alignment: .top, spacing: 6) {
+                            Image(systemName: "text.quote").font(.system(size: 9)).foregroundStyle(Theme.brandGreen).padding(.top, 2)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(ex.english).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Theme.heading)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                if !ex.chinese.isEmpty {
+                                    Text(ex.chinese).font(.system(size: 10.5)).foregroundStyle(Theme.textSecondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                            Spacer(minLength: 0)
+                            Button {
+                                LessonNarrator.shared.speak(key: "kwex-\(ex.id)", segments: [LessonSpeechSegment(language: "en-US", text: ex.english)], rate: app.prefs.lessonSpeechRate)
+                            } label: {
+                                Image(systemName: "play.circle.fill").font(.system(size: 16)).foregroundStyle(Theme.brandGreen)
+                            }.buttonStyle(.plain).help("朗读例句")
+                        }
+                        .padding(7)
+                        .background(RoundedRectangle(cornerRadius: 8).fill(Theme.surface2))
+                    }
+                }
+                .padding(11)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 13).fill(Color(hex: 0xF4FAF7)))
+                .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(Theme.brandGreen.opacity(0.2), lineWidth: 1))
+            }
+        }
+    }
+
+    // MARK: 第 2 块：整句语法精讲
+
+    private func grammarBlock(_ s: Sentence) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            if let g = gram {
+                VStack(alignment: .leading, spacing: 5) {
+                    Label(g.isFullTranslation ? "整句中文译文" : "词义参考（本句暂无整句译文）",
+                          systemImage: g.isFullTranslation ? "checkmark.seal.fill" : "info.circle.fill")
+                        .font(.system(size: 11.5, weight: .heavy))
+                        .foregroundStyle(g.isFullTranslation ? Theme.brandGreenDark : Theme.orangeDeep)
+                    Text(g.isFullTranslation ? g.translation : (g.glossLine.isEmpty ? "可点上方原声听整句，或稍后生成中文字幕。" : g.glossLine))
+                        .font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.heading)
+                        .fixedSize(horizontal: false, vertical: true).lineSpacing(2.5)
+                    if g.isFullTranslation && !g.glossLine.isEmpty {
+                        Divider().padding(.vertical, 1)
+                        Text("词义参考：" + g.glossLine).font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(11)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 13).fill(Color.white))
+                .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(Theme.brandGreen.opacity(0.25), lineWidth: 1.2))
+
+                if !g.chunks.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("意群切分 · 按块理解不按单词蹦").font(.system(size: 11.5, weight: .heavy)).foregroundStyle(Theme.brandGreenDark)
+                        FlowLayout(spacing: 6, rowSpacing: 6, alignment: .leading) {
+                            ForEach(g.chunks) { ch in
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(ch.text).font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.heading)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                    Text(ch.gloss).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Color(hex: 0x0E8C8C))
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                .padding(.horizontal, 9).padding(.vertical, 6)
+                                .background(RoundedRectangle(cornerRadius: 10).fill(Theme.greenTint.opacity(0.65)))
+                            }
+                        }
+                    }
+                    .padding(11)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 13).fill(Color(hex: 0xF4FAF7)))
+                }
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("语法结构与句式要点").font(.system(size: 11.5, weight: .heavy)).foregroundStyle(Theme.heading)
+                    ForEach(Array(g.lines.prefix(8).enumerated()), id: \.offset) { idx, line in
+                        HStack(alignment: .top, spacing: 7) {
+                            Text("\(idx + 1)").font(.system(size: 10, weight: .heavy, design: .rounded)).foregroundStyle(.white)
+                                .frame(width: 17, height: 17).background(Circle().fill(Theme.brandGreen)).padding(.top, 1)
+                            Text(line).font(.system(size: 12)).foregroundStyle(Theme.textPrimary)
+                                .fixedSize(horizontal: false, vertical: true).lineSpacing(3)
+                        }
+                    }
+                }
+                .padding(11)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 13).fill(Theme.warmCardBg))
+                .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(Theme.warmCardStroke, lineWidth: 1))
+            }
+        }
+    }
+
+    // MARK: 第 3 块：连读精讲
+
+    private func liaisonBlock(_ s: Sentence) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("先对照颜色读一遍").font(.system(size: 11.5, weight: .heavy)).foregroundStyle(Theme.brandGreenDark)
+                    Spacer()
+                    Button { session.previewSentenceAudio(s) } label: {
+                        Label("听原声模仿", systemImage: "speaker.wave.2.fill").font(.system(size: 11, weight: .bold))
+                    }.toyPrimary(Theme.brandGreen, shadow: Theme.brandGreenDark, fontSize: 11)
+                }
+                LiaisonSubtitleView(sentence: s, deck: app.deck, showGloss: true, showLiaison: true, fontSize: 15.5)
+            }
+            .padding(11)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 13).fill(Color.white))
+            .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(Color(hex: 0xB7E4C7), lineWidth: 1.2))
+
+            VStack(alignment: .leading, spacing: 7) {
+                Text("颜色与符号说明（为什么这样标）").font(.system(size: 11.5, weight: .heavy)).foregroundStyle(Theme.heading)
+                ForEach(lia?.legend ?? SubtitleCoach.legend()) { item in
+                    HStack(alignment: .top, spacing: 8) {
+                        legendSwatch(style: item.lineStyle, hex: item.colorHex)
+                            .frame(width: 26, alignment: .center).padding(.top, 2)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.title).font(.system(size: 11.5, weight: .heavy)).foregroundStyle(Color(hex: item.colorHex))
+                            Text(item.detail).font(.system(size: 10.5)).foregroundStyle(Theme.textPrimary)
+                                .fixedSize(horizontal: false, vertical: true).lineSpacing(2)
+                        }
+                    }
+                }
+            }
+            .padding(11)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 13).fill(Theme.surface2))
+            .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(Theme.borderGray, lineWidth: 1))
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("本句连读点逐处拆解（\(lia?.spans.count ?? 0) 处）").font(.system(size: 11.5, weight: .heavy)).foregroundStyle(Theme.heading)
+                let spans = lia?.spans ?? []
+                if spans.isEmpty {
+                    Text("本句未检出明显跨词连读边界，注意把每个词尾收干净，意群内部气流不要断。")
+                        .font(.system(size: 11.5)).foregroundStyle(Theme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    ForEach(spans.prefix(8)) { sp in
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 6) {
+                                Text(sp.kind.badgeTitle).font(.system(size: 9.5, weight: .heavy)).foregroundStyle(.white)
+                                    .padding(.horizontal, 6).padding(.vertical, 2)
+                                    .background(Capsule().fill(Color(hex: sp.kind.colorHex)))
+                                Text(sp.fromText).font(.system(size: 13, weight: .heavy)).foregroundStyle(Theme.heading)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Spacer(minLength: 0)
+                            }
+                            Text(sp.tip).font(.system(size: 11, weight: .bold)).foregroundStyle(Color(hex: sp.kind.colorHex))
+                            Text(sp.howTo).font(.system(size: 11.5)).foregroundStyle(Theme.textPrimary)
+                                .fixedSize(horizontal: false, vertical: true).lineSpacing(2.5)
+                        }
+                        .padding(9)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 10).fill(Color.white))
+                        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color(hex: sp.kind.colorHex).opacity(0.3), lineWidth: 1))
+                    }
+                }
+                if let weakNotes = lia?.weakNotes, !weakNotes.isEmpty {
+                    Divider()
+                    Text("弱读补充提醒").font(.system(size: 11, weight: .heavy)).foregroundStyle(Theme.orangeDeep)
+                    ForEach(Array(weakNotes.enumerated()), id: \.offset) { _, w in
+                        Text("· " + w).font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true).lineSpacing(2)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func legendSwatch(style: String, hex: UInt32) -> some View {
+        switch style {
+        case "wave":
+            WavyLineShape(amplitude: 1.8, wavelength: 6).stroke(Color(hex: hex), lineWidth: 2).frame(width: 24, height: 7)
+        case "straight":
+            Capsule().fill(Color(hex: hex)).frame(width: 22, height: 3)
+        case "redLetter":
+            (Text("an").foregroundColor(Theme.textSecondary) + Text("d").foregroundColor(Color(hex: hex)))
+                .font(.system(size: 12, weight: .heavy))
+        case "greenWord":
+            Text("Aa").font(.system(size: 13, weight: .heavy)).foregroundStyle(Color(hex: hex))
+        default:
+            Text("中").font(.system(size: 11, weight: .heavy)).foregroundStyle(Color(hex: hex))
+        }
+    }
+
+    private func miniTag(_ text: String, bg: Color, fg: Color) -> some View {
+        Text(text).font(.system(size: 10, weight: .medium)).foregroundStyle(fg)
+            .padding(.horizontal, 6).padding(.vertical, 3)
+            .background(RoundedRectangle(cornerRadius: 6).fill(bg))
+            .fixedSize(horizontal: true, vertical: false)
+    }
+
+    // MARK: AI 三卡精讲（保留原三卡能力、缓存与快捷键 P）
+
+    private var aiThreeCardsContent: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Text(session.lessonLoading ? "AI 正在生成场景 / 表达 / 用法三卡…" : (session.activeLesson != nil ? "场景理解 · 表达拆解 · 用法对照" : "按语境生成 AI 三卡深度讲解"))
+                    .font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
+                Spacer(minLength: 2)
                 if session.lessonLoading { ProgressView().controlSize(.small) }
                 if session.activeLesson != nil {
                     Button("重新生成") { session.openLessonForCurrent(forceLLM: true) }
@@ -322,9 +682,7 @@ struct InlineLessonPanel: View {
                 }
             }
         }
-        .onAppear {
-            if session.activeLesson == nil && session.curSentence != nil { session.openLessonForCurrent() }
-        }
+        .frame(maxHeight: .infinity)
     }
 }
 

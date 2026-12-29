@@ -125,6 +125,87 @@ class ZhTranslateTests(unittest.TestCase):
         m = zh_translate._parse_tagged(raw, 3)
         self.assertEqual(m, {0: '大家好。', 2: '欢迎收看节目。'})
 
+    def _wait_job_done(self, vid, timeout=6.0):
+        import time
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            j = zh_translate.ZH_JOBS.get(vid, {})
+            if not j.get('running'):
+                return j
+            time.sleep(0.03)
+        self.fail('zh job timeout')
+
+    def test_ollama_offline_reports_error_not_fake_ready(self):
+        import tempfile
+        orig_models = zh_translate.list_ollama_models
+        zh_translate.list_ollama_models = lambda base='http://127.0.0.1:11434': []
+        try:
+            v = {'id': 'test_zh_offline_1', 'sections': [{'sentences': [{'text': 'Hello world.', 'zh': ''}]}]}
+            with tempfile.TemporaryDirectory() as td:
+                self.assertTrue(zh_translate.translate_course(v, td))
+                j = self._wait_job_done('test_zh_offline_1')
+                self.assertTrue(j.get('error'), 'Ollama 离线必须写入明确 error，不能伪装就绪')
+                self.assertEqual(v['sections'][0]['sentences'][0]['zh'], '')
+        finally:
+            zh_translate.list_ollama_models = orig_models
+
+    def test_priority_texts_first_batch_and_runtime_preemption(self):
+        import tempfile, threading
+        orig_models = zh_translate.list_ollama_models
+        orig_batch = zh_translate.translate_batch
+        zh_translate.list_ollama_models = lambda base='http://127.0.0.1:11434': ['hy-mt2:latest']
+        zh_translate.translate_batch = lambda texts, model_pref='': (['译:' + t for t in texts], 'fake-mt')
+        try:
+            s1 = [{'text': 'Alpha one.'}, {'text': 'Beta two.'}, {'text': 'Gamma three.'}]
+            s2 = [{'text': 'Delta target four.'}, {'text': 'Epsilon target five.'}]
+            v = {'id': 'test_zh_pri_fresh', 'sections': [{'sentences': s1}, {'sentences': s2}]}
+            pri = [s['text'] for s in s2]
+            calls_fresh = []
+
+            def batch_recorder(texts, model_pref=''):
+                calls_fresh.append(list(texts))
+                return ['译:' + t for t in texts], 'fake-mt'
+
+            zh_translate.translate_batch = batch_recorder
+            with tempfile.TemporaryDirectory() as td:
+                persists = []
+                self.assertTrue(zh_translate.translate_course(v, td, persist_cb=lambda: persists.append(1),
+                                                              priority_texts=pri))
+                self._wait_job_done('test_zh_pri_fresh')
+                self.assertGreaterEqual(len(calls_fresh), 2)
+                self.assertEqual(calls_fresh[0], pri, '新任务首批应只包含优先小节的句子，不被普通句混入')
+                self.assertGreaterEqual(len(persists), 2)
+                self.assertEqual(zh_translate.ZH_JOBS.get('test_zh_pri_fresh', {}).get('error', ''), '')
+
+            # 场景2：后台无优先任务正在跑第 1 批时，用户进入第2遍 → 运行中动态插队到下一批最前
+            calls_run = []
+            first_started = threading.Event()
+            release_first = threading.Event()
+
+            def blocking_batch(texts, model_pref=''):
+                calls_run.append(list(texts))
+                if len(calls_run) == 1:
+                    first_started.set()
+                    release_first.wait(timeout=3.0)
+                return ['译:' + t for t in texts], 'fake-mt'
+
+            zh_translate.translate_batch = blocking_batch
+            s1b = [{'text': 'Alpha filler sentence number %d.' % k} for k in range(22)]
+            s2b = [{'text': 'Delta pri two.'}, {'text': 'Epsilon pri two.'}]
+            vb = {'id': 'test_zh_pri_run', 'sections': [{'sentences': s1b}, {'sentences': s2b}]}
+            prib = [s['text'] for s in s2b]
+            with tempfile.TemporaryDirectory() as td:
+                self.assertTrue(zh_translate.translate_course(vb, td))
+                self.assertTrue(first_started.wait(timeout=2.0))
+                self.assertFalse(zh_translate.translate_course(vb, td, priority_texts=prib))
+                release_first.set()
+                self._wait_job_done('test_zh_pri_run')
+                self.assertGreaterEqual(len(calls_run), 2)
+                self.assertEqual(set(calls_run[1]), set(prib), '运行中插队后下一批应优先翻译当前小节句子')
+        finally:
+            zh_translate.list_ollama_models = orig_models
+            zh_translate.translate_batch = orig_batch
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

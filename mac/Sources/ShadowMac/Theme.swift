@@ -419,4 +419,5 @@ struct AsyncThumb: View {
 enum UISnapshotHints {
     static var pendingPhraseReview = false
     static var pendingLessonDialog = false
+    static var initialLessonSubTab: Int? = nil
 }
