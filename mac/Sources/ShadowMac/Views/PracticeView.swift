@@ -13,10 +13,10 @@ struct PracticeView: View {
     @ObservedObject private var previewPlayer: AudioPreviewPlayer
     @StateObject private var videoSync: VideoSyncController
 
-    @AppStorage("shadow.mosaicOn") private var mosaicOn = true
-    @AppStorage("shadow.mosaicHeightPct") private var mosaicHeight = 0.15
-    @AppStorage("shadow.liaisonMarksOn") private var liaisonMarksOn = true
-    @AppStorage("shadow.segmentDrillGlossOn") private var segmentDrillGlossOn = true
+    @State private var mosaicOn = AppSettings.bool("shadow.mosaicOn", default: true)
+    @State private var mosaicHeight = AppSettings.double("shadow.mosaicHeightPct", default: 0.15)
+    @State private var liaisonMarksOn = AppSettings.bool("shadow.liaisonMarksOn", default: true)
+    @State private var segmentDrillGlossOn = AppSettings.bool("shadow.segmentDrillGlossOn", default: true)
 
     @State private var levels: [Int] = Array(repeating: 3, count: 40)
     @State private var queueFilter = ""
@@ -297,6 +297,15 @@ struct PracticeView: View {
                     .foregroundStyle(Theme.brandGreenDark)
                     .padding(.horizontal, 8).padding(.vertical, 3)
                     .background(Capsule().fill(Theme.greenTint))
+                Button { session.togglePhraseSelectionMode() } label: {
+                    Label(session.phraseSelection.modeEnabled ? "退出选短语" : "选短语", systemImage: "text.badge.plus")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(session.phraseSelection.modeEnabled ? Color.white : Theme.primaryBlueDark)
+                        .padding(.horizontal, 7).padding(.vertical, 3)
+                        .background(Capsule().fill(session.phraseSelection.modeEnabled ? Theme.primaryBlue : Color(hex: 0xEFF6FF)))
+                }
+                .buttonStyle(.plain)
+                .help("开启后点句首与句尾两个词框出连续多词短语；单点仍查单词（也可按住 Shift 连点）")
                 Text(session.lapLabel)
                     .font(.system(size: 10.5, weight: .medium))
                     .foregroundStyle(Theme.textSecondary)
@@ -355,13 +364,17 @@ struct PracticeView: View {
                                     fontSize: fontSize,
                                     activeWord: activeWord,
                                     collectedForms: app.srsDeck.collectedSurfaceForms,
+                                    selectedIndices: session.phraseSelection.sentenceIndex == session.displaySentenceIndex ? session.phraseSelection.indices : [],
                                     onTapWord: { raw, idx in
-                                        session.tapWord(raw, wordIdx: idx, sentIdx: session.displaySentenceIndex, sentence: s)
+                                        session.handleWordTap(raw, wordIdx: idx, sentIdx: session.displaySentenceIndex, sentence: s)
+                                    },
+                                    onTapPhrase: { phrase in
+                                        session.selectedWord = WordCardContext(raw: phrase, ctxS: s, ctxSi: session.displaySentenceIndex, ctxWi: 0)
                                     }
                                 )
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .frame(maxHeight: showWordGloss ? 112 : 76)
+                            .frame(maxHeight: showWordGloss ? 126 : 76)
                         }
                     } else if session.shadowPoseActive {
                         VStack(alignment: .leading, spacing: 8) {
@@ -437,9 +450,15 @@ struct PracticeView: View {
             } else if session.subMode == .chinese, !session.zhProgressText.isEmpty {
                 Text(session.zhProgressText).font(.system(size: 10)).foregroundStyle(Theme.textSecondary).lineLimit(1)
             }
+            if session.phraseSelection.count > 0, let cur = session.displaySentence {
+                PhraseSelectionBar(session: session, sentence: cur)
+            }
+        }
+        .onChange(of: session.displaySentenceIndex) { _ in
+            session.phraseSelection.clearSelection()
         }
         .padding(.horizontal, 14).padding(.vertical, 9)
-        .frame(minHeight: 132, idealHeight: 152, maxHeight: 198)
+        .frame(minHeight: 132, idealHeight: 156, maxHeight: 228)
         .frame(maxWidth: .infinity)
         .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white))
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(
@@ -1292,7 +1311,7 @@ struct PracticeView: View {
                 topToolPill("悬浮小窗", icon: "pip", active: false) {
                     FloatingMiniPlayerController.shared.toggle(app: app)
                 }
-                .help("打开跨桌面/全屏可见的悬浮迷你播放器，可最小化主窗口继续跟读")
+                .help("打开悬浮迷你播放器并隐藏主窗口；关闭小窗后自动恢复主窗口")
 
                 if (session.subMode == .english || session.subMode == .gloss),
                    session.mode != .ls100 || session.ls100Progress.lsStage.needsEnglishSubsAllowed {
@@ -1813,7 +1832,7 @@ struct PracticeView: View {
 
             if isCur && showRowText {
                 HStack(spacing: 6) {
-                    ForEach(Array(s.chunks.prefix(3).enumerated()), id: \.offset) { _, c in
+                    ForEach(Array(s.chunks.filter { $0.split(separator: " ").count >= 2 }.prefix(3).enumerated()), id: \.offset) { _, c in
                         let cSaved = session.isChunkSaved(c)
                         Button { session.toggleChunkPhrase(c) } label: {
                             HStack(spacing: 3) {

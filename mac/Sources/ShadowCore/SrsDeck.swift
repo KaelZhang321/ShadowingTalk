@@ -4,6 +4,15 @@ import Foundation
 
 public enum SrsCardKind: String, Codable, CaseIterable {
     case word, phrase, sentence
+
+    /// 收藏入口的统一分类规则：一个空白分隔单元是单词，多词表达才是短语。
+    /// 所有 UI 入口必须共用此规则，避免单词被写进 phrases.json。
+    public static func classify(front: String) -> SrsCardKind {
+        let clean = front.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parts = clean.split(whereSeparator: { $0.isWhitespace })
+        return parts.count <= 1 ? .word : .phrase
+    }
+
     public var title: String {
         switch self {
         case .word: return "单词"
@@ -300,6 +309,13 @@ public final class SrsDeck {
             items = [:]; order = []
             for c in arr { upsert(c) }
         }
+    }
+
+    public func replaceAll(order newOrder: [String], items newItems: [String: SrsCard]) {
+        items = newItems
+        var ord = newOrder.filter { items[$0] != nil }
+        for k in items.keys where !ord.contains(k) { ord.append(k) }
+        order = ord
     }
 
     public func toServerPayload() -> [[String: Any]] {

@@ -77,6 +77,8 @@ struct WordCardSheet: View {
         let vid = session?.course.id ?? "wordlookup"
         let startMs = ctxS?.startMs ?? Int(Date().timeIntervalSince1970 * 1000)
         let phraseSaved = app.isPhraseSaved(english: key, vid: vid, startMs: startMs)
+        let isSingleWord = SrsCardKind.classify(front: key) == .word
+        let collectionSaved = isSingleWord ? inVocab : phraseSaved
 
         VStack(spacing: 0) {
             // 顶部：单词 + 词性灰标签 + 音标 + 右上 X 关闭
@@ -248,33 +250,24 @@ struct WordCardSheet: View {
 
             Divider().padding(.vertical, 12)
 
-            // 底部操作行（对齐参考：书签 + 绿色「加入短语库」立体钮 + 白底「播放发音」）
+            // 底部操作行：单词进生词本，多词表达才进短语库；两者都会同步进 FSRS 复习中心。
             HStack(spacing: 12) {
-                Button {
-                    _ = app.toggleVocab(wordKey: key, atLabel: "今天")
-                    app.showToast(inVocab ? "已移出生词本" : "已加入生词本")
-                } label: {
-                    Image(systemName: inVocab ? "bookmark.fill" : "bookmark")
-                        .font(.system(size: 17, weight: .bold))
-                        .foregroundStyle(inVocab ? Theme.brandGreenDark : Theme.textSecondary)
-                        .frame(width: 42, height: 42)
-                        .background(RoundedRectangle(cornerRadius: 12).fill(inVocab ? Theme.greenTint : Color.white))
-                        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.borderGray, lineWidth: 1.2))
-                }
-                .buttonStyle(.plain)
-                .help(inVocab ? "移出生词本" : "加入生词本")
-
                 Spacer()
 
                 Button {
-                    app.togglePhrase(english: key, vid: vid, courseTitle: session?.course.title ?? "查词收藏",
-                                     sec: session?.section.n ?? 0, si: ctxSi,
-                                     startMs: startMs, endMs: ctxS?.endMs ?? (startMs + 1000),
-                                     chinese: mainGloss)
+                    if isSingleWord {
+                        _ = app.toggleVocab(wordKey: key, atLabel: "今天")
+                    } else {
+                        app.togglePhrase(english: key, vid: vid, courseTitle: session?.course.title ?? "查词收藏",
+                                         sec: session?.section.n ?? 0, si: ctxSi,
+                                         startMs: startMs, endMs: ctxS?.endMs ?? (startMs + 1000),
+                                         chinese: mainGloss)
+                    }
                 } label: {
-                    Label(phraseSaved ? "移出短语库" : "加入短语库", systemImage: phraseSaved ? "checkmark" : "text.badge.plus")
+                    Label(collectionSaved ? (isSingleWord ? "移出生词本" : "移出短语库") : (isSingleWord ? "加入生词本" : "加入短语库"),
+                          systemImage: collectionSaved ? "checkmark" : (isSingleWord ? "bookmark" : "text.badge.plus"))
                 }
-                .toyPrimary(phraseSaved ? Theme.brandGreenDark : Theme.brandGreen, fontSize: 14)
+                .toyPrimary(collectionSaved ? Theme.brandGreenDark : Theme.brandGreen, fontSize: 14)
 
                 Button {
                     speaker.speak(key)

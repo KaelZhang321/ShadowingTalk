@@ -47,11 +47,10 @@ enum ModeAudit {
     private static func run() async -> Bool {
         failures = 0
         totalChecks = 0
-        let defs = UserDefaults.standard
-        let savedTrack = defs.object(forKey: "shadow.learningTrack")
+        let savedTrack = AppSettings.optionalString("shadow.learningTrack")
         defer {
-            if let savedTrack { defs.set(savedTrack, forKey: "shadow.learningTrack") }
-            else { defs.removeObject(forKey: "shadow.learningTrack") }
+            if let savedTrack { AppSettings.set(savedTrack, forKey: "shadow.learningTrack") }
+            else { AppSettings.remove("shadow.learningTrack") }
         }
 
         let app = AppState()
@@ -69,7 +68,7 @@ enum ModeAudit {
 
         // 1. 全局模式切换：应把当前练习会话无缝重建到新轨道同小节同句，而不是置 nil 让工作台变空白页
         app.learningTrack = .sevenStep
-        defs.set("sevenStep", forKey: "shadow.learningTrack")
+        AppSettings.set("sevenStep", forKey: "shadow.learningTrack")
         let s1 = PracticeSession(app: app, full: course, section: sec1, resumeS: 2, mode: .sevenStep)
         app.activePractice = s1
         s1.P.s = 3

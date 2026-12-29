@@ -34,7 +34,9 @@ struct LiaisonSubtitleView: View {
     var activeWord: Int = -1
     var maxWidth: CGFloat? = nil
     var collectedForms: Set<String> = []
+    var selectedIndices: Set<Int> = []
     var onTapWord: ((String, Int) -> Void)? = nil
+    var onTapPhrase: ((String) -> Void)? = nil
 
     private var tokens: [String] {
         sentence.words.isEmpty
@@ -49,10 +51,34 @@ struct LiaisonSubtitleView: View {
     var body: some View {
         let toks = tokens
         let styles = analysis.words
-        FlowLayout(spacing: showGloss ? 4.5 : 4, rowSpacing: showGloss ? 5 : 4, alignment: .leading) {
-            ForEach(Array(toks.enumerated()), id: \.offset) { idx, raw in
-                let st = idx < styles.count ? styles[idx] : nil
-                wordCell(raw: raw, idx: idx, st: st)
+        VStack(alignment: .leading, spacing: 4) {
+            FlowLayout(spacing: showGloss ? 4.5 : 4, rowSpacing: showGloss ? 5 : 4, alignment: .leading) {
+                ForEach(Array(toks.enumerated()), id: \.offset) { idx, raw in
+                    let st = idx < styles.count ? styles[idx] : nil
+                    wordCell(raw: raw, idx: idx, st: st)
+                }
+            }
+            if showGloss {
+                let pairs = correspondenceItems(tokens: toks)
+                if !pairs.isEmpty {
+                    FlowLayout(spacing: 6, rowSpacing: 3, alignment: .leading) {
+                        ForEach(pairs, id: \.0) { pair in
+                            Button {
+                                onTapPhrase?(pair.0)
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Text(pair.0).font(.system(size: max(10, fontSize * 0.62), weight: .semibold)).foregroundStyle(Theme.textPrimary)
+                                    Text(pair.1).font(.system(size: max(9.5, fontSize * 0.58), weight: .heavy)).foregroundStyle(Color(hex: 0x0E8C8C))
+                                }
+                                .padding(.horizontal, 6).padding(.vertical, 2)
+                                .background(Capsule().fill(Color(hex: 0xECFDF5)))
+                                .overlay(Capsule().strokeBorder(Color(hex: 0x99F6E4), lineWidth: 0.8))
+                            }
+                            .buttonStyle(.plain)
+                            .help("固定搭配 / 意群整体对应：点击「\(pair.0)」查看短语解析或收藏")
+                        }
+                    }
+                }
             }
         }
         .frame(maxWidth: maxWidth, alignment: .leading)
@@ -68,6 +94,7 @@ struct LiaisonSubtitleView: View {
         let showChunk = showLiaison && (st?.chunkUnderline ?? false) && !showLink && !showPurple
         let cleanTok = SrsDeck.cleanSurfaceToken(raw)
         let isCollected = cleanTok.count >= 2 && collectedForms.contains(cleanTok)
+        let isSelected = selectedIndices.contains(idx)
 
         return Button {
             onTapWord?(raw, idx)
@@ -78,8 +105,9 @@ struct LiaisonSubtitleView: View {
                     .padding(.horizontal, isActive ? 3 : 1)
                     .padding(.vertical, 1)
                     .background(RoundedRectangle(cornerRadius: 4).fill(
-                        isActive ? Color(hex: 0xFEF08A).opacity(0.85)
-                            : (isCollected ? Color(hex: 0xFDE68A).opacity(0.62) : Color.clear)))
+                        isSelected ? Color(hex: 0x99F6E4).opacity(0.85)
+                            : (isActive ? Color(hex: 0xFEF08A).opacity(0.85)
+                                : (isCollected ? Color(hex: 0xFDE68A).opacity(0.62) : Color.clear))))
 
                 // 连线层（紧贴英文下方；绿浪线向两侧延伸衔接相邻词，形成连续浪线）
                 ZStack(alignment: .leading) {
@@ -109,13 +137,36 @@ struct LiaisonSubtitleView: View {
             }
             .padding(.horizontal, 1.5)
             .padding(.vertical, 1)
-            .background(RoundedRectangle(cornerRadius: 5).fill(isActive ? Theme.greenTint.opacity(0.55) : Color.clear))
+            .background(RoundedRectangle(cornerRadius: 5).fill(isSelected ? Color(hex: 0x2DD4BF).opacity(0.22) : (isActive ? Theme.greenTint.opacity(0.55) : Color.clear)))
+            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(isSelected ? Color(hex: 0x14B8A6) : Color.clear, lineWidth: 1))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help(isCollected
               ? "「\(raw)」已在复习牌组中（奶油黄底标记）· 点击查看词卡"
               : (st?.tip.isEmpty == false ? st!.tip : "点击「\(raw)」查看词卡"))
+    }
+
+    /// 短语整体对应条：优先固定搭配（如 Good morning ↔ 早上好），再补充不重叠的句内意群
+    private func correspondenceItems(tokens: [String]) -> [(String, String)] {
+        var out: [(String, String)] = []
+        var covered = Set<Int>()
+        for m in WordGlossEngine.matchedPhrases(in: tokens) {
+            out.append((m.text, m.zh))
+            for i in m.range { covered.insert(i) }
+            if out.count >= 3 { return out }
+        }
+        for ch in sentence.chunks {
+            let ws = ch.components(separatedBy: .whitespaces).filter { !$0.isEmpty }
+            guard ws.count >= 2 else { continue }
+            // 与已覆盖区间有重叠的意群跳过，避免重复显示
+            _ = covered
+            if out.contains(where: { $0.0.lowercased().contains(ch.lowercased()) || ch.lowercased().contains($0.0.lowercased()) }) { continue }
+            let gloss = WordGlossEngine.phraseGloss(deck: deck, text: ch)
+            if !gloss.isEmpty { out.append((ch, gloss)) }
+            if out.count >= 3 { break }
+        }
+        return out
     }
 
     /// 词尾不完全爆破：把最后一个（或连续最后几个）字母标红，保留尾部标点原色

@@ -136,6 +136,7 @@ final class PracticeSession: ObservableObject {
 
     // 弹窗/面板
     @Published var selectedWord: WordCardContext?
+    @Published var phraseSelection = PhraseSelectionState()
     @Published var showLoopSheet = false
     @Published var aiSheetOpen = false
     @Published var aiSections: [AISection] = []
@@ -1265,6 +1266,69 @@ final class PracticeSession: ObservableObject {
     }
 
     // MARK: - 单词与 AI
+
+    /// 字幕/全文阅读器统一入口：选短语模式或 Shift+点击走多词选择，普通点击仍查单词词卡。
+    func handleWordTap(_ wordText: String, wordIdx: Int, sentIdx: Int, sentence: Sentence?) {
+        let shift = NSApp.currentEvent?.modifierFlags.contains(.shift) ?? false
+        if phraseSelection.handleTap(sentenceIdx: sentIdx, wordIdx: wordIdx, shift: shift) {
+            objectWillChange.send()
+            return
+        }
+        tapWord(wordText, wordIdx: wordIdx, sentIdx: sentIdx, sentence: sentence)
+    }
+
+    func togglePhraseSelectionMode() {
+        phraseSelection.toggleMode()
+        objectWillChange.send()
+    }
+
+    func clearPhraseSelection() {
+        phraseSelection.resetAll()
+        objectWillChange.send()
+    }
+
+    func selectedPhraseText(in s: Sentence) -> String {
+        let toks = s.words.isEmpty
+            ? s.text.components(separatedBy: .whitespaces).filter { !$0.isEmpty }.map { WordItem(w: $0, t: 0) }
+            : s.words
+        return phraseSelection.phraseText(words: toks)
+            .replacingOccurrences(of: " ,", with: ",")
+            .replacingOccurrences(of: " .", with: ".")
+            .trimmingCharacters(in: .whitespaces)
+    }
+
+    func openSelectedPhraseCard() {
+        guard let s = sentences.indices.contains(phraseSelection.sentenceIndex ?? -1)
+                ? sentences[phraseSelection.sentenceIndex ?? -1] : displaySentence else { return }
+        let phrase = selectedPhraseText(in: s)
+        guard !phrase.isEmpty else { return }
+        selectedWord = WordCardContext(raw: phrase, ctxS: s, ctxSi: phraseSelection.sentenceIndex ?? P.s,
+                                       ctxWi: phraseSelection.sorted.first ?? 0)
+    }
+
+    func playSelectedPhraseAudio() {
+        guard let s = displaySentence else { return }
+        let ws = s.words
+        guard let r = phraseSelection.timeRangeMs(words: ws, sentenceStartMs: s.startMs) else { return }
+        previewRangeAudio(startMs: r.startMs, endMs: r.endMs)
+    }
+
+    func toggleSaveSelectedPhrase() {
+        guard phraseSelection.canSavePhrase, let s = displaySentence else { return }
+        let phrase = selectedPhraseText(in: s)
+        guard SrsCardKind.classify(front: phrase) == .phrase else {
+            app.showToast("单个单词请加入生词本，多词才加入短语库")
+            return
+        }
+        let zh = LessonBuilder.phraseGloss(deck: app.deck, text: phrase)
+        let range = phraseSelection.timeRangeMs(words: s.words, sentenceStartMs: s.startMs)
+        _ = app.togglePhrase(english: phrase, vid: course.id, courseTitle: course.title,
+                             sec: section.n, si: phraseSelection.sentenceIndex ?? P.s,
+                             startMs: range?.startMs ?? s.startMs, endMs: range?.endMs ?? s.endMs,
+                             chinese: zh)
+        phraseSelection.clearSelection()
+        objectWillChange.send()
+    }
 
     func tapWord(_ wordText: String, wordIdx: Int, sentIdx: Int, sentence: Sentence? = nil) {
         let s = sentence ?? curSentence

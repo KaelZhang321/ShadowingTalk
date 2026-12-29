@@ -37,13 +37,11 @@ actor SentenceClipBuilder {
 
         let dir = ClipExtractor.clipsDir("sent_clips")
         let wavURL = dir.appendingPathComponent("\(key).wav")
-        let metaURL = dir.appendingPathComponent("\(key).json")
 
         if let hit = mem[key], FileManager.default.fileExists(atPath: hit.wavURL.path) {
             return hit
         }
-        if let data = try? Data(contentsOf: metaURL),
-           let m = try? JSONDecoder().decode(ExactClipMeta.self, from: data),
+        if let m = AppDatabase.shared.loadState("clipmeta_" + key, as: ExactClipMeta.self),
            m.cutEndMs > m.cutStartMs,
            let attrs = try? FileManager.default.attributesOfItem(atPath: wavURL.path),
            let sz = attrs[.size] as? Int, sz > 200 {
@@ -74,9 +72,7 @@ actor SentenceClipBuilder {
                 let faded = SentenceBoundaryRefiner.applyMicroFade(samples: slice, sampleRate: sr, fadeMs: 4)
                 try AudioSignal.makeWavData(samples: faded, sampleRate: sr).write(to: wavURL, options: .atomic)
                 let meta = ExactClipMeta(cutStartMs: bounds.startMs, cutEndMs: bounds.endMs, isRefined: bounds.isRefined)
-                if let md = try? JSONEncoder().encode(meta) {
-                    try? md.write(to: metaURL, options: .atomic)
-                }
+                AppDatabase.shared.saveState("clipmeta_" + key, meta)
                 Self.prune(directory: dir, keep: 500)
                 return ExactSentenceClip(wavURL: wavURL, cutStartMs: bounds.startMs,
                                          cutEndMs: bounds.endMs, isRefined: bounds.isRefined)

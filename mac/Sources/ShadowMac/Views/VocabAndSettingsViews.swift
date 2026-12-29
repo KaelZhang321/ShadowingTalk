@@ -765,7 +765,7 @@ struct SettingsView: View {
                                     get: { soeEnabled },
                                     set: { v in
                                         soeEnabled = v
-                                        UserDefaults.standard.set(v, forKey: "shadow.soeEnabled")
+                                        AppSettings.set(v, forKey: "shadow.soeEnabled")
                                         app.soeConfig.enabled = v
                                         Task { _ = try? await APIClient.shared.configureSOE(app.baseURL, appId: soeAppId, secretId: "", secretKey: "", enabled: v) }
                                     }
@@ -788,7 +788,7 @@ struct SettingsView: View {
                                         do {
                                             let cfg = try await APIClient.shared.configureSOE(app.baseURL, appId: soeAppId, secretId: soeSecretId, secretKey: soeSecretKey, enabled: soeEnabled)
                                             app.soeConfig = cfg
-                                            UserDefaults.standard.set(soeEnabled, forKey: "shadow.soeEnabled")
+                                            AppSettings.set(soeEnabled, forKey: "shadow.soeEnabled")
                                             soeSecretId = ""; soeSecretKey = ""
                                             soeMsg = cfg.configured ? "已保存！跟读录音后会自动出腾讯云 SOE 评分卡。" : "已保存基础项，仍需完整填写 SecretId 与 SecretKey。"
                                         } catch {
@@ -977,14 +977,14 @@ struct SettingsView: View {
             .padding(.horizontal, 28).padding(.top, 8).padding(.bottom, 30)
         }
         .onAppear {
-            draftBase = UserDefaults.standard.string(forKey: "shadow.serverBase") ?? AppDefaults.defaultBase
+            draftBase = AppSettings.string("shadow.serverBase", default: AppDefaults.defaultBase)
             if app.engineMode != "local" { draftBase = app.baseURL }
-            draftProxy = UserDefaults.standard.string(forKey: "shadow.localProxy") ?? ""
-            draftLLMBase = UserDefaults.standard.string(forKey: "shadow.llmBase") ?? ""
-            draftLLMKey = UserDefaults.standard.string(forKey: "shadow.llmKey") ?? ""
-            draftLLMModel = UserDefaults.standard.string(forKey: "shadow.llmModel") ?? ""
+            draftProxy = AppSettings.string("shadow.localProxy")
+            draftLLMBase = AppSettings.string("shadow.llmBase")
+            draftLLMKey = AppSettings.string("shadow.llmKey")
+            draftLLMModel = AppSettings.string("shadow.llmModel")
             soeAppId = app.soeConfig.appId
-            soeEnabled = (UserDefaults.standard.object(forKey: "shadow.soeEnabled") as? Bool) ?? true
+            soeEnabled = AppSettings.bool("shadow.soeEnabled", default: true)
             micStatusText = currentMicText()
             Task { await refreshLLMState() }
         }
@@ -1086,7 +1086,7 @@ struct SettingsView: View {
             await app.setEngineMode("remote", remoteBase: b)
         } else {
             app.baseURL = b
-            UserDefaults.standard.set(b, forKey: "shadow.serverBase")
+            AppSettings.set(b, forKey: "shadow.serverBase")
             app.catalog = []
             app.courseCache = [:]
             await app.refreshHealthAndCatalog(base: b)
@@ -1121,7 +1121,7 @@ struct SettingsView: View {
 
     private func applyServerLLMStatus(_ st: LLMStatusInfo) {
         llmKeyMask = st.keyMask
-        let savedBase = UserDefaults.standard.string(forKey: "shadow.llmBase") ?? ""
+        let savedBase = AppSettings.string("shadow.llmBase")
         if !st.base.isEmpty && (savedBase.isEmpty || st.base == draftLLMBase || draftLLMBase.isEmpty) {
             draftLLMBase = st.base
             if !st.model.isEmpty { draftLLMModel = st.model }

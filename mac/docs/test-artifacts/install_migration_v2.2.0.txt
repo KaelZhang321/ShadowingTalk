@@ -1,0 +1,39 @@
+ShadowingTalk for Mac v2.2.0 实装与迁移验证
+时间：2026-12-29 16:48 GMT+8
+
+安装包
+- 版本：2.2.0（CFBundleVersion 23）
+- 架构：arm64；最低系统：macOS 13.0
+- 签名：codesign --verify --deep --strict PASS
+- ZIP：67,144,061 B
+  SHA-256 296bdeb4366a1511beda316e675f110d940189e8f2691579e31609b7dc184097
+- DMG：72,339,276 B
+  SHA-256 7d2120a59eef0636f995c124c53ce34adbfe54f89bd0e7fbadbd5e009179ef5a
+
+自动化验证
+- swift test：118/118 PASS
+- --ui-snapshot：47 张截图 / 47 唯一哈希 / 全部功能断言 PASS
+- --mode-audit：60/60 PASS
+- --selfcheck：26/26 PASS（含包内 Python 3.12 引擎、764 门预置课程、音频/视频/精剪）
+
+真实安装与数据迁移
+- 安装位置：/Applications/ShadowingTalk.app
+- 安装前旧版：2.1.1（build 22）
+- 旧应用备份：/Users/kael/.Trash/ShadowingTalk-v2.1.1-backup-20261229-164401.app
+- 被替换旧应用另存：/Users/kael/.Trash/ShadowingTalk-v2.1.1-replaced-20261229-164811.app
+- 手工旧数据备份：/Users/kael/Library/Application Support/ParrotShadowing/backups/manual-pre-v2.2.0-20261229-164401
+- 自动迁移备份：/Users/kael/Library/Application Support/ParrotShadowing/backups/pre-sqlite-1798534093
+- 数据库：/Users/kael/Library/Application Support/ParrotShadowing/shadowing.sqlite
+- PRAGMA integrity_check：ok
+- vocab：blow / grit / perseverance 共 3 行，addedTs、st、atLabel 保留
+- phrases：0 行（与安装前一致）
+- srs_cards：3 行，全部 kind=word
+- FSRS 字段逐项完全一致：id / kind / front / dueDay / stability / difficulty / reps / lapses / updatedAt
+- progress：done / last / scores 与安装前完全一致
+- 旧 12 个业务 JSON 已从运行目录归档；自动备份含全部 12 文件与 userdefaults_shadow.plist
+- 已迁移的 UserDefaults shadow.* 键清空；未触碰 SOE 私有配置文件
+- 应用进程正常运行；包内引擎 http://127.0.0.1:18765 正常，SERVER_VERSION=1.6.0（预置 764 + 自定义 2 = 当前 766 门）
+
+边界
+- Mac 客户端业务数据、设置、导图与课程缓存统一使用 macOS 系统 SQLite3。
+- 内嵌 Python 引擎自身的服务端进程文件格式未改，避免影响云服同步协议。

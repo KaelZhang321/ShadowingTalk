@@ -1,4 +1,5 @@
 import Foundation
+import ShadowCore
 import AppKit
 import Darwin
 
@@ -54,7 +55,7 @@ final class LocalEngine: ObservableObject {
         if let t = startTask {
             return await t.value
         }
-        let proxy = proxyOverride ?? UserDefaults.standard.string(forKey: "shadow.localProxy") ?? ""
+        let proxy = proxyOverride ?? AppSettings.string("shadow.localProxy")
         let task = Task<String, Never> { [weak self] in
             guard let self else { return "" }
             return await self.performStart(proxySetting: proxy)
@@ -66,7 +67,7 @@ final class LocalEngine: ObservableObject {
     }
 
     func restartWithProxy(_ proxy: String) async -> String {
-        UserDefaults.standard.set(proxy, forKey: "shadow.localProxy")
+        AppSettings.set(proxy, forKey: "shadow.localProxy")
         stopSync()
         try? await Task.sleep(nanoseconds: 300_000_000)
         return await ensureStarted(proxyOverride: proxy)
@@ -145,9 +146,9 @@ final class LocalEngine: ObservableObject {
             env["http_proxy"] = proxyURL
         }
 
-        let llmBase = UserDefaults.standard.string(forKey: "shadow.llmBase") ?? ""
-        let llmKey = UserDefaults.standard.string(forKey: "shadow.llmKey") ?? ""
-        let llmModel = UserDefaults.standard.string(forKey: "shadow.llmModel") ?? ""
+        let llmBase = AppSettings.string("shadow.llmBase")
+        let llmKey = AppSettings.string("shadow.llmKey")
+        let llmModel = AppSettings.string("shadow.llmModel")
         if !llmBase.isEmpty {
             env["LLM_BASE_URL"] = llmBase
             env["LLM_API_KEY"] = llmKey.isEmpty ? "ollama-local-no-key" : llmKey

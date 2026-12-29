@@ -133,6 +133,12 @@ public final class ReviewQueue {
         order = w.order.filter { w.map[$0] != nil }
         map = w.map.filter { order.contains($0.key) }
     }
+
+    public func replaceAll(_ rows: [ReviewItem]) {
+        order = rows.map { Self.key($0.text) }
+        map = [:]
+        for r in rows { map[Self.key(r.text)] = r }
+    }
 }
 
 // MARK: - 生词本（0 今天 / 1–4 间隔档位 / 5 已掌握）
@@ -173,6 +179,10 @@ public final class VocabBook {
     public func encoded() -> Data? { try? JSONEncoder().encode(items) }
     public func restore(from data: Data) {
         if let m = try? JSONDecoder().decode([String: VocabEntry].self, from: data) { items = m }
+    }
+
+    public func replaceAll(_ dict: [String: VocabEntry]) {
+        items = dict
     }
 }
 

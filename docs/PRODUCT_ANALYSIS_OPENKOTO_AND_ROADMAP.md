@@ -231,3 +231,21 @@
 
 ### 验证
 新增 `WordInsightTests` 14 项（系统词典格式化、词根族、聚合优先级、DeepL/Google 纯函数、在线不覆盖本机释义），全量 `swift test` **111/111 PASS**；`--ui-snapshot` **46 屏 46 唯一哈希 PASS**（新增 `47_word_card_dictionary` 与 3 项 v2.1 断言），`--mode-audit` 60/60、`--selfcheck` PASS。
+
+---
+
+## 十、v2.2.0 多词学习、窗口互斥与 SQLite 存储落地
+
+本轮直接对应四项使用反馈，保持既有 Theme 与 Bundle ID 不变：
+
+1. **连续多词选择 + 单词/短语精准分流**：`ShadowCore/PhraseSelection.swift` 管理锚点、Shift 范围选择、跨句清理与至少两词的收藏门槛；`PhraseSelectionBar` 提供选中区间试听、整体释义、词卡 / AI 解析和短语收藏。单词默认进入 `VocabBook` 与 SRS `.word` 卡，多词表达才进入 `PhraseBook` 与 SRS `.phrase` 卡，旧调用方误把单词传给短语入口也会自动纠正。
+2. **主窗 / 悬浮小窗严格互斥**：`FloatingMiniPlayerController` 用 `orderOut` 隐藏主窗而不关闭 App，小窗关闭时恢复原窗口；`applicationShouldHandleReopen` 防止小窗显示期间点 Dock 又弹出大窗。签名包快照含打开与恢复两个方向的可见性断言。
+3. **词下释义从「有词没义」升级为清晰对应**：`WordGlossEngine` 合并常用口语精编释义、缩略词、不规则变化与词形还原、Anki / 扩展词库、macOS 系统词典，并按上下文微调；`LiaisonSubtitleView` 在逐词短义之外展示固定搭配 / 意群的整体英汉对应胶囊。`Good morning` 中 `good`、`morning` 分别显示中文，同时整组显示「早上好」。
+4. **客户端业务数据统一到 macOS 内置 SQLite3**：`AppDatabase.swift` 直接链接系统 `libsqlite3`，无第三方依赖；数据库为 `~/Library/Application Support/ParrotShadowing/shadowing.sqlite`，启用 WAL、事务与参数绑定，覆盖设置、学习进度、书架、生词、短语、复习队列、FSRS 卡片、精讲、练习记录、Prompt、思维导图和课程缓存。首次迁移先备份旧 JSON 与 `shadow.*` 偏好到 `backups/pre-sqlite-*`，验证写入后才归档旧文件；已有 `srs_deck.json` 的 FSRS 进度原样保留，不重新建卡。
+
+**存储边界**：本次改造针对 Mac 客户端全部业务数据与设置，运行期不再写业务 JSON 或 UserDefaults `shadow.*`；内嵌 Python 引擎自身的服务端进程文件（例如云服增量同步存储）仍沿用原格式，避免破坏 TV/Mac 同步协议与服务端测试。媒体录音、音视频与封面仍按文件存储，数据库只保存其业务元数据 / 缓存数据。
+
+### v2.2.0 验证结论
+- 全量 `swift test` **118/118 PASS**；签名包 `--ui-snapshot` **47 屏 47 唯一哈希 PASS**、`--mode-audit` **60/60 PASS**、`--selfcheck` **26/26 PASS**；arm64 + ad-hoc 深度签名校验通过。
+- 已实装 `/Applications/ShadowingTalk.app`（2.2.0 / build 23）。真实 `vocab` 3 行、`srs_cards` 3 张单词卡全部迁移，9 个 FSRS 关键字段与学习进度 `done / last / scores` 逐项一致；`PRAGMA integrity_check=ok`。
+- 旧应用、手工旧数据与自动迁移备份均保留；详细路径和包哈希见 `mac/docs/test-artifacts/install_migration_v2.2.0.txt`。

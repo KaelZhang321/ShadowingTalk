@@ -66,21 +66,15 @@ actor APIClient {
     }
 
     func video(_ base: String, _ id: String, useDiskCache: Bool = true) async throws -> Video {
-        let cacheDir = try? FileManager.default.url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-            .appendingPathComponent("ParrotShadowing/videos", isDirectory: true)
-        if let cacheDir {
-            try? FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
-        }
-        let file = cacheDir?.appendingPathComponent("\(id).json")
         do {
             let v: Video = try await get(base, "/api/video/\(id)", timeout: 30)
-            if let file {
-                if let out = try? JSONEncoder().encode(v) { try? out.write(to: file, options: .atomic) }
+            if let out = try? JSONEncoder().encode(v) {
+                AppDatabase.shared.saveVideoData(vid: id, data: out)
             }
             return v
         } catch {
-            // 网络失败但有本地缓存时兜底
-            if useDiskCache, let file, let data = try? Data(contentsOf: file),
+            // 网络失败但有 SQLite 离线缓存时兜底
+            if useDiskCache, let data = AppDatabase.shared.videoData(vid: id),
                let v = try? JSONDecoder().decode(Video.self, from: data) {
                 return v
             }
@@ -405,12 +399,8 @@ extension APIClient {
     }
 
     func saveVideoDiskCache(_ v: Video) {
-        guard let baseDir = try? FileManager.default.url(for: .cachesDirectory, in: .userDomainMask,
-                                                         appropriateFor: nil, create: true) else { return }
-        let cacheDir = baseDir.appendingPathComponent("ParrotShadowing/videos", isDirectory: true)
-        try? FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
         if let out = try? JSONEncoder().encode(v) {
-            try? out.write(to: cacheDir.appendingPathComponent("\(v.id).json"), options: .atomic)
+            AppDatabase.shared.saveVideoData(vid: v.id, data: out)
         }
     }
 

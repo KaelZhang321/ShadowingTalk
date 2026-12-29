@@ -53,6 +53,7 @@ enum SidebarItem: String, CaseIterable, Identifiable {
 final class AppState: ObservableObject {
     let deck: Deck
     private let fileDir: URL
+    let db: AppDatabase
     private var saveTask: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
 
@@ -129,52 +130,57 @@ final class AppState: ObservableObject {
         }
         fileDir = dir
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        db = AppDatabase.configureDefault(url: dir.appendingPathComponent("shadowing.sqlite"))
+        db.migrateLegacyIfNeeded(dataDir: dir)
         MicRecorder.outputDirectory = dir.appendingPathComponent("recordings", isDirectory: true)
         ClipExtractor.workDirectory = dir.appendingPathComponent("clips", isDirectory: true)
 
-        let savedMode = UserDefaults.standard.string(forKey: "shadow.engineMode") ?? "local"
+        let savedMode = AppSettings.string("shadow.engineMode", default: "local")
         let initialMode = (savedMode == "remote") ? "remote" : "local"
         engineMode = initialMode
         if initialMode == "local" {
             baseURL = "http://127.0.0.1:18765"
         } else {
-            baseURL = UserDefaults.standard.string(forKey: "shadow.serverBase") ?? AppDefaults.defaultBase
+            baseURL = AppSettings.string("shadow.serverBase", default: AppDefaults.defaultBase)
         }
         var localProgress = ProgressStore()
-        if let d = try? Data(contentsOf: dir.appendingPathComponent("progress.json")),
-           let p = try? JSONDecoder().decode(ProgressStore.self, from: d) {
+        if let p: ProgressStore = db.loadState("progress") {
             localProgress = p
         }
         progress = localProgress
         var localLib = CourseLibraryData()
-        let libURL = dir.appendingPathComponent("course_library.json")
-        if let d = try? Data(contentsOf: libURL),
-           let lib = try? JSONDecoder().decode(CourseLibraryData.self, from: d) {
+        if let lib: CourseLibraryData = db.loadState("course_library") {
             localLib = lib
         } else if !localProgress.last.vid.isEmpty, localProgress.last.sec > 0 {
-            // 首次升级到带课程收藏/标记的版本：从上次学习进度迁移一条「最近学习」记录（沿用 progress.json 修改时间）
-            let mtime = (try? FileManager.default.attributesOfItem(atPath: dir.appendingPathComponent("progress.json").path))?[.modificationDate] as? Date
             localLib.recordStudy(vid: localProgress.last.vid, sec: localProgress.last.sec,
-                                 sentence: localProgress.last.s, now: mtime?.timeIntervalSince1970 ?? Date().timeIntervalSince1970)
+                                 sentence: localProgress.last.s, now: Date().timeIntervalSince1970)
         }
         courseLibrary = localLib
-        if let d = try? Data(contentsOf: dir.appendingPathComponent("review.json")) { review.restore(from: d) }
-        if let d = try? Data(contentsOf: dir.appendingPathComponent("vocab.json")) { vocab.restore(from: d) }
-        if let d = try? Data(contentsOf: dir.appendingPathComponent("phrases.json")) { phraseBook.restore(from: d) }
-        if let d = try? Data(contentsOf: dir.appendingPathComponent("lessons.json")) { lessonStore.restore(from: d) }
-        if let d = try? Data(contentsOf: dir.appendingPathComponent("attempts.json")) { attemptLog.restore(from: d) }
-        let srsFileURL = dir.appendingPathComponent("srs_deck.json")
-        let srsExisted = FileManager.default.fileExists(atPath: srsFileURL.path)
-        if let d = try? Data(contentsOf: srsFileURL) { srsDeck.restore(from: d) }
-        // 首次升级（srs_deck.json 尚未生成）合并旧三源；之后由镜像开关增量维护，避免取消星标重启复活
-        if !srsExisted {
-            srsDeck.migrateLegacy(review: review, phrases: phraseBook, vocab: vocab)
+        review.replaceAll(db.loadReview())
+        vocab.replaceAll(db.loadVocab())
+        let phLoaded = db.loadPhrases()
+        phraseBook.replaceAll(order: phLoaded.order, items: phLoaded.items)
+        lessonStore.replaceAll(db.loadLessons())
+        attemptLog.replaceAll(db.loadAttempts())
+        let srsLoaded = db.loadSrs()
+        var dict: [String: SrsCard] = [:]
+        for c in srsLoaded { dict[c.id] = c }
+        srsDeck.replaceAll(order: srsLoaded.map { $0.id }, items: dict)
+        if db.metaValue("srs_initialized") != "1" {
+            // 首次进入统一复习中心：若旧版已有 srs_deck.json 则完全保留其 FSRS 进度；
+            // 仅从未生成过 srs_deck.json 时才合并旧三源（review/vocab/phraseBook）。
+            if db.metaValue("srs_legacy_file_present") != "1" {
+                srsDeck.migrateLegacy(review: review, phrases: phraseBook, vocab: vocab)
+            }
+            db.setMeta("srs_initialized", "1")
+            db.saveSrs(cards: srsDeck.all)
         }
-        if let d = try? Data(contentsOf: dir.appendingPathComponent("prompts.json")) { promptLibrary.restore(from: d) }
-        pendingSrsRemoveIds = UserDefaults.standard.stringArray(forKey: "shadow.srsRemovedIds") ?? []
-        srsSyncBase = UserDefaults.standard.string(forKey: "shadow.srsSyncBase") ?? AppDefaults.defaultBase
-        if let d = try? Data(contentsOf: dir.appendingPathComponent("prefs.json")),
-           let p = try? JSONDecoder().decode(StudyPrefs.self, from: d) {
+        let promptRows = db.loadPrompts()
+        if !promptRows.isEmpty { promptLibrary.replaceAll(promptRows) }
+        db.savePrompts(promptLibrary.items)
+        pendingSrsRemoveIds = AppSettings.stringArray("shadow.srsRemovedIds")
+        srsSyncBase = AppSettings.string("shadow.srsSyncBase", default: AppDefaults.defaultBase)
+        if let p: StudyPrefs = db.loadState("prefs") {
             prefs = p
         }
         if CommandLine.arguments.contains("--open-import-sheet") {
@@ -186,33 +192,30 @@ final class AppState: ObservableObject {
             selection = .shelf
             importModel.openSheet(prefill: prefill)
         }
-        if let d = try? Data(contentsOf: dir.appendingPathComponent("growth.json")),
-           let g = try? JSONDecoder().decode(GrowthLedger.self, from: d) {
+        if let g: GrowthLedger = db.loadState("growth") {
             growthLedger = g
         }
-        ls100Archive = LS100Archive.decodeOrEmpty(try? Data(contentsOf: dir.appendingPathComponent("ls100.json")))
-        let savedTrack = UserDefaults.standard.string(forKey: "shadow.learningTrack") ?? "sevenStep"
+        ls100Archive = (db.loadState("ls100") as LS100Archive?) ?? LS100Archive()
+        let savedTrack = AppSettings.string("shadow.learningTrack", default: "sevenStep")
         learningTrack = LearningTrack.from(storageRaw: savedTrack)
-        soeConfig.enabled = (UserDefaults.standard.object(forKey: "shadow.soeEnabled") as? Bool) ?? true
-        if let d = srsDeck.encoded() {
-            try? d.write(to: dir.appendingPathComponent("srs_deck.json"), options: .atomic)
-        }
+        soeConfig.enabled = AppSettings.bool("shadow.soeEnabled", default: true)
+        saveStudyNow()
     }
 
-    var soeUsable: Bool { soeConfig.configured && (soeConfig.enabled && ((UserDefaults.standard.object(forKey: "shadow.soeEnabled") as? Bool) ?? true)) }
+    var soeUsable: Bool { soeConfig.configured && (soeConfig.enabled && AppSettings.bool("shadow.soeEnabled", default: true)) }
 
     func setLearningTrack(_ track: LearningTrack) {
         guard let old = activePractice else {
             if learningTrack == track { return }
             learningTrack = track
-            UserDefaults.standard.set(track.rawValue, forKey: "shadow.learningTrack")
+            AppSettings.set(track.rawValue, forKey: "shadow.learningTrack")
             return
         }
         let targetMode: PracticeMode = old.section.sentences.isEmpty ? .freeListen : track.practiceMode
         if learningTrack == track, old.mode == targetMode { return }
 
         learningTrack = track
-        UserDefaults.standard.set(track.rawValue, forKey: "shadow.learningTrack")
+        AppSettings.set(track.rawValue, forKey: "shadow.learningTrack")
 
         // 无缝重建到同课程、同小节、同句的新模式会话（静音待命不自动外放），不再把会话置 nil 让工作台变空白页
         let resumeS = old.displaySentenceIndex
@@ -280,43 +283,21 @@ final class AppState: ObservableObject {
     }
 
     func saveStudyNow() {
-        if let d = try? JSONEncoder().encode(progress) {
-            try? d.write(to: fileDir.appendingPathComponent("progress.json"), options: .atomic)
-        }
-        if let d = review.encoded() {
-            try? d.write(to: fileDir.appendingPathComponent("review.json"), options: .atomic)
-        }
-        if let d = vocab.encoded() {
-            try? d.write(to: fileDir.appendingPathComponent("vocab.json"), options: .atomic)
-        }
-        if let d = phraseBook.encoded() {
-            try? d.write(to: fileDir.appendingPathComponent("phrases.json"), options: .atomic)
-        }
-        if let d = lessonStore.encoded() {
-            try? d.write(to: fileDir.appendingPathComponent("lessons.json"), options: .atomic)
-        }
-        if let d = attemptLog.encoded() {
-            try? d.write(to: fileDir.appendingPathComponent("attempts.json"), options: .atomic)
-        }
-        if let d = srsDeck.encoded() {
-            try? d.write(to: fileDir.appendingPathComponent("srs_deck.json"), options: .atomic)
-        }
-        if let d = promptLibrary.encoded() {
-            try? d.write(to: fileDir.appendingPathComponent("prompts.json"), options: .atomic)
-        }
-        if let d = try? JSONEncoder().encode(prefs) {
-            try? d.write(to: fileDir.appendingPathComponent("prefs.json"), options: .atomic)
-        }
-        if let d = try? JSONEncoder().encode(growthLedger) {
-            try? d.write(to: fileDir.appendingPathComponent("growth.json"), options: .atomic)
-        }
+        db.saveState("progress", progress)
+        db.saveReview(items: review.all)
+        db.saveVocab(vocab.items)
+        db.savePhrases(order: phraseBook.order, items: phraseBook.items)
+        db.saveLessons(lessonStore.lessons)
+        db.saveAttempts(attemptLog.records)
+        db.saveSrs(cards: srsDeck.all)
+        db.savePrompts(promptLibrary.items)
+        db.saveState("prefs", prefs)
+        db.saveState("growth", growthLedger)
         saveCourseLibraryNow()
     }
 
     func saveCourseLibraryNow() {
-        if let d = try? JSONEncoder().encode(courseLibrary) {
-            try? d.write(to: fileDir.appendingPathComponent("course_library.json"), options: .atomic)
-        }
+        db.saveState("course_library", courseLibrary)
     }
 
     // MARK: - 课程收藏、正在学章节标记与最近学习记录
@@ -393,15 +374,11 @@ final class AppState: ObservableObject {
 
     func saveLS100Progress(_ p: LS100SectionProgress, vid: String, sec: Int) {
         ls100Archive.sections[LS100Archive.key(vid: vid, sec: sec)] = p
-        if let data = ls100Archive.encodedData() {
-            try? data.write(to: fileDir.appendingPathComponent("ls100.json"), options: .atomic)
-        }
+        db.saveState("ls100", ls100Archive)
     }
 
     func savePrefs() {
-        if let d = try? JSONEncoder().encode(prefs) {
-            try? d.write(to: fileDir.appendingPathComponent("prefs.json"), options: .atomic)
-        }
+        db.saveState("prefs", prefs)
         objectWillChange.send()
     }
 
@@ -409,10 +386,15 @@ final class AppState: ObservableObject {
 
     @discardableResult
     func togglePhrase(english: String, vid: String, courseTitle: String, sec: Int, si: Int, startMs: Int, endMs: Int, chinese: String? = nil) -> Bool {
-        let id = PhraseBook.makeID(english: english, vid: vid, startMs: startMs)
+        let clean = english.trimmingCharacters(in: .whitespacesAndNewlines)
+        // 防御旧调用方：单词永远进入生词本与 SRS 单词卡，不再写入短语库。
+        guard SrsCardKind.classify(front: clean) != .word else {
+            return toggleVocab(wordKey: clean, atLabel: "今天")
+        }
+        let id = PhraseBook.makeID(english: clean, vid: vid, startMs: startMs)
         if phraseBook.contains(id: id) {
             phraseBook.remove(id: id)
-            if let sc = srsDeck.find(kind: .phrase, front: english) {
+            if let sc = srsDeck.find(kind: .phrase, front: clean) {
                 srsDeck.remove(id: sc.id)
                 if !pendingSrsRemoveIds.contains(sc.id) { pendingSrsRemoveIds.append(sc.id) }
             }
@@ -421,10 +403,10 @@ final class AppState: ObservableObject {
             showToast("已移出短语库")
             return false
         }
-        let zh = chinese ?? LessonBuilder.phraseGloss(deck: deck, text: english)
-        let (_, isNew) = phraseBook.add(english: english, chinese: zh, vid: vid, courseTitle: courseTitle,
+        let zh = chinese ?? LessonBuilder.phraseGloss(deck: deck, text: clean)
+        let (_, isNew) = phraseBook.add(english: clean, chinese: zh, vid: vid, courseTitle: courseTitle,
                                         sec: sec, si: si, startMs: startMs, endMs: endMs)
-        addSrsPhrase(front: english, back: zh, vid: vid, courseTitle: courseTitle, startMs: startMs, endMs: endMs, sourceZh: zh)
+        addSrsPhrase(front: clean, back: zh, vid: vid, courseTitle: courseTitle, startMs: startMs, endMs: endMs, sourceZh: zh)
         notifyStudyChange()
         showToast(isNew ? "已收藏到短语库" : "短语已更新")
         return true
@@ -507,7 +489,7 @@ final class AppState: ObservableObject {
         if exists {
             let e = deck.words[wordKey]
             let clean = wordKey.trimmingCharacters(in: .whitespacesAndNewlines)
-            let kind: SrsCardKind = clean.contains(" ") ? .phrase : .word
+            let kind = SrsCardKind.classify(front: clean)
             srsDeck.upsert(SrsCard(id: SrsDeck.makeID(kind: kind, front: clean), kind: kind.rawValue,
                                    front: clean, back: e?.zh ?? "", ipa: e?.p ?? "",
                                    dueDay: Dates.today(), originDevice: "mac"))
@@ -580,7 +562,7 @@ final class AppState: ObservableObject {
 
         let b = APIClient.shared.normalizeBase(base ?? baseURL)
         baseURL = b
-        UserDefaults.standard.set(b, forKey: "shadow.serverBase")
+        AppSettings.set(b, forKey: "shadow.serverBase")
         do {
             let h = try await APIClient.shared.health(b)
             health = h
@@ -611,14 +593,14 @@ final class AppState: ObservableObject {
         detailCourse = nil
         courseCache = [:]
         engineMode = next
-        UserDefaults.standard.set(next, forKey: "shadow.engineMode")
+        AppSettings.set(next, forKey: "shadow.engineMode")
         if next == "local" {
             await refreshHealthAndCatalog()
         } else {
             localEngine.stopSync()
-            let saved = remoteBase ?? (UserDefaults.standard.string(forKey: "shadow.serverBase") ?? AppDefaults.defaultBase)
+            let saved = remoteBase ?? AppSettings.string("shadow.serverBase", default: AppDefaults.defaultBase)
             baseURL = APIClient.shared.normalizeBase(saved)
-            UserDefaults.standard.set(baseURL, forKey: "shadow.serverBase")
+            AppSettings.set(baseURL, forKey: "shadow.serverBase")
             await refreshHealthAndCatalog(base: baseURL)
         }
     }
@@ -633,9 +615,9 @@ final class AppState: ObservableObject {
             return false
         }
         baseURL = b
-        let llmBase = UserDefaults.standard.string(forKey: "shadow.llmBase") ?? ""
-        let llmKey = UserDefaults.standard.string(forKey: "shadow.llmKey") ?? ""
-        let llmModel = UserDefaults.standard.string(forKey: "shadow.llmModel") ?? ""
+        let llmBase = AppSettings.string("shadow.llmBase")
+        let llmKey = AppSettings.string("shadow.llmKey")
+        let llmModel = AppSettings.string("shadow.llmModel")
         if !llmBase.isEmpty {
             try? await APIClient.shared.configureLocalLLM(b, llmBase: llmBase, key: llmKey, model: llmModel)
         }
@@ -644,9 +626,9 @@ final class AppState: ObservableObject {
     }
 
     func applyLocalLLMConfig(llmBase: String, key: String, model: String) async -> Bool {
-        UserDefaults.standard.set(llmBase, forKey: "shadow.llmBase")
-        UserDefaults.standard.set(key, forKey: "shadow.llmKey")
-        UserDefaults.standard.set(model, forKey: "shadow.llmModel")
+        AppSettings.set(llmBase, forKey: "shadow.llmBase")
+        AppSettings.set(key, forKey: "shadow.llmKey")
+        AppSettings.set(model, forKey: "shadow.llmModel")
         let b = engineMode == "local" ? await localEngine.ensureStarted() : ""
         guard !b.isEmpty else { return false }
         if llmBase.trimmingCharacters(in: .whitespaces).isEmpty {

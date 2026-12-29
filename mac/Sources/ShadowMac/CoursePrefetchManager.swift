@@ -19,16 +19,16 @@ final class CoursePrefetchManager: ObservableObject {
     @Published var statuses: [String: CoursePrefetchStatus] = [:]
     @Published var serverCache: [String: CourseCacheStatus] = [:]
     @Published var autoPrefetchEnabled: Bool {
-        didSet { UserDefaults.standard.set(autoPrefetchEnabled, forKey: CoursePrefetchPlanner.autoPrefetchEnabledKey) }
+        didSet { AppSettings.set(autoPrefetchEnabled, forKey: CoursePrefetchPlanner.autoPrefetchEnabledKey) }
     }
     @Published var prefetchNextEnabled: Bool {
-        didSet { UserDefaults.standard.set(prefetchNextEnabled, forKey: CoursePrefetchPlanner.prefetchNextCoursesKey) }
+        didSet { AppSettings.set(prefetchNextEnabled, forKey: CoursePrefetchPlanner.prefetchNextCoursesKey) }
     }
     @Published var prefetchCount: Int {
         didSet {
             let n = CoursePrefetchPlanner.normalizedCount(prefetchCount)
             if n != prefetchCount { prefetchCount = n; return }
-            UserDefaults.standard.set(n, forKey: CoursePrefetchPlanner.prefetchCountKey)
+            AppSettings.set(n, forKey: CoursePrefetchPlanner.prefetchCountKey)
         }
     }
 
@@ -39,7 +39,6 @@ final class CoursePrefetchManager: ObservableObject {
 
     init(app: AppState) {
         self.app = app
-        let ud = UserDefaults.standard
         let testMode = CommandLine.arguments.contains("--ui-snapshot")
             || CommandLine.arguments.contains("--selfcheck")
             || CommandLine.arguments.contains("--mode-audit")
@@ -49,9 +48,9 @@ final class CoursePrefetchManager: ObservableObject {
             prefetchNextEnabled = false
             prefetchCount = CoursePrefetchPlanner.defaultPrefetchCount
         } else {
-            autoPrefetchEnabled = (ud.object(forKey: CoursePrefetchPlanner.autoPrefetchEnabledKey) as? Bool) ?? true
-            prefetchNextEnabled = (ud.object(forKey: CoursePrefetchPlanner.prefetchNextCoursesKey) as? Bool) ?? true
-            let rawCount = ud.object(forKey: CoursePrefetchPlanner.prefetchCountKey) as? Int ?? CoursePrefetchPlanner.defaultPrefetchCount
+            autoPrefetchEnabled = AppSettings.bool(CoursePrefetchPlanner.autoPrefetchEnabledKey, default: true)
+            prefetchNextEnabled = AppSettings.bool(CoursePrefetchPlanner.prefetchNextCoursesKey, default: true)
+            let rawCount = AppSettings.int(CoursePrefetchPlanner.prefetchCountKey, default: CoursePrefetchPlanner.defaultPrefetchCount)
             prefetchCount = CoursePrefetchPlanner.normalizedCount(rawCount)
         }
     }

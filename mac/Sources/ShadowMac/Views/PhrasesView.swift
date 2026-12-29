@@ -181,7 +181,7 @@ struct PhrasesView: View {
                         Image(systemName: "book.closed").font(.system(size: 38)).foregroundStyle(Color(hex: 0x9CA3AF))
                         Text(query.isEmpty ? "先在播放器里收藏一句值得练习的表达。" : "没有匹配的短语")
                             .font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.textPrimary)
-                        Text("点击意群胶囊、句子星标或词卡「加入短语库」即可收藏")
+                        Text("在字幕里点「选短语」框选多词，或按住 Shift 连点首尾两词即可加入")
                             .font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
                         Button("去跟读工作台") { app.selection = app.activePractice != nil ? .practice : .shelf }
                             .toyPrimary(fontSize: 12).padding(.top, 4)
@@ -480,6 +480,15 @@ private struct NewPhraseSheet: View {
                 Button("加入短语库") {
                     let clean = english.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !clean.isEmpty else { return }
+                    if SrsCardKind.classify(front: clean) == .word {
+                        if app.vocab.contains(clean) {
+                            app.showToast("该单词已在生词本中")
+                        } else {
+                            _ = app.toggleVocab(wordKey: clean, atLabel: "今天")
+                        }
+                        dismiss()
+                        return
+                    }
                     let ts = Int(Date().timeIntervalSince1970 * 1000)
                     let zh = chinese.isEmpty ? LessonBuilder.phraseGloss(deck: app.deck, text: clean) : chinese
                     let (id, _) = app.phraseBook.add(english: clean, chinese: zh, note: note, vid: "manual",

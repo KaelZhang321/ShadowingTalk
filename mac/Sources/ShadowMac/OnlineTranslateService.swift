@@ -73,10 +73,10 @@ public enum TranslationPreferences {
 
     public static var provider: OnlineTranslationProvider {
         get {
-            let raw = UserDefaults.standard.string(forKey: providerKey) ?? OnlineTranslationProvider.google.rawValue
+            let raw = AppSettings.string(providerKey, default: OnlineTranslationProvider.google.rawValue)
             return OnlineTranslationProvider(rawValue: raw) ?? .google
         }
-        set { UserDefaults.standard.set(newValue.rawValue, forKey: providerKey) }
+        set { AppSettings.set(newValue.rawValue, forKey: providerKey) }
     }
 }
 

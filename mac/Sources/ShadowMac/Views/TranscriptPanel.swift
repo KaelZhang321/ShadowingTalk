@@ -30,6 +30,18 @@ struct FullTranscriptPanel: View {
                             app.prefs.readerShowGloss = v
                             app.savePrefs()
                         }
+
+                    Button {
+                        session.togglePhraseSelectionMode()
+                    } label: {
+                        Label(session.phraseSelection.modeEnabled ? "退出选短语" : "选短语", systemImage: "text.badge.plus")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(session.phraseSelection.modeEnabled ? Color.white : Theme.primaryBlueDark)
+                            .padding(.horizontal, 8).padding(.vertical, 4)
+                            .background(Capsule().fill(session.phraseSelection.modeEnabled ? Theme.primaryBlue : Color(hex: 0xEFF6FF)))
+                    }
+                    .buttonStyle(.plain)
+                    .help("开启后依次点击两个词，选中其间的连续多词短语（也可按住 Shift 点击首尾词）")
                 } else {
                     Text(session.subMode == .chinese ? "仅显示中文字幕（第2遍核对）" : "当前阶段字幕已隐藏")
                         .font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textSecondary)
@@ -92,8 +104,17 @@ struct FullTranscriptPanel: View {
                 }
             }
 
+            if session.phraseSelection.count > 0 {
+                let si = min(max(0, session.phraseSelection.sentenceIndex ?? 0), max(0, session.sentences.count - 1))
+                if session.sentences.indices.contains(si) {
+                    PhraseSelectionBar(session: session, sentence: session.sentences[si])
+                        .environmentObject(app)
+                        .padding(.horizontal, 10).padding(.bottom, 6)
+                }
+            }
+
             HStack {
-                Text("点词查词 · 未收录词下方显示「·」").font(.system(size: 10)).foregroundStyle(.tertiary)
+                Text("点词查单词 · 多词短语用「选短语」或 Shift+连点").font(.system(size: 10)).foregroundStyle(.tertiary)
                 Spacer()
                 Button("定位当前句") { scrollNonce += 1 }
                     .buttonStyle(.plain).font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.primaryBlueDark)
@@ -141,10 +162,11 @@ struct FullTranscriptPanel: View {
             } else {
             FlowLayout(spacing: 20, rowSpacing: 12) {
                 ForEach(Array(s.words.enumerated()), id: \.offset) { wi, w in
-                    let gloss = LessonBuilder.wordGloss(deck: app.deck, token: w.w)
+                    let gloss = SubtitleCoach.shortGloss(deck: app.deck, token: w.w)
                     let hot = wi == activeWord
+                    let selOn = session.phraseSelection.sentenceIndex == idx && session.phraseSelection.indices.contains(wi)
                     Button {
-                        session.tapWord(w.w, wordIdx: wi, sentIdx: idx, sentence: s)
+                        session.handleWordTap(w.w, wordIdx: wi, sentIdx: idx, sentence: s)
                     } label: {
                         VStack(spacing: 3) {
                             Text(w.w)
@@ -160,11 +182,11 @@ struct FullTranscriptPanel: View {
                         .padding(.vertical, hot ? 4 : 1)
                         .background(
                             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(hot ? Color.white : Color.clear)
+                                .fill(selOn ? Color(hex: 0x99F6E4).opacity(0.75) : (hot ? Color.white : Color.clear))
                         )
                         .overlay(
                             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .strokeBorder(hot ? Theme.brandGreen : Color.clear, lineWidth: 2)
+                                .strokeBorder(selOn ? Color(hex: 0x14B8A6) : (hot ? Theme.brandGreen : Color.clear), lineWidth: selOn ? 1.5 : 2)
                         )
                     }
                     .buttonStyle(.plain)

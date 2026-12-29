@@ -97,4 +97,8 @@ public final class PromptLibrary {
         guard let arr = try? JSONDecoder().decode([PromptFeature].self, from: data), !arr.isEmpty else { return }
         items = arr
     }
+
+    public func replaceAll(_ rows: [PromptFeature]) {
+        items = rows
+    }
 }

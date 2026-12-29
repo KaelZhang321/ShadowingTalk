@@ -228,6 +228,13 @@ public final class PhraseBook {
         for k in items.keys where !ord.contains(k) { ord.append(k) }
         order = ord
     }
+
+    public func replaceAll(order newOrder: [String], items newItems: [String: PhraseEntry]) {
+        items = newItems
+        var ord = newOrder.filter { items[$0] != nil }
+        for k in items.keys where !ord.contains(k) { ord.append(k) }
+        order = ord
+    }
 }
 
 // MARK: - 同一句多次录音历史索引（文件独立落盘，索引持久化，支持同句反复回听对比）
@@ -284,6 +291,10 @@ public final class AttemptLog {
     public func encoded() -> Data? { try? JSONEncoder().encode(records) }
     public func restore(from data: Data) {
         if let arr = try? JSONDecoder().decode([AttemptRecord].self, from: data) { records = arr }
+    }
+
+    public func replaceAll(_ rows: [AttemptRecord]) {
+        records = rows
     }
 }
 
@@ -582,6 +593,13 @@ public final class LessonStore {
             rebuildIndexIfNeeded()
         }
     }
+
+    public func replaceAll(_ rows: [IntensiveLesson]) {
+        lessons = rows
+        byTextHash = [:]
+        indexedOnce = false
+        rebuildIndexIfNeeded()
+    }
 }
 
 public enum LessonBuilder {
@@ -596,15 +614,12 @@ public enum LessonBuilder {
 
     /// 词下释义：取内置词库最短释义；未收录返回空串（界面显示小圆点，绝不编造中文）
     public static func wordGloss(deck: Deck, token: String) -> String {
-        let r = WordResolver.resolve(deck, token)
-        return r.e.map { WordResolver.zhShort($0) } ?? ""
+        WordGlossEngine.shortGloss(deck: deck, token: token)
     }
 
     /// 短语候选释义：把短语中各词在本地词库里的短释义用「·」连接（仅作参考，用户可在短语库编辑修改）。
     public static func phraseGloss(deck: Deck, text: String) -> String {
-        let tokens = text.components(separatedBy: .whitespaces).filter { !$0.isEmpty }
-        let glosses = tokens.map { wordGloss(deck: deck, token: $0) }.filter { !$0.isEmpty }
-        return glosses.isEmpty ? "" : glosses.joined(separator: " · ")
+        WordGlossEngine.phraseGloss(deck: deck, text: text)
     }
 
     /// 逐词参考义拼接（明确标注非整句通顺译文）

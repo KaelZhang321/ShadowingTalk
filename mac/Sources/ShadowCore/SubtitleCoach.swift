@@ -118,22 +118,6 @@ public enum SubtitleCoach {
         "than", "then", "very", "just", "also", "too", "about", "into", "over", "up", "out", "off", "down", "s", "t", "re"
     ]
 
-    private static let commonGloss: [String: String] = [
-        "the": "这", "a": "一", "an": "一", "and": "和", "or": "或", "but": "但", "of": "的", "to": "到",
-        "in": "在", "on": "在", "at": "在", "for": "为", "with": "用", "by": "靠", "from": "从", "as": "作为",
-        "is": "是", "are": "是", "was": "是", "were": "是", "be": "是", "been": "曾", "being": "是",
-        "do": "做", "does": "做", "did": "做", "have": "有", "has": "有", "had": "有",
-        "will": "将", "would": "会", "can": "能", "could": "能", "should": "该", "must": "必",
-        "i": "我", "you": "你", "he": "他", "she": "她", "it": "它", "we": "我们", "they": "他们",
-        "me": "我", "him": "他", "her": "她", "us": "我们", "them": "他们",
-        "my": "我的", "your": "你的", "his": "他的", "its": "它的", "our": "我们的", "their": "他们的",
-        "this": "这", "that": "那", "these": "这些", "those": "那些",
-        "what": "什么", "who": "谁", "when": "何时", "where": "哪里", "which": "哪个", "how": "如何", "why": "为何",
-        "there": "那里", "here": "这里", "not": "不", "no": "没有", "so": "所以", "if": "如果", "than": "比",
-        "then": "那么", "just": "只是", "also": "也", "too": "也", "about": "关于", "into": "入", "over": "超过",
-        "up": "上", "out": "出", "off": "离", "down": "下", "all": "全部", "each": "每个", "only": "只",
-        "some": "一些", "any": "任何", "more": "更多", "now": "现在", "one": "一", "even": "甚至", "still": "仍然"
-    ]
 
     private static let vowelStartExceptions: Set<String> = ["hour", "hourly", "honest", "honor", "honour", "heir", "heirloom"]
     private static let stopConsonants: Set<Character> = ["p", "b", "t", "d", "k", "g"]
@@ -182,15 +166,7 @@ public enum SubtitleCoach {
     }
 
     public static func shortGloss(deck: Deck, token: String) -> String {
-        let rawG = LessonBuilder.wordGloss(deck: deck, token: token)
-        if !rawG.isEmpty {
-            let seg = rawG.components(separatedBy: CharacterSet(charactersIn: "，；、/ ")).first { !$0.isEmpty } ?? rawG
-            if seg.count <= 7 { return seg }
-            return String(seg.prefix(7))
-        }
-        let n = norm(token)
-        if let g = commonGloss[n] { return g }
-        return ""
+        WordGlossEngine.shortGloss(deck: deck, token: token)
     }
 
     private static func matchTokens(_ tokens: [String], phrase: String, from start: Int = 0) -> ClosedRange<Int>? {
@@ -368,7 +344,7 @@ public enum SubtitleCoach {
                 purpleUnderline: purpleSet.contains(i),
                 weakUnderline: weakSet.contains(i),
                 chunkUnderline: chunkSet.contains(i),
-                gloss: shortGloss(deck: deck, token: rawTokens[i]),
+                gloss: WordGlossEngine.contextualGloss(deck: deck, tokens: rawTokens, index: i),
                 tip: (tips[i] ?? []).prefix(3).joined(separator: "\n")
             )
         }

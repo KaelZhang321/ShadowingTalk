@@ -137,7 +137,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        // 悬浮小窗打开期间保持「仅小窗」互斥：点击 Dock 图标不弹出大窗口，用户关闭小窗即恢复主窗口
+        if FloatingMiniPlayerController.shared.isVisible { return false }
+        return true
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        true
+        // 小窗显示期间，主窗口只是 orderOut 隐藏；此时不能把最后一个主窗隐藏误判为退出。
+        // 小窗关闭时会先恢复主窗，再清除 isVisible，因此正常关闭主窗仍保持原有退出行为。
+        !FloatingMiniPlayerController.shared.isVisible
     }
 }

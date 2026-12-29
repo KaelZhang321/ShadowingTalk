@@ -19,12 +19,11 @@ extension AppState {
                        startMs: Int = 0, endMs: Int = 0) -> Bool {
         let clean = front.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return false }
-        let isSingleWord = !clean.contains(" ")
-        let kind: SrsCardKind = isSingleWord ? .word : .phrase
+        let kind = SrsCardKind.classify(front: clean)
         if let existing = srsDeck.find(kind: kind, front: clean) {
             srsDeck.remove(id: existing.id)
             if !pendingSrsRemoveIds.contains(existing.id) { pendingSrsRemoveIds.append(existing.id) }
-            UserDefaults.standard.set(pendingSrsRemoveIds, forKey: "shadow.srsRemovedIds")
+            AppSettings.setArray(pendingSrsRemoveIds, forKey: "shadow.srsRemovedIds")
             notifyStudyChange()
             saveStudyNow()
             showToast("已从复习中心移除「\(clean)」")
@@ -59,7 +58,7 @@ extension AppState {
     func removeSrsCard(id: String) {
         srsDeck.remove(id: id)
         if !pendingSrsRemoveIds.contains(id) { pendingSrsRemoveIds.append(id) }
-        UserDefaults.standard.set(pendingSrsRemoveIds, forKey: "shadow.srsRemovedIds")
+        AppSettings.setArray(pendingSrsRemoveIds, forKey: "shadow.srsRemovedIds")
         notifyStudyChange()
         saveStudyNow()
     }
@@ -70,7 +69,7 @@ extension AppState {
         let u = APIClient.shared.normalizeBase(url.trimmingCharacters(in: .whitespacesAndNewlines))
         guard !u.isEmpty else { return }
         srsSyncBase = u
-        UserDefaults.standard.set(u, forKey: "shadow.srsSyncBase")
+        AppSettings.set(u, forKey: "shadow.srsSyncBase")
     }
 
     func syncSrsWithServer() async {
@@ -85,7 +84,7 @@ extension AppState {
             let merged = try await APIClient.shared.srsMerge(base, cards: srsDeck.all, removeIds: pendingSrsRemoveIds)
             srsDeck.mergeRemote(merged)
             pendingSrsRemoveIds = []
-            UserDefaults.standard.set([], forKey: "shadow.srsRemovedIds")
+            AppSettings.setArray([], forKey: "shadow.srsRemovedIds")
             saveStudyNow()
             notifyStudyChange()
             let df = DateFormatter(); df.dateFormat = "HH:mm:ss"
@@ -100,30 +99,23 @@ extension AppState {
     // MARK: - Prompt 卡片库持久化
 
     func savePromptLibraryNow() {
-        if let d = promptLibrary.encoded() {
-            try? d.write(to: dataDirectory.appendingPathComponent("prompts.json"), options: .atomic)
-        }
+        db.savePrompts(promptLibrary.items)
+        db.setMeta("prompts_initialized", "1")
         notifyStudyChange()
     }
 
     // MARK: - 思维导图持久化与跳句
 
-    private var mindMapDir: URL {
-        let dir = dataDirectory.appendingPathComponent("mindmaps", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir
-    }
-
     func loadMindMap(vid: String) -> MindMapDocument? {
         let safe = vid.replacingOccurrences(of: "/", with: "_")
-        guard let d = try? Data(contentsOf: mindMapDir.appendingPathComponent("\(safe).json")) else { return nil }
+        guard let d = db.mindMapData(vid: safe) else { return nil }
         return try? JSONDecoder().decode(MindMapDocument.self, from: d)
     }
 
     func saveMindMap(_ doc: MindMapDocument) {
         let safe = doc.videoId.replacingOccurrences(of: "/", with: "_")
         if let d = try? JSONEncoder().encode(doc) {
-            try? d.write(to: mindMapDir.appendingPathComponent("\(safe).json"), options: .atomic)
+            db.saveMindMapData(vid: safe, data: d)
         }
     }
 

@@ -32,10 +32,11 @@ enum UISnapshot {
     private static var savedMosaicHPref: Any?
 
     private static func run(_ app: AppState) async {
-        let defs = UserDefaults.standard
-        savedTrackPref = defs.object(forKey: "shadow.learningTrack")
-        savedMosaicOnPref = defs.object(forKey: "shadow.mosaicOn")
-        savedMosaicHPref = defs.object(forKey: "shadow.mosaicHeightPct")
+        let db = AppDatabase.defaultURL().deletingLastPathComponent().appendingPathComponent("shadowing.sqlite")
+        _ = AppDatabase.configureDefault(url: db)
+        savedTrackPref = AppSettings.optionalString("shadow.learningTrack")
+        savedMosaicOnPref = AppSettings.bool("shadow.mosaicOn", default: true) ? "1" : "0"
+        savedMosaicHPref = String(AppSettings.double("shadow.mosaicHeightPct", default: 0.15))
         let shotDir = URL(fileURLWithPath: "/tmp/parrot_ui_shots", isDirectory: true)
         try? FileManager.default.removeItem(at: shotDir)
         try? FileManager.default.createDirectory(at: shotDir, withIntermediateDirectories: true)
@@ -396,8 +397,8 @@ enum UISnapshot {
         capture("27_settings_llm_soe", app: app)
 
         // 第 22–27 屏：全局模式互斥、100LS 原书五阶段（中文字幕第2遍 / 片段循环 / 视频马赛克 / 97遍盲跟）、AI 深解、SOE 评分卡
-        UserDefaults.standard.set(true, forKey: "shadow.mosaicOn")
-        UserDefaults.standard.set(0.22, forKey: "shadow.mosaicHeightPct")
+        AppSettings.set(true, forKey: "shadow.mosaicOn")
+        AppSettings.set(0.22, forKey: "shadow.mosaicHeightPct")
         var fullForTest: Video? = (app.detailCourse?.sections.contains(where: { !$0.sentences.isEmpty }) == true) ? app.detailCourse : nil
         if fullForTest == nil, let lite = app.catalog.first(where: { $0.audioPlayable }) {
             fullForTest = try? await app.fetchFullVideo(lite)
@@ -890,13 +891,19 @@ enum UISnapshot {
             let prevP = app.activePractice
             let ps = PracticeSession(app: app, full: miniCourse, section: sec, resumeS: 0, mode: .sevenStep, autoplayOnEnter: false)
             app.activePractice = ps
+            let mainBeforeMini = NSApp.windows.first { !($0 is NSPanel) && $0.frame.width > 900 }
             FloatingMiniPlayerController.shared.show(app: app)
             RunLoop.main.run(until: Date().addingTimeInterval(0.6))
             let dir = URL(fileURLWithPath: "/tmp/parrot_ui_shots", isDirectory: true)
             let miniWin = NSApp.windows.first { $0 is NSPanel && abs($0.frame.width - 392) < 4 }
+            check("v2.2 悬浮小窗与主窗口互斥：打开小窗后主大窗已隐藏，仅小窗可见",
+                  mainBeforeMini?.isVisible == false && miniWin?.isVisible == true)
             let okMini = miniWin.flatMap { w in saveCGWindow(w, to: dir.appendingPathComponent("46_floating_mini_player.png"), name: "46_floating_mini_player", app: app) } ?? false
             check("v2.0 悬浮迷你播放器 NSPanel 完整渲染并截图", okMini)
             FloatingMiniPlayerController.shared.hide()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+            check("v2.2 关闭悬浮小窗后主窗口自动恢复展示（互斥切换回大窗）",
+                  mainBeforeMini?.isVisible == true && miniWin?.isVisible == false)
             ps.stopAll()
             app.activePractice = prevP
         }
@@ -919,6 +926,94 @@ enum UISnapshot {
               DeepLTranslator.endpoint(forAPIKey: "demo:fx").contains("api-free.deepl.com") &&
               (try? GoogleTranslator.makeRequest(text: "education").url?.absoluteString.contains("q=education")) == true)
 
+        // 收藏分流回归：即使旧调用方误用 togglePhrase，单词也只能进生词本/SRS 单词卡。
+        _ = app.togglePhrase(english: "singlewordclassificationtest", vid: "test", courseTitle: "test",
+                             sec: 1, si: 0, startMs: 100, endMs: 900, chinese: "测试")
+        check("单词经短语入口调用时自动改投生词本与 SRS 单词卡",
+              app.vocab.contains("singlewordclassificationtest") &&
+              app.srsDeck.find(kind: .word, front: "singlewordclassificationtest") != nil &&
+              !app.phraseBook.all.contains { $0.english == "singlewordclassificationtest" } &&
+              app.srsDeck.find(kind: .phrase, front: "singlewordclassificationtest") == nil)
+        _ = app.togglePhrase(english: "hold the line", vid: "test", courseTitle: "test",
+                             sec: 1, si: 0, startMs: 1000, endMs: 1900, chinese: "坚持住")
+        check("多词表达仍正常进入短语库与 SRS 短语卡",
+              app.phraseBook.all.contains { $0.english == "hold the line" } &&
+              app.srsDeck.find(kind: .phrase, front: "hold the line") != nil &&
+              !app.vocab.contains("hold the line"))
+
+        // v2.2 多词选择 + 词下释义：用真实 PracticeSession 驱动选择状态，避免只做静态展示。
+        if let glossBase = app.courseCache.values.first(where: { $0.sections.contains(where: \.hasSentences) }) ?? app.detailCourse,
+           var glossSection = glossBase.sections.first(where: \.hasSentences) {
+            let demoSentence = Sentence(
+                text: "Good morning! How are you today?", startMs: 0, endMs: 4_200, durMs: 4_200,
+                words: [WordItem(w: "Good", t: 0), WordItem(w: "morning", t: 420),
+                        WordItem(w: "How", t: 1_250), WordItem(w: "are", t: 1_520),
+                        WordItem(w: "you", t: 1_780), WordItem(w: "today", t: 2_150)],
+                changes: [], chunks: ["good morning", "how are you"], zh: "早上好！你今天好吗？")
+            glossSection.sentences = [demoSentence]
+            glossSection.sentenceCount = 1
+            let glossSession = PracticeSession(app: app, full: glossBase, section: glossSection,
+                                               resumeS: 0, mode: .freeListen, autoplayOnEnter: false)
+            glossSession.setSubMode(.gloss)
+            glossSession.fontSize = 26
+            glossSession.togglePhraseSelectionMode()
+            glossSession.handleWordTap("Good", wordIdx: 0, sentIdx: 0, sentence: demoSentence)
+            glossSession.handleWordTap("morning", wordIdx: 1, sentIdx: 0, sentence: demoSentence)
+            let selectedPhrase = glossSession.selectedPhraseText(in: demoSentence)
+            check("v2.2 字幕可连续选中 Good morning 两个词并进入短语操作态",
+                  glossSession.phraseSelection.count == 2 && glossSession.phraseSelection.canSavePhrase &&
+                  selectedPhrase == "Good morning")
+            check("v2.2 morning 有独立中文词义且 Good morning 显示整体对应「早上好」",
+                  !WordGlossEngine.shortGloss(deck: app.deck, token: "morning").isEmpty &&
+                  WordGlossEngine.phraseGloss(deck: app.deck, text: "Good morning") == "早上好")
+            let phraseShot: Bool = capturePanel("48_phrase_selection_gloss", size: NSSize(width: 980, height: 500),
+                                                title: "多词选择与清晰释义", waitMs: 900_000_000) {
+                      VStack(alignment: .leading, spacing: 18) {
+                          HStack(spacing: 10) {
+                              Image(systemName: "text.badge.plus").font(.system(size: 20, weight: .bold))
+                                  .foregroundStyle(Theme.brandGreenDark)
+                              Text("选中多词加入短语库 · 单词默认只进生词本")
+                                  .font(.system(size: 20, weight: .heavy)).foregroundStyle(Theme.textPrimary)
+                              Spacer()
+                              Text("已选 Good morning")
+                                  .font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.primaryBlueDark)
+                                  .padding(.horizontal, 10).padding(.vertical, 5)
+                                  .background(Capsule().fill(Theme.greenTint))
+                          }
+                          LiaisonSubtitleView(sentence: demoSentence, deck: app.deck,
+                                              showGloss: true, showLiaison: true, fontSize: 28,
+                                              selectedIndices: glossSession.phraseSelection.indices,
+                                              onTapWord: { word, idx in
+                                                  glossSession.handleWordTap(word, wordIdx: idx, sentIdx: 0, sentence: demoSentence)
+                                              })
+                          PhraseSelectionBar(session: glossSession, sentence: demoSentence)
+                          Text("词下释义优先常用义与词形还原；固定搭配、意群额外显示整体中文对应。")
+                              .font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.textSecondary)
+                          Spacer(minLength: 0)
+                      }
+                      .padding(24)
+                      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                      .background(Theme.surface2)
+                  }
+            check("v2.2 多词高亮、逐词释义、整体对应胶囊与短语操作条完整渲染并截图", phraseShot)
+            glossSession.stopAll()
+        } else {
+            check("v2.2 多词选择截图有可用的课程样本", false)
+        }
+
+        let dataDir = AppDatabase.defaultURL().deletingLastPathComponent()
+        let dbURL = dataDir.appendingPathComponent("shadowing.sqlite")
+        let dbSize = (try? FileManager.default.attributesOfItem(atPath: dbURL.path)[.size] as? NSNumber)?.int64Value ?? 0
+        let legacyNames = ["progress.json", "prefs.json", "growth.json", "vocab.json", "phrases.json",
+                           "review.json", "srs_deck.json", "lessons.json", "attempts.json", "prompt_library.json"]
+        let remainingLegacy = legacyNames.filter { FileManager.default.fileExists(atPath: dataDir.appendingPathComponent($0).path) }
+        check("v2.2 业务数据与设置统一写入系统 SQLite，隔离测试目录无旧业务 JSON 残留",
+              dbSize > 0 && remainingLegacy.isEmpty &&
+              app.db.loadVocab().count == app.vocab.size &&
+              app.db.loadPhrases().items.count == app.phraseBook.size &&
+              app.db.loadSrs().count == app.srsDeck.all.count,
+              "sqlite=\(dbSize)B legacy=\(remainingLegacy.joined(separator: ","))")
+
         // 校验截图非空白、哈希互不相同，并且所有功能断言通过
         let values = Array(hashes.values)
         let unique = Set(values).count
@@ -928,10 +1023,9 @@ enum UISnapshot {
         print("UI_SNAPSHOT_RESULT=\(ok ? "PASS" : "FAIL")")
         fflush(stdout)
         // 恢复用户正式版偏好，测试绝不篡改正式 App 的学习模式与马赛克设置
-        if let v = savedTrackPref { defs.set(v, forKey: "shadow.learningTrack") } else { defs.removeObject(forKey: "shadow.learningTrack") }
-        if let v = savedMosaicOnPref { defs.set(v, forKey: "shadow.mosaicOn") } else { defs.removeObject(forKey: "shadow.mosaicOn") }
-        if let v = savedMosaicHPref { defs.set(v, forKey: "shadow.mosaicHeightPct") } else { defs.removeObject(forKey: "shadow.mosaicHeightPct") }
-        defs.synchronize()
+        if let v = savedTrackPref as? String { AppSettings.set(v, forKey: "shadow.learningTrack") } else { AppSettings.remove("shadow.learningTrack") }
+        AppSettings.set(savedMosaicOnPref as? String ?? "1", forKey: "shadow.mosaicOn")
+        if let hs = savedMosaicHPref as? String, let hd = Double(hs) { AppSettings.set(hd, forKey: "shadow.mosaicHeightPct") }
         try? FileManager.default.removeItem(atPath: NSTemporaryDirectory() + "parrot_shadow_test_support")
         app.localEngine.stopSync()
         exit(ok ? 0 : 1)

@@ -11,12 +11,14 @@ let package = Package(
     targets: [
         .target(
             name: "ShadowCore",
-            resources: [.copy("Resources/anki_deck.json")]
+            resources: [.copy("Resources/anki_deck.json")],
+            linkerSettings: [.linkedLibrary("sqlite3")]
         ),
         .executableTarget(
             name: "ShadowMac",
             dependencies: ["ShadowCore"],
-            resources: [.copy("Resources/BrandLogo.png")]
+            resources: [.copy("Resources/BrandLogo.png")],
+            linkerSettings: [.linkedLibrary("sqlite3")]
         ),
         .testTarget(
             name: "ShadowCoreTests",
