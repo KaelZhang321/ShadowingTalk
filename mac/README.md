@@ -1,39 +1,95 @@
-# 鹦鹉跟读 Mac（原生版）· Parrot Shadowing Mac
+<p align="left">
+  <img src="Assets/BrandLogo.png" width="96" align="left" alt="ShadowingTalk App Icon" />
+</p>
 
-与「鹦鹉跟读 TV」同源的 **macOS 原生桌面客户端**：界面、播放、录音与评分用 **Swift + SwiftUI / AppKit + AVFoundation** 原生编写，不使用 Electron 或 WebView 网页套壳；自 v1.4.0 起在 App 资源目录内**内置本机独立引擎运行时**（完整服务端逻辑随包分发，仅监听本机回环地址）。
+# ShadowingTalk（原「鹦鹉跟读」Mac 原生版）
 
-- 当前版本：**`1.6.7`**（`CFBundleVersion = 15`，`CFBundleIdentifier = com.fubao.shadow.mac`）
+> **Shadow & Talk — 把每一句听透，再开口说出来。**
+> 自 v1.7.0 起，Mac 桌面客户端正式启用新品牌 **ShadowingTalk**、全新「绿鹦鹉 + 语音声波气泡」应用图标与 `ShadowingTalk.app` 软件包命名（中文副标「鹦鹉跟读」保留）。与「鹦鹉跟读 TV」同源：界面、播放、录音与评分用 **Swift + SwiftUI / AppKit + AVFoundation** 原生编写，不使用 Electron 或 WebView 套壳；内置本机独立引擎运行时（仅监听 `127.0.0.1` 回环地址）。
+
+- 当前版本：**`1.7.0`**（`CFBundleVersion = 16`）
+- 应用包名：**`ShadowingTalk.app`**，可执行文件：**`Contents/MacOS/ShadowingTalk`**，`CFBundleDisplayName = ShadowingTalk`
+- Bundle Identifier：**`com.fubao.shadow.mac`**（保持不变，确保系统偏好 `shadow.learningTrack`、代理设置等无缝继承）
 - 系统要求：**macOS 13.0+**，**Apple Silicon（arm64）**
-- 默认数据来源：**本机独立引擎**（内置在 App 内的 Python 3.12 + yt-dlp + deno + 语料/字幕/切句/导入服务端代码，只在 `127.0.0.1` 回环地址运行，**不依赖任何外部服务器**，也不要求用户另装 Python/Homebrew/ffmpeg/Node/Deno）
-- 远程服务端：仅作可选模式（例如 Android 电视仍在使用的 `http://152.136.109.23:8765`，或自建服务器）；可在「设置 → 数据来源与本机独立引擎」一键切换。
-- v1.1.0 在保留 v1.0 云端语料与七步跟读核心之上，吸收开源参考项目 [`TideSparrow/shadowing-english`](https://github.com/TideSparrow/shadowing-english)（MIT License）的 UI、布局、操作与功能理念，用原生 SwiftUI 重新设计实现，**不是搬运 Flutter 代码**。
+- 默认数据来源：**本机独立引擎**（内置 Python 3.12 + yt-dlp + deno + 语料/字幕/切句/导入服务端代码，**不依赖任何外部服务器**，也不要求用户另装 Python/Homebrew/ffmpeg/Node/Deno）
+- 远程服务端：仅作可选模式（例如 Android 电视使用的 `http://152.136.109.23:8765`，或自建服务器）；可在「设置 → 数据来源与本机独立引擎」一键切换。
+- 开源参考致谢：吸收开源项目 [`TideSparrow/shadowing-english`](https://github.com/TideSparrow/shadowing-english)（MIT License）的 UI、布局与功能理念，全部用原生 SwiftUI 重新设计实现。
+
+## 品牌与软件包命名（v1.7.0 起）
+
+| 项目 | v1.6.7 及更早 | **v1.7.0 起（ShadowingTalk）** |
+|---|---|---|
+| 产品名称 | 鹦鹉跟读 Mac / Parrot Shadowing Mac | **ShadowingTalk**（副标：鹦鹉跟读） |
+| App 包名 | `ParrotShadowingMac.app` | **`ShadowingTalk.app`** |
+| 可执行文件 | `ParrotShadowingMac` | **`ShadowingTalk`** |
+| DMG / ZIP 包名 | `ParrotShadowingMac-vX.Y.Z-macOS-arm64.*` | **`ShadowingTalk-vX.Y.Z-macOS-arm64.*`** |
+| DMG 卷名 | `鹦鹉跟读Mac` | **`ShadowingTalk`** |
+| `CFBundleIdentifier` | `com.fubao.shadow.mac` | `com.fubao.shadow.mac`（不变，保留偏好） |
+| 学习数据目录 | `~/Library/Application Support/ParrotShadowing` | **沿用同一目录不变**，学习进度、生词、短语、精讲、收藏标记、SOE 密钥配置与已下载音频全部自动继承 |
+| 应用图标 | 旧几何小鸟图标 | **全新翡翠绿渐变「鹦鹉侧脸 + 语音气泡声波」图标**（`Assets/AppIcon.icns`） |
+
+> **从旧版升级**：如果本机装有旧的 `/Applications/ParrotShadowingMac.app`，安装新版 `ShadowingTalk.app` 后建议把旧包移除或移入废纸篓（两者 Bundle Identifier 相同，避免 LaunchServices 关联混淆）。所有学习数据都保存在上述共享数据目录中，换包名不会丢进度。配置文件里提示的 macOS 麦克风/语音识别权限如按旧应用名授权过，新包名首次使用时系统可能再次弹窗确认，允许即可。
 
 ## 下载与安装
 
-最新版 v1.6.7 发布在独立 GitHub Release **`mac-v1.6.7`**（与历史 TV 包、Mac 1.0.0 / 1.1.0 / 1.2.0 / 1.3.0 / 1.3.1 / 1.4.0 / 1.5.0 / 1.6.0 / 1.6.1 / 1.6.2 / 1.6.3 / 1.6.4 / 1.6.5 / 1.6.6 分开，永久保留不覆盖）：
+最新版 **v1.7.0（ShadowingTalk）** 发布在独立 GitHub Release **`mac-v1.7.0`**（与历史 TV 包、Mac 1.0.0 ～ 1.6.7 共 15 个历史 Release 分开，永久保留不覆盖）：
 
-- `ParrotShadowingMac-v1.6.7-macOS-arm64.dmg`（推荐，约 65 MB）：打开后把 `ParrotShadowingMac.app` 拖入 `Applications`（镜像内已带 `/Applications` 快捷方式）。
-  - SHA-256：`f2fbd61bd70df7120537f65949f611158447e7127a231d1c71c7e01b0dec1304`
-- `ParrotShadowingMac-v1.6.7-macOS-arm64.zip`（约 61 MB）：解压后把 App 拖入「应用程序」。
-  - SHA-256：`56c4d6b8edccbdab629eea9247adb78263030c7532047e00469481868e92055e`
+- [`ShadowingTalk-v1.7.0-macOS-arm64.dmg`](https://github.com/KaelZhang321/shadowing-tv/releases/download/mac-v1.7.0/ShadowingTalk-v1.7.0-macOS-arm64.dmg)（推荐，约 67 MB）：打开后把 `ShadowingTalk.app` 拖入 `Applications`（镜像内已带 `/Applications` 快捷方式）。
+  - 大小：`70,577,573 B`
+  - SHA-256：`896afed05fdff2dd9beef34a13d53a27a9ccf0663c839d4a2a8832a03ac39360`
+- [`ShadowingTalk-v1.7.0-macOS-arm64.zip`](https://github.com/KaelZhang321/shadowing-tv/releases/download/mac-v1.7.0/ShadowingTalk-v1.7.0-macOS-arm64.zip)（约 63 MB）：解压后把 `ShadowingTalk.app` 拖入「应用程序」。
+  - 大小：`65,626,397 B`
+  - SHA-256：`178b68dc7289196cd2e1bf868b342c41914d8f14365a6e7f0c985bc5465a37ae`
 
-> 历史版本保留位置：Mac 1.6.6 在 `mac-v1.6.6`，Mac 1.6.5 在 `mac-v1.6.5`，Mac 1.6.4 在 `mac-v1.6.4`，Mac 1.6.3 在 `mac-v1.6.3`，Mac 1.6.2 在 `mac-v1.6.2`，Mac 1.6.1 在 `mac-v1.6.1`，Mac 1.6.0 在 `mac-v1.6.0`，Mac 1.5.0 在 `mac-v1.5.0`，Mac 1.4.0 在 `mac-v1.4.0`，Mac 1.3.1 在 `mac-v1.3.1`，Mac 1.3.0 在 `mac-v1.3.0`，Mac 1.2.0 在 `mac-v1.2.0`，Mac 1.1.0 在 `mac-v1.1.0`，Mac 1.0.0 在原 Release `v1.4.0` 资产中（`v1.4.0` tag 是历史 TV/Mac 1.0 包，请勿混淆）。
+> 历史版本保留位置：Mac 1.6.7 在 `mac-v1.6.7`（旧包名 `ParrotShadowingMac-v1.6.7-*`），Mac 1.6.6 在 `mac-v1.6.6`，Mac 1.6.5 在 `mac-v1.6.5`，Mac 1.6.4 在 `mac-v1.6.4`，Mac 1.6.3 在 `mac-v1.6.3`，Mac 1.6.2 在 `mac-v1.6.2`，Mac 1.6.1 在 `mac-v1.6.1`，Mac 1.6.0 在 `mac-v1.6.0`，Mac 1.5.0 在 `mac-v1.5.0`，Mac 1.4.0 在 `mac-v1.4.0`，Mac 1.3.1 在 `mac-v1.3.1`，Mac 1.3.0 在 `mac-v1.3.0`，Mac 1.2.0 在 `mac-v1.2.0`，Mac 1.1.0 在 `mac-v1.1.0`，Mac 1.0.0 在原 Release `v1.4.0` 资产中。
 
-> **给其他 Mac 安装**：拷过去 `.dmg`（或 `.zip`）即可，**对方不需要安装任何其它应用**（不用装 Homebrew、Python、yt-dlp、ffmpeg、Node、Deno）。硬性前提：对方电脑必须是 **Apple Silicon（arm64）+ macOS 13.0 及以上**（Intel Mac 不支持）。首次打开因未做 Apple 公证可能提示「无法验证开发者」：在 Finder 中**右键 App → 打开**，或执行：
+> **给其他 Mac 安装**：拷过去 `.dmg`（或 `.zip`）即可，**对方不需要安装任何其它应用**。硬性前提：**Apple Silicon（arm64）+ macOS 13.0 及以上**（Intel Mac 不支持）。首次打开因未做 Apple 公证可能提示「无法验证开发者」：在 Finder 中**右键 App → 打开**，或执行：
 >
 > ```bash
-> xattr -dr com.apple.quarantine /Applications/ParrotShadowingMac.app
+> xattr -dr com.apple.quarantine /Applications/ShadowingTalk.app
 > ```
 
 > **权限说明**：本包为 ad-hoc 签名（`codesign -s -`），非沙盒运行（保留本机数据目录读写与内嵌本地服务子进程能力）。首次使用麦克风跟读或导入「无英文字幕」的链接需要本机语音识别时，系统会弹窗请求「麦克风」与「语音识别」权限，点击允许即可（在「系统设置 → 隐私与安全性」中也可手动开启）。所有数据保存在 `~/Library/Application Support/ParrotShadowing/`，本机引擎数据与自定义课程保存在其下 `local_engine/`。
 
+## 界面预览（v1.7.0 全新品牌与图标实拍，共 37 屏）
+
+以下截图全部由 v1.7.0 正式签名包通过 `--ui-snapshot` 真实窗口渲染抓取（每屏左上角侧栏与窗口标题均为 ShadowingTalk 新品牌）：
+
+<table>
+<tr><td align="center"><a href="docs/screenshots-v1.7/01_home.png"><img src="docs/screenshots-v1.7/01_home.png" alt="首页 · ShadowingTalk 新品牌头 + 我的学习书架 + 三档优先排序" /></a><br /><sub>首页 · ShadowingTalk 新品牌头 + 我的学习书架 + 三档优先排序</sub></td><td align="center"><a href="docs/screenshots-v1.7/38_home_priority_shelf.png"><img src="docs/screenshots-v1.7/38_home_priority_shelf.png" alt="首页书架（正在学 / 收藏 / 最近学习页签）" /></a><br /><sub>首页书架（正在学 / 收藏 / 最近学习页签）</sub></td></tr>
+<tr><td align="center"><a href="docs/screenshots-v1.7/02_shelf.png"><img src="docs/screenshots-v1.7/02_shelf.png" alt="语料册 · 全部/正在学/收藏/最近学习筛选" /></a><br /><sub>语料册 · 全部/正在学/收藏/最近学习筛选</sub></td><td align="center"><a href="docs/screenshots-v1.7/03_course_detail.png"><img src="docs/screenshots-v1.7/03_course_detail.png" alt="课程完整目录 · 统一小节卡片与中文预览" /></a><br /><sub>课程完整目录 · 统一小节卡片与中文预览</sub></td></tr>
+<tr><td align="center"><a href="docs/screenshots-v1.7/37_course_detail_full.png"><img src="docs/screenshots-v1.7/37_course_detail_full.png" alt="长课全文 20 节字幕 + 第 4 节「正在学」标记" /></a><br /><sub>长课全文 20 节字幕 + 第 4 节「正在学」标记</sub></td><td align="center"><a href="docs/screenshots-v1.7/04_practice.png"><img src="docs/screenshots-v1.7/04_practice.png" alt="100LS 跟读主屏 · 字幕与词下释义" /></a><br /><sub>100LS 跟读主屏 · 字幕与词下释义</sub></td></tr>
+<tr><td align="center"><a href="docs/screenshots-v1.7/23_ls100_zh_stage.png"><img src="docs/screenshots-v1.7/23_ls100_zh_stage.png" alt="100LS 第 2 遍 · 中文字幕就绪闸门" /></a><br /><sub>100LS 第 2 遍 · 中文字幕就绪闸门</sub></td><td align="center"><a href="docs/screenshots-v1.7/22_ls100_video_mosaic.png"><img src="docs/screenshots-v1.7/22_ls100_video_mosaic.png" alt="原视频画面与字幕马赛克" /></a><br /><sub>原视频画面与字幕马赛克</sub></td></tr>
+<tr><td align="center"><a href="docs/screenshots-v1.7/25_soe_score_card.png"><img src="docs/screenshots-v1.7/25_soe_score_card.png" alt="腾讯云 SOE 发音评测成绩卡" /></a><br /><sub>腾讯云 SOE 发音评测成绩卡</sub></td><td align="center"><a href="docs/screenshots-v1.7/24_ai_deep_sheet.png"><img src="docs/screenshots-v1.7/24_ai_deep_sheet.png" alt="AI 深解精讲面板" /></a><br /><sub>AI 深解精讲面板</sub></td></tr>
+<tr><td align="center"><a href="docs/screenshots-v1.7/35_lesson_liaison.png"><img src="docs/screenshots-v1.7/35_lesson_liaison.png" alt="连读精讲 · 绿浪线/紫线/红尾标字母" /></a><br /><sub>连读精讲 · 绿浪线/紫线/红尾标字母</sub></td><td align="center"><a href="docs/screenshots-v1.7/27_settings_llm_soe.png"><img src="docs/screenshots-v1.7/27_settings_llm_soe.png" alt="设置页 · LLM 与 SOE 配置" /></a><br /><sub>设置页 · LLM 与 SOE 配置</sub></td></tr>
+</table>
+
+全部 **37 张**高清截图见 [`docs/screenshots-v1.7/`](docs/screenshots-v1.7/)。
+
+## v1.7.0：品牌焕新 ShadowingTalk、全新 App 图标、包名优化与 README/截图全量更新
+
+1. **品牌名称与软件包命名统一升级**
+   - 窗口标题、`CFBundleName` / `CFBundleDisplayName`、关于菜单与关于面板、设置页底部关于卡、导出文件默认名统一改为 **ShadowingTalk**（首页标题旁保留「鹦鹉跟读」中文胶囊副标）。
+   - 软件包名由 `ParrotShadowingMac.app` 改为 **`ShadowingTalk.app`**，可执行文件改为 **`Contents/MacOS/ShadowingTalk`**；发布安装包改为 **`ShadowingTalk-v1.7.0-macOS-arm64.{zip,dmg}`**，DMG 卷名改为 `ShadowingTalk`（内含 `ShadowingTalk.app` 与 `/Applications` 快捷链接）。SwiftPM `Package.swift` 包名同步改为 `ShadowingTalk`。
+2. **全新应用图标与 App 内 Logo 统一替换**
+   - 新图标由 AI 生成原稿（翡翠绿到深青渐变背景、现代几何绿鹦鹉侧脸配暖橙鸟喙、右侧白色语音气泡与声波弧线，呼应 Shadowing + Talk）后按 macOS 标准绘制规范裁切：`1024×1024` 画布、居中 `824×824` 圆角矩形（22.4% 圆角）与柔和投影，通过 `iconutil` 生成全套 10 尺寸 `.iconset` 与 `AppIcon.icns`。
+   - App 内新增 `BrandLogoView`（读取与安装包同源的 `BrandLogo.png`），替换左侧栏左上角品牌头、**首页顶部大图标品牌区**（62pt 新图标 + `ShadowingTalk` 大标题）、设置页底部关于卡；程序坞图标、Finder 图标、关于面板图标同步使用新 `AppIcon.icns`。
+   - 顺带修复启动时窗口 resize 导致首页 `ScrollView` 初始向下偏移、把品牌头推入工具栏下方的视觉问题（加 `ScrollViewReader` 顶部锚点 `homeBrandTop` 在出现时静默归位）。
+3. **数据与配置零丢失兼容**
+   - `CFBundleIdentifier` 保持 `com.fubao.shadow.mac`，`UserDefaults` 偏好（如 `shadow.learningTrack = ls100`）原样继承；学习数据与本地引擎目录继续使用 `~/Library/Application Support/ParrotShadowing`，无需搬移缓存或重新配置 SOE 密钥。
+
+- **v1.7.0 构建与实测结论**：
+  - `swift test --disable-sandbox` **78/78 PASS**；`./tools/build_app.sh` 退出码 **0**，正式包 `codesign --verify --deep --strict` 通过，`1.7.0 (16)`，`CFBundleExecutable=ShadowingTalk`，`SERVER_VERSION` 保持 `1.6.0`。
+  - 最终包内二进制 `--selfcheck` **PASS**、`--mode-audit` **60/60 PASS**、`--ui-snapshot` **37 屏 37 个唯一哈希 PASS**（`docs/screenshots-v1.7/` 37 张全新品牌截图，已目检首页品牌头、侧栏与设置页底部 Logo 卡）。测试日志见 `docs/test-artifacts/*_v1.7.0.log` 与 `sha256_v1.7.0.txt`。
+  - 产物：`ShadowingTalk-v1.7.0-macOS-arm64.zip` **65,626,397 B**（SHA-256 `178b68dc7289196cd2e1bf868b342c41914d8f14365a6e7f0c985bc5465a37ae`）、`ShadowingTalk-v1.7.0-macOS-arm64.dmg` **70,577,573 B**（SHA-256 `896afed05fdff2dd9beef34a13d53a27a9ccf0663c839d4a2a8832a03ac39360`）。
+  - 实装 `/Applications/ShadowingTalk.app` 启动验证：引擎 4 秒就绪、`videosReady=766`、偏好 `ls100` 不变，旧 `ParrotShadowingMac.app` 已备份至废纸篓，DMG 挂载内 `ShadowingTalk.app` 与 `/Applications` 软链接及签名均核验通过。
+
+## v1.6.7：课程收藏、「我在学」章节标记、最近学习标识与首页三档优先排序
 
 - **v1.6.7 构建与实测结论**：
   - `swift test --disable-sandbox` **78/78 PASS**（新增 `CourseLibraryTests` 4 项）；`python3 server/test_v16_pipeline.py` **10/10 OK**。
   - 最终包内二进制 `--selfcheck` PASS、`--mode-audit` **60/60** PASS、`--ui-snapshot` **37 屏 37 个唯一哈希 PASS**（新增第 38 屏首页书架与三档排序实拍、第 37 屏带收藏与第 4 节「正在学」标记实拍，均已目检；首页三档排序实测序列 `[0, 0, 1, 1, 1, 2, 2, 2]`）。
   - 产物：`ParrotShadowingMac-v1.6.7-macOS-arm64.zip` **64,298,997 B**（SHA-256 `56c4d6b8edccbdab629eea9247adb78263030c7532047e00469481868e92055e`）、`ParrotShadowingMac-v1.6.7-macOS-arm64.dmg` **69,188,897 B**（SHA-256 `f2fbd61bd70df7120537f65949f611158447e7127a231d1c71c7e01b0dec1304`）；`codesign --verify --deep --strict` 通过，`1.6.7 (15)`，`SERVER_VERSION` 保持 `1.6.0`。
-
-## v1.6.7：课程收藏、「我在学」章节标记、最近学习标识与首页三档优先排序
 
 1. **三层学习状态模型（`ShadowCore/CourseLibrary.swift`，独立持久化 `course_library.json`）**
    - **收藏 ★**：`favorite` + `favoriteAt`。点击课程卡右上角星标、详情页「收藏课程」、练习页顶栏星标或卡片右键菜单即可收藏/取消收藏。
@@ -469,7 +525,7 @@ mac/
 └── ../server/local_import.py            # 本机导入后端：URL 规范化、yt-dlp 字幕/音频下载、need_asr 状态与词元装配整句
 ```
 
-持久化文件（均在 `~/Library/Application Support/ParrotShadowing/`）：`progress.json`、`review.json`、`vocab.json`、`phrases.json`、`lessons.json`、`attempts.json`、`prefs.json`、`growth.json`；本机引擎目录 `local_engine/` 下存 `custom_courses.json`、`media/`（已下载的自定义课与预置课本地音频）、`covers/`（本机封面文件）、`video/`（本机 H.264 原视频缓存）、`ls100.json`（100LS 进度）、`subs/`、`cache/` 与 `engine.log`。录音文件存于 `recordings/`。测试模式（`--selfcheck` / `--ui-snapshot` / `--mode-audit`）会把学习数据、录音与每个 `LocalEngine` 实例的数据目录都隔离到 `/tmp/parrot_shadow_test_support`（每个实例独立 UUID 子目录，避免并发实例互杀子进程），不触碰真实用户数据。
+持久化文件（均在 `~/Library/Application Support/ParrotShadowing/`）：`progress.json`、`course_library.json`（课程收藏、「正在学」章节标记与最近学习记录）、`review.json`、`vocab.json`、`phrases.json`、`lessons.json`、`attempts.json`、`prefs.json`、`growth.json`；本机引擎目录 `local_engine/` 下存 `custom_courses.json`、`media/`（已下载的自定义课与预置课本地音频）、`covers/`（本机封面文件）、`video/`（本机 H.264 原视频缓存）、`ls100.json`（100LS 进度）、`subs/`、`cache/` 与 `engine.log`。录音文件存于 `recordings/`。测试模式（`--selfcheck` / `--ui-snapshot` / `--mode-audit`）会把学习数据、录音与每个 `LocalEngine` 实例的数据目录都隔离到 `/tmp/parrot_shadow_test_support`（每个实例独立 UUID 子目录，避免并发实例互杀子进程），不触碰真实用户数据。
 
 ## 从源码构建
 
@@ -479,7 +535,7 @@ mac/
 # 单测（外层沙箱环境中需加 --disable-sandbox；本机终端直接运行可省略）
 swift test --disable-sandbox
 
-# 完整构建 + 打包 dist/ParrotShadowingMac.app、v1.6.7 zip、dmg（保留历史本地旧版安装包）
+# 完整构建 + 打包 dist/ShadowingTalk.app、v1.7.0 zip、dmg（保留历史本地旧版安装包）
 ./tools/build_app.sh
 ```
 
@@ -488,7 +544,7 @@ swift test --disable-sandbox
 在打包后的 `.app` 上直接运行二进制（保证 `Contents/Resources` 资源包与 Info.plist 生效）。各测试模式请串行运行，不要同时启动；全部使用 `/tmp/parrot_shadow_test_support` 隔离数据目录，不触碰正式用户数据，也不抢正式引擎端口：
 
 ```bash
-APP=dist/ParrotShadowingMac.app/Contents/MacOS/ParrotShadowingMac
+APP=dist/ShadowingTalk.app/Contents/MacOS/ShadowingTalk
 
 # 1) 本机独立引擎启动/导入参数校验/LLM 热更接口/语料/音频缓存/AVPlayer/原视频 Range 206 与真实像素帧解码/精剪切句自检
 "$APP" --selfcheck
@@ -496,7 +552,7 @@ APP=dist/ParrotShadowingMac.app/Contents/MacOS/ParrotShadowingMac
 # 2) 学习模式切换、模式内子功能、跟播、中文字幕与原视频画面就绪闸门 60 项集成审计（秒级离线跑完，输出 MODE_AUDIT_RESULT=PASS）
 "$APP" --mode-audit
 
-# 3) 35 屏真实 GUI 截图 + 功能冒烟（输出 /tmp/parrot_ui_shots，含三块精讲与第 36 屏原视频画面等待闸门，校验 35 个 SHA-256 唯一与全部断言）
+# 3) 37 屏真实 GUI 截图 + 功能冒烟（输出 /tmp/parrot_ui_shots，含三块精讲、画面准备闸门、全文目录与首页优先排序书架，校验 37 个 SHA-256 唯一与全部断言）
 "$APP" --ui-snapshot
 ```
 

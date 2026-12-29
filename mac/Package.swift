@@ -2,7 +2,7 @@
 import PackageDescription
 
 let package = Package(
-    name: "ParrotShadowingMac",
+    name: "ShadowingTalk",
     platforms: [.macOS(.v13)],
     products: [
         .library(name: "ShadowCore", targets: ["ShadowCore"]),
@@ -15,7 +15,8 @@ let package = Package(
         ),
         .executableTarget(
             name: "ShadowMac",
-            dependencies: ["ShadowCore"]
+            dependencies: ["ShadowCore"],
+            resources: [.copy("Resources/BrandLogo.png")]
         ),
         .testTarget(
             name: "ShadowCoreTests",

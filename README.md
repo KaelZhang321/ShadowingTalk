@@ -2,7 +2,7 @@
 
 [![Latest Release](https://img.shields.io/github/v/release/KaelZhang321/shadowing-tv?label=release)](https://github.com/KaelZhang321/shadowing-tv/releases/latest) [![Downloads](https://img.shields.io/github/downloads/KaelZhang321/shadowing-tv/total)](https://github.com/KaelZhang321/shadowing-tv/releases)
 
-[English](README.md) | [简体中文](#简体中文) · [Project Site](https://KaelZhang321.github.io/shadowing-tv/) · [Latest Release / 下载 APK](https://github.com/KaelZhang321/shadowing-tv/releases/latest) · [APK (raw)](tv/dist/shadowing-tv.apk) · **Mac 原生版 v1.5.0**：[mac/README.md](mac/README.md)（[DMG 下载](https://github.com/KaelZhang321/shadowing-tv/releases/download/mac-v1.5.0/ParrotShadowingMac-v1.5.0-macOS-arm64.dmg) · [zip 下载](https://github.com/KaelZhang321/shadowing-tv/releases/download/mac-v1.5.0/ParrotShadowingMac-v1.5.0-macOS-arm64.zip)）
+[English](README.md) | [简体中文](#简体中文) · [Project Site](https://KaelZhang321.github.io/shadowing-tv/) · [Latest Release / 下载 APK](https://github.com/KaelZhang321/shadowing-tv/releases/latest) · [APK (raw)](tv/dist/shadowing-tv.apk) · **Mac 原生版 ShadowingTalk v1.7.0**（原鹦鹉跟读 Mac）：[mac/README.md](mac/README.md)（[DMG 下载](https://github.com/KaelZhang321/shadowing-tv/releases/download/mac-v1.7.0/ShadowingTalk-v1.7.0-macOS-arm64.dmg) · [zip 下载](https://github.com/KaelZhang321/shadowing-tv/releases/download/mac-v1.7.0/ShadowingTalk-v1.7.0-macOS-arm64.zip)）
 
 A native **Android TV** shadowing (repeat-after-speech) English learning app with a companion
 online corpus service. Built for the 10-foot living-room experience: remote-control navigation,

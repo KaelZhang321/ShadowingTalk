@@ -8,7 +8,7 @@ struct ShadowMacApp: App {
     @StateObject private var app = AppState()
 
     var body: some Scene {
-        WindowGroup("鹦鹉跟读 Mac") {
+        WindowGroup("ShadowingTalk") {
             if CommandLine.arguments.contains("--test-import-url") || CommandLine.arguments.contains("--selfcheck") || CommandLine.arguments.contains("--mode-audit") || FileManager.default.fileExists(atPath: "/tmp/parrot_test_import_url.txt") {
                 EmptyView()
             } else {
@@ -25,11 +25,11 @@ struct ShadowMacApp: App {
         .defaultSize(width: 1360, height: 880)
         .commands {
             CommandGroup(replacing: .appInfo) {
-                Button("关于 鹦鹉跟读 Mac") {
+                Button("关于 ShadowingTalk") {
                     NSApplication.shared.orderFrontStandardAboutPanel(options: [
-                        NSApplication.AboutPanelOptionKey.applicationName: "鹦鹉跟读 Mac",
-                        NSApplication.AboutPanelOptionKey.applicationVersion: "1.6.7",
-                        NSApplication.AboutPanelOptionKey.credits: "原生 Swift / SwiftUI · 七步影子跟读法\n内置本机独立引擎（语料/取流/切句/链接导入，无需外部服务器）\n内置 Anki 词根词库与本地节奏评分引擎"
+                        NSApplication.AboutPanelOptionKey.applicationName: "ShadowingTalk",
+                        NSApplication.AboutPanelOptionKey.applicationVersion: "1.7.0",
+                        NSApplication.AboutPanelOptionKey.credits: "ShadowingTalk（鹦鹉跟读）· 原生 Swift / SwiftUI\n100LS 原书五阶段 / 七步跟读 · 全文逐句字幕 · 课程收藏与在学标记\n内置本机独立引擎（语料/取流/切句/链接导入，无需外部服务器）"
                     ])
                 }
             }

@@ -84,10 +84,10 @@ struct PhrasesView: View {
 
                     Menu {
                         Button("导出 CSV (.csv)") {
-                            ExportHelper.saveWithPanel(rows: app.exportRows(for: .phrases), format: .csv, defaultName: "鹦鹉跟读_短语库", app: app)
+                            ExportHelper.saveWithPanel(rows: app.exportRows(for: .phrases), format: .csv, defaultName: "ShadowingTalk_短语库", app: app)
                         }
                         Button("导出 TSV (.tsv)") {
-                            ExportHelper.saveWithPanel(rows: app.exportRows(for: .phrases), format: .tsv, defaultName: "鹦鹉跟读_短语库", app: app)
+                            ExportHelper.saveWithPanel(rows: app.exportRows(for: .phrases), format: .tsv, defaultName: "ShadowingTalk_短语库", app: app)
                         }
                     } label: {
                         Image(systemName: "square.and.arrow.up").font(.system(size: 15)).foregroundStyle(Theme.textSecondary)

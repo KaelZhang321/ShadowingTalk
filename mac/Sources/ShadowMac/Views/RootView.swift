@@ -41,20 +41,17 @@ struct RootView: View {
         ZStack(alignment: .bottomTrailing) {
             VStack(spacing: 0) {
                 // 品牌头：吉祥物方块 + 品牌绿粗体标题
-                HStack(spacing: 12) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Theme.skyLight)
-                        MascotParrot(size: 46)
-                    }
-                    .frame(width: 50, height: 50)
-                    .shadow(color: Color.black.opacity(0.06), radius: 10, x: 0, y: 4)
+                HStack(spacing: 11) {
+                    BrandLogoView(size: 46)
 
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("鹦鹉跟读")
-                            .font(.system(size: 18, weight: .heavy))
+                        Text("ShadowingTalk")
+                            .font(.system(size: 17, weight: .heavy))
                             .foregroundStyle(Theme.brandGreenDark)
-                        Text("英语学习空间")
-                            .font(.system(size: 12, weight: .medium))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.78)
+                        Text("影子跟读 · 口语训练")
+                            .font(.system(size: 11.5, weight: .medium))
                             .foregroundStyle(Theme.textSecondary)
                     }
                     Spacer(minLength: 0)

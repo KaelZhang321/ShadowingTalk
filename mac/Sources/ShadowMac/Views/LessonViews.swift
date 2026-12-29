@@ -755,10 +755,10 @@ struct LessonLibraryView: View {
 
                 Menu {
                     Button("导出 CSV (.csv)") {
-                        ExportHelper.saveWithPanel(rows: app.exportRows(for: .lessons), format: .csv, defaultName: "鹦鹉跟读_精讲库", app: app)
+                        ExportHelper.saveWithPanel(rows: app.exportRows(for: .lessons), format: .csv, defaultName: "ShadowingTalk_精讲库", app: app)
                     }
                     Button("导出 TSV (.tsv)") {
-                        ExportHelper.saveWithPanel(rows: app.exportRows(for: .lessons), format: .tsv, defaultName: "鹦鹉跟读_精讲库", app: app)
+                        ExportHelper.saveWithPanel(rows: app.exportRows(for: .lessons), format: .tsv, defaultName: "ShadowingTalk_精讲库", app: app)
                     }
                 } label: {
                     Label("导出", systemImage: "square.and.arrow.up").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.textPrimary)

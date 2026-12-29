@@ -8,14 +8,26 @@ struct HomeView: View {
     private let quickCols = Array(repeating: GridItem(.flexible(), spacing: 14), count: 4)
 
     var body: some View {
+        ScrollViewReader { proxy in
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
+                Color.clear.frame(height: 0).id("homeBrandTop")
                 // 顶部品牌区（右上角为全站唯一学习模式选择器）
                 HStack(alignment: .top, spacing: 20) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("鹦鹉跟读").font(.system(size: 30, weight: .bold))
-                        Text("\(app.learningTrack.fullTitle) · \(app.engineMode == "local" ? "本机独立引擎运行（无需外部服务器）" : "与云端语料实时同步") · 内置 Anki 词根词库与发音评分")
-                            .font(.callout).foregroundStyle(.secondary)
+                    HStack(spacing: 15) {
+                        BrandLogoView(size: 62)
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                                Text("ShadowingTalk").font(.system(size: 30, weight: .bold))
+                                Text("鹦鹉跟读")
+                                    .font(.system(size: 13, weight: .bold))
+                                    .foregroundStyle(Theme.brandGreenDark)
+                                    .padding(.horizontal, 9).padding(.vertical, 3)
+                                    .background(Capsule().fill(Theme.greenTint))
+                            }
+                            Text("\(app.learningTrack.fullTitle) · \(app.engineMode == "local" ? "本机独立引擎运行（无需外部服务器）" : "与云端语料实时同步") · 内置 Anki 词根词库与发音评分")
+                                .font(.callout).foregroundStyle(.secondary)
+                        }
                     }
                     Spacer()
                     VStack(alignment: .trailing, spacing: 10) {
@@ -167,6 +179,11 @@ struct HomeView: View {
                 }
             }
             .padding(26)
+        }
+        .onAppear {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { proxy.scrollTo("homeBrandTop", anchor: .top) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { proxy.scrollTo("homeBrandTop", anchor: .top) }
+        }
         }
     }
 

@@ -66,10 +66,10 @@ struct VocabView: View {
 
                 Menu {
                     Button("导出 CSV") {
-                        ExportHelper.saveWithPanel(rows: app.exportRows(for: .vocab), format: .csv, defaultName: "鹦鹉跟读_生词本", app: app)
+                        ExportHelper.saveWithPanel(rows: app.exportRows(for: .vocab), format: .csv, defaultName: "ShadowingTalk_生词本", app: app)
                     }
                     Button("导出 TSV") {
-                        ExportHelper.saveWithPanel(rows: app.exportRows(for: .vocab), format: .tsv, defaultName: "鹦鹉跟读_生词本", app: app)
+                        ExportHelper.saveWithPanel(rows: app.exportRows(for: .vocab), format: .tsv, defaultName: "ShadowingTalk_生词本", app: app)
                     }
                 } label: {
                     Image(systemName: "square.and.arrow.up").font(.system(size: 14)).foregroundStyle(Theme.textSecondary)
@@ -814,10 +814,10 @@ struct SettingsView: View {
                         settingRow("\(kind.title)（\(count) 条）", sub: "8 列中文表头：英文、音标、释义、原句语境、补充说明、来源、时间点、类型。") {
                             HStack(spacing: 8) {
                                 Button("CSV") {
-                                    ExportHelper.saveWithPanel(rows: app.exportRows(for: kind), format: .csv, defaultName: "鹦鹉跟读_\(kind.title)", app: app)
+                                    ExportHelper.saveWithPanel(rows: app.exportRows(for: kind), format: .csv, defaultName: "ShadowingTalk_\(kind.title)", app: app)
                                 }.toyOutline(fontSize: 12).disabled(count == 0)
                                 Button("TSV") {
-                                    ExportHelper.saveWithPanel(rows: app.exportRows(for: kind), format: .tsv, defaultName: "鹦鹉跟读_\(kind.title)", app: app)
+                                    ExportHelper.saveWithPanel(rows: app.exportRows(for: kind), format: .tsv, defaultName: "ShadowingTalk_\(kind.title)", app: app)
                                 }.toyOutline(fontSize: 12).disabled(count == 0)
                             }
                         }
@@ -842,7 +842,7 @@ struct SettingsView: View {
                         }
                     }
                     dividerLine()
-                    settingRow("本机学习数据与缓存", sub: "数据保存在 ~/Library/Application Support/ParrotShadowing；卸载 App 不会自动删除。") {
+                    settingRow("本机学习数据与缓存", sub: "数据保存在 ~/Library/Application Support/ParrotShadowing（品牌升级兼容沿用原目录，进度/收藏/SOE 配置完整保留）；卸载 App 不会自动删除。") {
                         HStack(spacing: 8) {
                             Button("清音频缓存") {
                                 Task { _ = await AudioCacheManager.shared.clearCache(); app.showToast("已清理音频缓存") }
@@ -869,9 +869,19 @@ struct SettingsView: View {
                     .padding(16)
                 }
 
-                Text("鹦鹉跟读 Mac v1.6.7 · 本机独立引擎 · 100LS 原书五阶段 / 七步跟读互斥双模式 · AI 深解 · 腾讯云 SOE 评分")
-                    .font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
-                    .frame(maxWidth: .infinity, alignment: .center).padding(.top, 4)
+                HStack(spacing: 12) {
+                    BrandLogoView(size: 44)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("ShadowingTalk v1.7.0").font(.system(size: 13, weight: .heavy)).foregroundStyle(Theme.heading)
+                        Text("本机独立引擎 · 100LS 原书五阶段 / 七步跟读互斥双模式 · AI 深解 · 腾讯云 SOE 评分")
+                            .font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
+                    }
+                    Spacer()
+                }
+                .padding(.horizontal, 18).padding(.vertical, 12)
+                .background(RoundedRectangle(cornerRadius: 14).fill(Theme.surface))
+                .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Theme.stroke, lineWidth: 1))
+                .padding(.top, 6)
             }
             .padding(.horizontal, 28).padding(.top, 8).padding(.bottom, 30)
         }

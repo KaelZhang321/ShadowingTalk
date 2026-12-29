@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# 构建原生 macOS 版「鹦鹉跟读」App Bundle（纯 Swift / SwiftUI / AVFoundation + 内置本机独立引擎），生成 .app、zip 与 dmg。
+# 构建ShadowingTalk（鹦鹉跟读）App Bundle（纯 Swift / SwiftUI / AVFoundation + 内置本机独立引擎），生成 .app、zip 与 dmg。
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-VERSION="1.6.7"
+VERSION="1.7.0"
 
 echo "[1/6] 运行纯逻辑单元测试"
 swift test --disable-sandbox
@@ -16,24 +16,25 @@ echo "[3/6] 准备内嵌本机独立引擎运行时（Python 3.12 + yt-dlp + den
 ./tools/prepare_local_engine.sh
 
 echo "[4/6] 组装 .app Bundle 并对所有内嵌 Mach-O 签名"
-APP_DIR="dist/ParrotShadowingMac.app"
+APP_DIR="dist/ShadowingTalk.app"
 APP_DIR="$APP_DIR" BIN_DIR="$BIN_DIR" python3 - <<'EOF'
 import os, shutil, subprocess, sys
 app_dir = os.path.abspath(os.environ["APP_DIR"])
 bin_dir = os.path.abspath(os.environ["BIN_DIR"])
-assert app_dir.endswith("mac/dist/ParrotShadowingMac.app"), app_dir
+assert app_dir.endswith("mac/dist/ShadowingTalk.app"), app_dir
 if os.path.exists(app_dir):
     retired = os.path.join(os.path.dirname(os.path.dirname(app_dir)), ".cache", ".retired_dist")
     os.makedirs(retired, exist_ok=True)
     os.rename(app_dir, os.path.join(retired, "app_%d" % int(__import__("time").time() * 1000)))
 os.makedirs(os.path.join(app_dir, "Contents/MacOS"), exist_ok=True)
 os.makedirs(os.path.join(app_dir, "Contents/Resources"), exist_ok=True)
-shutil.copy2(os.path.join(bin_dir, "ShadowMac"), os.path.join(app_dir, "Contents/MacOS/ParrotShadowingMac"))
+shutil.copy2(os.path.join(bin_dir, "ShadowMac"), os.path.join(app_dir, "Contents/MacOS/ShadowingTalk"))
 shutil.copy2("tools/Info.plist", os.path.join(app_dir, "Contents/Info.plist"))
 shutil.copy2("Assets/AppIcon.icns", os.path.join(app_dir, "Contents/Resources/AppIcon.icns"))
+shutil.copy2("Sources/ShadowMac/Resources/BrandLogo.png", os.path.join(app_dir, "Contents/Resources/BrandLogo.png"))
 shutil.copy2("Sources/ShadowCore/Resources/anki_deck.json", os.path.join(app_dir, "Contents/Resources/anki_deck.json"))
 for b in sorted(os.listdir(bin_dir)):
-    if b.endswith("_ShadowCore.bundle") and os.path.isdir(os.path.join(bin_dir, b)):
+    if (b.endswith("_ShadowCore.bundle") or b.endswith("_ShadowMac.bundle")) and os.path.isdir(os.path.join(bin_dir, b)):
         shutil.copytree(os.path.join(bin_dir, b), os.path.join(app_dir, "Contents/Resources", b))
 
 eng_src = ".cache/local-engine/engine_out"
@@ -73,5 +74,5 @@ echo "[5/6] 生成 zip 与 DMG"
 python3 tools/package_artifacts.py "$APP_DIR" "$VERSION"
 
 echo "[6/6] 产物信息"
-ls -lh "$APP_DIR/Contents/MacOS/ParrotShadowingMac" "dist/ParrotShadowingMac-v${VERSION}-macOS-arm64.zip" "dist/ParrotShadowingMac-v${VERSION}-macOS-arm64.dmg"
-shasum -a 256 "dist/ParrotShadowingMac-v${VERSION}-macOS-arm64.zip" "dist/ParrotShadowingMac-v${VERSION}-macOS-arm64.dmg"
+ls -lh "$APP_DIR/Contents/MacOS/ShadowingTalk" "dist/ShadowingTalk-v${VERSION}-macOS-arm64.zip" "dist/ShadowingTalk-v${VERSION}-macOS-arm64.dmg"
+shasum -a 256 "dist/ShadowingTalk-v${VERSION}-macOS-arm64.zip" "dist/ShadowingTalk-v${VERSION}-macOS-arm64.dmg"

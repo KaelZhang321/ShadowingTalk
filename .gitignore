@@ -42,3 +42,6 @@ Thumbs.db
 # --- WorkBuddy sidecars ---
 *.miora
 !data/corpus_ids.json
+
+# 本地 AI 图标原稿缓存（成品已生成至 Assets/AppIcon.icns 与 BrandLogo.png）
+mac/Assets/icon_gen/

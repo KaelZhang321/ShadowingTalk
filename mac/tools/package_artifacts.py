@@ -15,10 +15,10 @@ import zipfile
 APP_DIR = os.path.abspath(sys.argv[1])
 VERSION = sys.argv[2]
 DIST = os.path.dirname(APP_DIR)
-assert APP_DIR.endswith(os.path.join('mac', 'dist', 'ParrotShadowingMac.app')), APP_DIR
+assert APP_DIR.endswith(os.path.join('mac', 'dist', 'ShadowingTalk.app')), APP_DIR
 
-ZIP_OUT = os.path.join(DIST, f'ParrotShadowingMac-v{VERSION}-macOS-arm64.zip')
-DMG_OUT = os.path.join(DIST, f'ParrotShadowingMac-v{VERSION}-macOS-arm64.dmg')
+ZIP_OUT = os.path.join(DIST, f'ShadowingTalk-v{VERSION}-macOS-arm64.zip')
+DMG_OUT = os.path.join(DIST, f'ShadowingTalk-v{VERSION}-macOS-arm64.dmg')
 for target in (ZIP_OUT, DMG_OUT):
     if os.path.exists(target):
         os.unlink(target)
@@ -81,14 +81,14 @@ for root, _, files in os.walk(APP_DIR):
             pass
 size_mb = int(app_bytes / (1024 * 1024)) + 120
 subprocess.run(['hdiutil', 'create', '-size', f'{size_mb}m', '-fs', 'APFS',
-                '-volname', '鹦鹉跟读Mac', '-ov', rw_dmg],
+                '-volname', 'ShadowingTalk', '-ov', rw_dmg],
                check=True, stdout=subprocess.DEVNULL)
 
 mount_point = os.path.join(work, 'mnt')
 os.makedirs(mount_point, exist_ok=True)
 subprocess.run(['hdiutil', 'attach', rw_dmg, '-mountpoint', mount_point, '-nobrowse', '-quiet'], check=True)
 try:
-    shutil.copytree(APP_DIR, os.path.join(mount_point, 'ParrotShadowingMac.app'), copy_function=shutil.copy2, symlinks=True)
+    shutil.copytree(APP_DIR, os.path.join(mount_point, 'ShadowingTalk.app'), copy_function=shutil.copy2, symlinks=True)
     os.symlink('/Applications', os.path.join(mount_point, 'Applications'))
 finally:
     subprocess.run(['hdiutil', 'detach', mount_point, '-quiet'], check=True)
