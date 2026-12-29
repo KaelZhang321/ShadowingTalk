@@ -25,6 +25,12 @@ struct WordCardContext: Identifiable {
     let ctxWi: Int
 }
 
+/// 点击关联词后再开一张词典卡（嵌套 sheet），不打断当前学习流程。
+private struct RelatedLookup: Identifiable {
+    let id = UUID()
+    let raw: String
+}
+
 struct WordCardSheet: View {
     @EnvironmentObject var app: AppState
     @Environment(\.dismiss) private var dismiss
@@ -41,6 +47,11 @@ struct WordCardSheet: View {
     @State private var aiLoading = false
     @State private var aiErr = ""
     @State private var showMore = false
+    @State private var showAllSenses = false
+    @State private var insightOverride: WordInsight? = nil
+    @State private var onlineLoading = false
+    @State private var onlineErr = ""
+    @State private var relatedRequest: RelatedLookup? = nil
 
     init(ctx: WordCardContext, session: PracticeSession? = nil) {
         self.raw = ctx.raw; self.ctxS = ctx.ctxS; self.ctxSi = ctx.ctxSi; self.ctxWi = ctx.ctxWi
@@ -59,6 +70,10 @@ struct WordCardSheet: View {
         let localSecs = AiTemplates.wordSections(deck: app.deck, info: info, ctxS: ctxS, ctxSi: ctxSi, ctxWi: ctxWi)
         let secs = overrideSections ?? localSecs
         let mainGloss = info.e.map { WordResolver.zhShort($0) } ?? ""
+        let savedGlosses = app.srsDeck.all.filter { $0.kind == "word" && !$0.front.isEmpty }
+            .map { SavedGloss(term: $0.front, meaning: $0.back) }
+        let insight = insightOverride ?? WordInsightBuilder.build(deck: app.deck, raw: raw, savedVocabulary: savedGlosses)
+        let displayGloss = insight.primaryMeaning.isEmpty ? mainGloss : insight.primaryMeaning
         let vid = session?.course.id ?? "wordlookup"
         let startMs = ctxS?.startMs ?? Int(Date().timeIntervalSince1970 * 1000)
         let phraseSaved = app.isPhraseSaved(english: key, vid: vid, startMs: startMs)
@@ -74,12 +89,24 @@ struct WordCardSheet: View {
                             .font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.textSecondary)
                             .padding(.horizontal, 8).padding(.vertical, 3)
                             .background(RoundedRectangle(cornerRadius: 6).fill(Theme.softGray))
-                        if let p = info.e?.p, !p.isEmpty {
-                            Text("/\(p)/").font(.system(size: 14)).foregroundStyle(Theme.textSecondary)
+                        if !insight.ipa.isEmpty {
+                            Text(insight.ipa.contains("BrE") ? insight.ipa : "/\(insight.ipa)/")
+                                .font(.system(size: insight.ipa.contains("BrE") ? 11 : 14))
+                                .foregroundStyle(Theme.textSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                     if !info.note.isEmpty {
                         Text(info.note).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.brandGreenDark)
+                    }
+                    HStack(spacing: 6) {
+                        sourcePill(insight.meaningSource.displayName, color: Theme.brandGreenDark)
+                        if insight.formatted != nil {
+                            sourcePill("系统词典详解", color: Theme.primaryBlueDark)
+                        }
+                        if let t = insight.onlineTranslation {
+                            sourcePill(t.provider.meaningSource.displayName, color: Theme.amber)
+                        }
                     }
                 }
                 Spacer()
@@ -101,16 +128,31 @@ struct WordCardSheet: View {
                                 Image(systemName: "speaker.wave.2.circle.fill").font(.system(size: 22)).foregroundStyle(Theme.primaryBlueDark)
                             }.buttonStyle(.plain)
                         }
-                        Text(mainGloss.isEmpty ? "内置词库暂未收录该词释义，可点击下方「AI 深度解析」获取讲解" : mainGloss)
+                        Text(displayGloss.isEmpty ? "本机词库暂未收录该词释义，可点下方「在线翻译」或「AI 深度解析」获取讲解" : displayGloss)
                             .font(.system(size: 21, weight: .heavy)).foregroundStyle(Theme.textPrimary)
                             .fixedSize(horizontal: false, vertical: true)
-                        if let fullZh = info.e?.zh, !fullZh.isEmpty, fullZh != mainGloss {
+                        if let fullZh = info.e?.zh, !fullZh.isEmpty, fullZh != displayGloss {
                             Text(fullZh).font(.system(size: 12)).foregroundStyle(Theme.textSecondary).lineLimit(3)
                         }
                     }
                     .padding(16)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(RoundedRectangle(cornerRadius: 16).fill(Color(hex: 0xF2FBE7)))
+
+                    if let t = insight.onlineTranslation, !t.text.isEmpty {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(t.provider.meaningSource.displayName)
+                                .font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.amber)
+                            Text(t.text).font(.system(size: 16, weight: .bold)).foregroundStyle(Theme.textPrimary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(13)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 14).fill(Color(hex: 0xF8FAFC)))
+                    }
+
+                    morphologySection(insight)
+                    systemDictionarySection(insight)
 
                     // 词根与讲解（展示前 3 段核心内容，其余收进展开区）
                     let headSecs = Array(secs.prefix(min(3, secs.count)))
@@ -172,23 +214,36 @@ struct WordCardSheet: View {
                         .background(RoundedRectangle(cornerRadius: 16).fill(Color(hex: 0xF8FAFC)))
                     }
 
-                    // AI 深度解析行
-                    HStack(spacing: 10) {
-                        Button {
-                            runAi(info)
-                        } label: {
-                            if aiLoading { ProgressView().controlSize(.small).padding(.trailing, 2) }
-                            Label(overrideSections != nil ? "重新 AI 解析" : "AI 深度解析", systemImage: "sparkles")
-                                .font(.system(size: 12, weight: .bold))
-                        }.buttonStyle(.plain).foregroundStyle(Theme.primaryBlueDark).disabled(aiLoading)
-                        Text(aiTag.isEmpty ? "来源：内置词库与词根模板" : aiTag)
-                            .font(.system(size: 11)).foregroundStyle(Theme.textSecondary).lineLimit(1)
-                        Spacer()
-                    }
                     if !aiErr.isEmpty {
                         Text(aiErr).font(.system(size: 11)).foregroundStyle(Theme.red)
                     }
                 }
+            }
+
+            // 固定操作区：AI 深度解析与在线翻译始终可见，不必滚动到底部
+            HStack(spacing: 14) {
+                Button {
+                    runAi(info)
+                } label: {
+                    if aiLoading { ProgressView().controlSize(.small).padding(.trailing, 2) }
+                    Label(overrideSections != nil ? "重新 AI 解析" : "AI 深度解析", systemImage: "sparkles")
+                        .font(.system(size: 12, weight: .bold))
+                }.buttonStyle(.plain).foregroundStyle(Theme.primaryBlueDark).disabled(aiLoading)
+                Button {
+                    runOnlineTranslation(insight)
+                } label: {
+                    if onlineLoading { ProgressView().controlSize(.small).padding(.trailing, 2) }
+                    Label(onlineButtonTitle, systemImage: "network")
+                        .font(.system(size: 12, weight: .bold))
+                }.buttonStyle(.plain).foregroundStyle(Theme.brandGreenDark)
+                    .disabled(onlineLoading || TranslationPreferences.provider == .off)
+                Spacer()
+            }
+            .padding(.top, 10)
+            if !aiTag.isEmpty || !onlineErr.isEmpty {
+                Text(!onlineErr.isEmpty ? onlineErr : aiTag)
+                    .font(.system(size: 10.5)).foregroundStyle(onlineErr.isEmpty ? Theme.textSecondary : Theme.red)
+                    .lineLimit(2).fixedSize(horizontal: false, vertical: true)
             }
 
             Divider().padding(.vertical, 12)
@@ -230,9 +285,152 @@ struct WordCardSheet: View {
             }
         }
         .padding(24)
-        .frame(width: 560, height: 620)
+        .frame(width: 600, height: 700)
         .background(Color.white)
         .onDisappear { speaker.synth.stopSpeaking() }
+        .sheet(item: $relatedRequest) { req in
+            WordCardSheet(raw: req.raw)
+        }
+    }
+
+    private var onlineButtonTitle: String {
+        switch TranslationPreferences.provider {
+        case .off: return "在线翻译已关闭"
+        case .google: return insightOverride?.onlineTranslation == nil ? "Google 在线翻译" : "重新 Google 翻译"
+        case .deepl: return insightOverride?.onlineTranslation == nil ? "DeepL 在线翻译" : "重新 DeepL 翻译"
+        }
+    }
+
+    private var onlineHint: String {
+        switch TranslationPreferences.provider {
+        case .off: return "可在「设置 → 词典与翻译」开启 Google 或 DeepL"
+        case .google: return "Google 免费翻译（免 Key，仅发送当前单词）"
+        case .deepl: return DeepLKeyStore.hasKey ? "DeepL Key 已存钥匙串，点击即翻译" : "需先在「设置 → 词典与翻译」保存 DeepL Key"
+        }
+    }
+
+    private func sourcePill(_ text: String, color: Color) -> some View {
+        Text(text)
+            .font(.system(size: 10, weight: .bold)).foregroundStyle(color)
+            .padding(.horizontal, 7).padding(.vertical, 3)
+            .background(RoundedRectangle(cornerRadius: 6).fill(color.opacity(0.10)))
+    }
+
+    /// 词根词缀拆解 + 同根/关联单词（迁移自 snapper 的词根族引擎，融合 Anki 词条数据）
+    @ViewBuilder
+    private func morphologySection(_ insight: WordInsight) -> some View {
+        if !insight.combinedMorphemes.isEmpty || !insight.relatedWords.isEmpty {
+            VStack(alignment: .leading, spacing: 9) {
+                Text("词根词缀 · 关联单词").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.textSecondary)
+                if !insight.combinedMorphemes.isEmpty {
+                    HStack(alignment: .top, spacing: 8) {
+                        ForEach(Array(insight.combinedMorphemes.enumerated()), id: \.offset) { _, part in
+                            let color = part.kind == .prefix ? Theme.primaryBlueDark : (part.kind == .suffix ? Theme.amber : Theme.brandGreenDark)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(part.kind.displayName).font(.system(size: 9, weight: .bold)).foregroundStyle(color)
+                                Text(part.text).font(.system(size: 15, weight: .heavy)).foregroundStyle(Theme.heading)
+                                Text(part.meaning).font(.system(size: 10)).foregroundStyle(Theme.textSecondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .padding(.horizontal, 9).padding(.vertical, 7)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(RoundedRectangle(cornerRadius: 10).fill(color.opacity(0.08)))
+                        }
+                    }
+                }
+                if let rootLabel = insight.morphology?.rootLabel, !rootLabel.isEmpty {
+                    Text("词根家族：\(rootLabel)").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.brandGreenDark)
+                }
+                if !insight.relatedWords.isEmpty {
+                    FlowWordChips(words: insight.relatedWords) { word in
+                        relatedRequest = RelatedLookup(raw: word)
+                    }
+                }
+            }
+            .padding(15)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 16).fill(Color(hex: 0xF8FAFC)))
+        }
+    }
+
+    /// macOS 系统词典（本机牛津英汉双解）结构化义项与双语例句
+    @ViewBuilder
+    private func systemDictionarySection(_ insight: WordInsight) -> some View {
+        if let formatted = insight.formatted, !formatted.senses.isEmpty {
+            VStack(alignment: .leading, spacing: 9) {
+                Text("macOS 系统词典 · 义项与例句").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.primaryBlueDark)
+                if let grammar = formatted.grammarNote, !grammar.isEmpty {
+                    Text(grammar).font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                let headSenses = Array(formatted.senses.prefix(showAllSenses ? formatted.senses.count : 3))
+                ForEach(headSenses) { sense in
+                    VStack(alignment: .leading, spacing: 4) {
+                        // 多子义项时直接列出子义项，避免与核心句重复；单子义项只显示核心句并保留领域标签
+                        let subList = sense.subMeanings.count > 1 ? sense.subMeanings : []
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text(sense.badge).font(.system(size: 12, weight: .heavy)).foregroundStyle(Theme.primaryBlueDark)
+                            if let pos = sense.posSection, !pos.isEmpty {
+                                Text(pos).font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.textSecondary)
+                            }
+                            if subList.isEmpty {
+                                Text(sense.coreMeaning).font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.textPrimary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                if let cue = sense.subMeanings.first?.cue, !cue.isEmpty {
+                                    Text(cue).font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.amber)
+                                }
+                            }
+                        }
+                        ForEach(subList) { sub in
+                            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                                if let cue = sub.cue, !cue.isEmpty {
+                                    Text(cue).font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.amber)
+                                }
+                                Text(sub.meaning).font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        ForEach(sense.examples.prefix(2)) { example in
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("▸ \(example.english)").font(.system(size: 11.5)).foregroundStyle(Theme.heading)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                if let zh = example.chinese, !zh.isEmpty {
+                                    Text("  \(zh)").font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                        }
+                    }
+                }
+                if formatted.senses.count > 3 {
+                    Button(showAllSenses ? "收起义项" : "展开全部 \(formatted.senses.count) 个义项") {
+                        showAllSenses.toggle()
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.primaryBlueDark)
+                }
+            }
+            .padding(15)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 16).fill(Color(hex: 0xF8FAFC)))
+        }
+    }
+
+    private func runOnlineTranslation(_ insight: WordInsight) {
+        let provider = TranslationPreferences.provider
+        guard provider != .off, !onlineLoading else { return }
+        onlineLoading = true
+        onlineErr = ""
+        Task {
+            do {
+                let translation = try await OnlineTranslateService.translate(insight.lemma.isEmpty ? insight.raw : insight.lemma,
+                                                                            provider: provider)
+                insightOverride = insight.applying(translation)
+            } catch {
+                onlineErr = error.localizedDescription
+            }
+            onlineLoading = false
+        }
     }
 
     private func runAi(_ info: WordInfo) {
@@ -240,7 +438,14 @@ struct WordCardSheet: View {
         aiErr = ""
         Task {
             do {
-                let prompt = AiTemplates.wordPromptWithContext(info: info, ctxS: ctxS)
+                var prompt = AiTemplates.wordPromptWithContext(info: info, ctxS: ctxS)
+                let savedGlosses = app.srsDeck.all.filter { $0.kind == "word" && !$0.front.isEmpty }
+                    .map { SavedGloss(term: $0.front, meaning: $0.back) }
+                let insight = insightOverride ?? WordInsightBuilder.build(deck: app.deck, raw: raw, savedVocabulary: savedGlosses)
+                let extra = insight.aiContext()
+                if !extra.isEmpty {
+                    prompt += "\n以下是本机 Anki 词库、macOS 系统词典与词根引擎已查到的真实资料，请优先参考并与之保持一致，不要编造词根或释义：\n" + extra
+                }
                 let r = try await APIClient.shared.ai(app.baseURL, kind: "word", prompt: prompt)
                 if let text = r.text, !text.isEmpty {
                     let parsed = AiTemplates.splitLlm(word: true, text: text)
@@ -252,6 +457,33 @@ struct WordCardSheet: View {
                 aiTag = AiTemplates.TAG_LOCAL
             }
             aiLoading = false
+        }
+    }
+}
+
+/// 关联词芯片流：点击任一关联词即可继续查词（同根词族 / Anki 同根形近词）。
+private struct FlowWordChips: View {
+    let words: [RelatedMorphologyWord]
+    let onTap: (String) -> Void
+
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 118), spacing: 8)], alignment: .leading, spacing: 8) {
+            ForEach(words) { rw in
+                Button { onTap(rw.word) } label: {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(rw.word).font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.primaryBlueDark).lineLimit(1)
+                        if !rw.meaning.isEmpty {
+                            Text(rw.meaning).font(.system(size: 10)).foregroundStyle(Theme.textSecondary).lineLimit(1)
+                        }
+                    }
+                    .padding(.horizontal, 8).padding(.vertical, 6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 9).fill(Color.white))
+                    .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.borderGray))
+                }
+                .buttonStyle(.plain)
+                .help(rw.breakdown.isEmpty ? "点击查询 \(rw.word)" : "\(rw.breakdown) · 点击查询 \(rw.word)")
+            }
         }
     }
 }

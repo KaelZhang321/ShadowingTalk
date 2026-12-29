@@ -9,7 +9,7 @@
 
 | 项目 | 说明 |
 |---|---|
-| 当前版本 | **2.0.0**（`CFBundleVersion = 20`），最新 Release [`mac-v2.0.0`](https://github.com/KaelZhang321/shadowing-tv/releases/tag/mac-v2.0.0) |
+| 当前版本 | **2.1.0**（`CFBundleVersion = 21`），最新 Release [`mac-v2.1.0`](https://github.com/KaelZhang321/shadowing-tv/releases/tag/mac-v2.1.0) |
 | 系统要求 | **Apple Silicon（arm64）+ macOS 13.0 及以上**（不支持 Intel） |
 | 应用包 / Bundle ID | `ShadowingTalk.app`（可执行文件 `ShadowingTalk`）/ `com.fubao.shadow.mac`（保持不变） |
 | 默认数据来源 | **本机独立引擎**（仅监听 `127.0.0.1`，内嵌 Python 3.12 + yt-dlp + deno + 预置语料，无需另装 Python / ffmpeg / Node） |
@@ -18,12 +18,12 @@
 
 ## 下载与安装
 
-- **DMG（推荐）**：[ShadowingTalk-v2.0.0-macOS-arm64.dmg](https://github.com/KaelZhang321/shadowing-tv/releases/download/mac-v2.0.0/ShadowingTalk-v2.0.0-macOS-arm64.dmg)（71,943,106 B）
-  - SHA-256：`7aca2a5fd6f0bd9bc7835e87fc096a61ed9cfb6b386d5309630f5c1a88527833`
-- **ZIP**：[ShadowingTalk-v2.0.0-macOS-arm64.zip](https://github.com/KaelZhang321/shadowing-tv/releases/download/mac-v2.0.0/ShadowingTalk-v2.0.0-macOS-arm64.zip)（66,790,383 B）
-  - SHA-256：`8a486c87aae66b3cc7cdcfedf6cace9176c10a50b3c04882c9823e4c4398dbf3`
+- **DMG（推荐）**：[ShadowingTalk-v2.1.0-macOS-arm64.dmg](https://github.com/KaelZhang321/shadowing-tv/releases/download/mac-v2.1.0/ShadowingTalk-v2.1.0-macOS-arm64.dmg)（72,186,166 B）
+  - SHA-256：`12f800a9c7565018e2b786de43e226dbe1d7f5c501edc4d4b0ad65a5707222bf`
+- **ZIP**：[ShadowingTalk-v2.1.0-macOS-arm64.zip](https://github.com/KaelZhang321/shadowing-tv/releases/download/mac-v2.1.0/ShadowingTalk-v2.1.0-macOS-arm64.zip)（67,001,551 B）
+  - SHA-256：`308039ab93c219a4fcd3ee51038e069dda4dcb0c7b60274cd1fc798cf1797d96`
 
-打开 DMG 后把 `ShadowingTalk.app` 拖入 `Applications`（镜像内已带快捷方式）。所有历史版本永久保留在 [GitHub Releases](https://github.com/KaelZhang321/shadowing-tv/releases)（`mac-v1.0.0`～`mac-v1.8.2` 等，不覆盖不删除）。
+打开 DMG 后把 `ShadowingTalk.app` 拖入 `Applications`（镜像内已带快捷方式）。所有历史版本永久保留在 [GitHub Releases](https://github.com/KaelZhang321/shadowing-tv/releases)（`mac-v1.0.0`～`mac-v2.0.0` 等，不覆盖不删除）。
 
 **首次打开**：本包为 ad-hoc 签名、未做 Apple 公证，如提示「无法验证开发者」，请右键 App →「打开」，或执行：
 ```bash
@@ -50,6 +50,7 @@ xattr -dr com.apple.quarantine /Applications/ShadowingTalk.app
 - **任意材料一键转课 + 全库搜句（v2.0.0）**：支持粘贴英文文本、TXT / Markdown / EPUB / SRT / VTT 与本地音视频转课（纯文本走 macOS 原生 TTS 合成音频并按句计时）；支持跨全库例句搜索、字幕中已收生词奶油黄原位高亮，以及导出「跟读留白练习包」（m4a + SRT）。
 - **悬浮迷你播放器与 Prompt 自定义（v2.0.0）**：跨桌面置顶悬浮小窗（`NSPanel`，含跟读姿势 / 循环 / 语速控制）；「Prompt 功能卡片库」支持新建、编辑、试跑与 `{{sentence}}` 占位符，内置卡片可修改可恢复默认。右侧「精讲 / 对话」双页签支持针对当前句自由问答。
 - **精讲工程护栏与战报分享（v2.0.0）**：精讲按原文 Hash 跨课复用（上限 1 万条），脏 JSON 自动修复；重生成默认窗口 20 句与调用成本预估、覆盖前保留最近 6 版快照，LLM 报错可一键复制脱敏诊断报告；跟读战报分享卡可导出 PNG。
+- **多来源词典与词根词缀（v2.1.0）**：点词查词卡升级为统一词典卡——**Anki 内置词库（721 词）→ 扩展内置词条 → macOS 系统词典（本机牛津英汉双解：音标、词性、义项、双语例句）→ Google / DeepL 在线翻译 → AI 深度解析**；新增**词根词缀三色拆解、词根家族与可点击的相似/关联单词**，AI 分析会携带真实词典资料避免编造。DeepL Key 只存 macOS 钥匙串。
 
 ## 界面预览
 
@@ -76,7 +77,18 @@ xattr -dr com.apple.quarantine /Applications/ShadowingTalk.app
 <td align="center"><a href="docs/screenshots-v2.0/46_floating_mini_player.png"><img src="docs/screenshots-v2.0/46_floating_mini_player.png" width="360" alt="悬浮迷你播放器" /></a><br/><sub>悬浮迷你播放器 · 置顶小窗（v2.0）</sub></td>
 <td align="center"><a href="docs/screenshots-v2.0/44_report_card.png"><img src="docs/screenshots-v2.0/44_report_card.png" width="360" alt="跟读战报卡" /></a><br/><sub>跟读战报分享卡 · 可导出 PNG（v2.0）</sub></td>
 </tr>
+<tr>
+<td align="center"><a href="docs/screenshots-v2.1/47_word_card_dictionary.png"><img src="docs/screenshots-v2.1/47_word_card_dictionary.png" width="360" alt="多来源词典卡" /></a><br/><sub>多来源词典卡 · 系统词典 / 词根词缀 / 关联词（v2.1）</sub></td>
+<td align="center"><a href="docs/screenshots-v2.0/43_example_search.png"><img src="docs/screenshots-v2.0/43_example_search.png" width="360" alt="全库例句搜索" /></a><br/><sub>全库例句搜索 · 点句即播即练（v2.0）</sub></td>
+</tr>
 </table>
+
+## v2.1.0 更新与验证（词典体系迁移整合）
+
+- **来源**：按你的要求，先把本机 `snapper`（KaelTalk，`~/WorkSpaces/OrcaProjects/Kael-Hal3000/snapper`）已开发完成的词典实现读透，再迁移进 ShadowingTalk，而不是重造一套。迁移了 `DictionaryDefinitionFormatter`（系统词典原始文本 → 音标/词性/义项/双语例句）、`WordMorphologyEngine`（50+ 希腊拉丁词根族、前后缀规则、同根关联词）、DCS/NLTagger 查询与词形逻辑、`IPALexicon`（37 条）与 `miniGlossary`（22 条）、Keychain 密钥存储。
+- **新增编排与联网能力**：`ShadowCore/WordInsight.swift` 统一聚合 Anki / 扩展词条 / 系统词典并标注来源；**DeepL**（按 `:fx` 自动选 api-free 端点）与 **Google 免费翻译**（本机实测可用）按需补充，绝不覆盖本机权威释义；**AI 深度解析**提示词附带真实词典与词根上下文，禁止编造。
+- **界面**：词卡新增来源徽标、「词根词缀 · 关联单词」（可点击连续查词）、「macOS 系统词典 · 义项与例句」（多义项去重、领域标签、超 3 条展开），「AI 深度解析 / 在线翻译」固定在底部操作区；设置新增「词典与翻译」分组管理提供方与 DeepL Key。Theme 完全沿用现有设计。
+- **验证结论**：新增 14 项词典单测，全量 `swift test` **111/111 PASS**；`--selfcheck` PASS、`--mode-audit` **60/60 PASS**、`--ui-snapshot` **46 屏 46 唯一哈希 PASS**（新增 `47_word_card_dictionary` 与 3 项 v2.1 断言）；已实装 `/Applications`（2.1.0 / build 21），`progress.json` / `phrases.json` / `vocab.json` 安装前后哈希完全一致。日志见 `docs/test-artifacts/*v2.1.0*`。DeepL 需你自备 API Key 才能实际调用（无 Key 时给出明确引导），Google 免费翻译已实测返回正确中文。
 
 ## v2.0.0 更新与验证
 
@@ -91,6 +103,7 @@ xattr -dr com.apple.quarantine /Applications/ShadowingTalk.app
 
 | 版本 | Release | 核心变化 |
 |---|---|---|
+| 2.1.0 | [`mac-v2.1.0`](https://github.com/KaelZhang321/shadowing-tv/releases/tag/mac-v2.1.0) | 迁移整合 snapper 词典：macOS 系统词典结构化义项、Google/DeepL 在线翻译、AI 结合真实词典分析、词根词缀与同根关联词、DeepL Key 钥匙串 |
 | 2.0.0 | [`mac-v2.0.0`](https://github.com/KaelZhang321/shadowing-tv/releases/tag/mac-v2.0.0) | FSRS-6 跨端统一复习、一键跟读姿势、思维导图与大纲、多格式材料转课、全库搜句与生词高亮、悬浮迷你播放器、Prompt 自定义、战报卡与留白练习导出 |
 | 1.8.2 | [`mac-v1.8.2`](https://github.com/KaelZhang321/shadowing-tv/releases/tag/mac-v1.8.2) | 「完整开始」改为真正不分小节的整课完整模式：合并为一条完整时间轴、一份完整字幕、一个学习单元（取代 1.8.1 的分节切换方案） |
 | 1.8.1 | [`mac-v1.8.1`](https://github.com/KaelZhang321/shadowing-tv/releases/tag/mac-v1.8.1) | 课程详情页「完整开始（全课）」模式：全部小节按顺序完整连练、自动衔接下一节 |
@@ -132,7 +145,7 @@ mac/
 │                             #   CoursePrefetchManager / AudioEngine / SentenceClipBuilder / VideoStageView /
 │                             #   MaterialAPIModels / Views/（含 CourseDetailView、CoursePrefetchCardView、
 │                             #   RegenerateMaterialView 等）/ SelfCheck / ModeAudit / UISnapshot
-├── Tests/ShadowCoreTests/    # 97 项 XCTest 单元测试
+├── Tests/ShadowCoreTests/    # 111 项 XCTest 单元测试
 ├── tools/                    # build_app.sh / prepare_local_engine.sh / stage_local_engine.py / package_artifacts.py
 └── Package.swift
 ```
@@ -155,7 +168,7 @@ swift test --disable-sandbox     # 外层沙箱需加 --disable-sandbox
 APP=dist/ShadowingTalk.app/Contents/MacOS/ShadowingTalk
 "$APP" --selfcheck               # 引擎/导入/音频缓存/AVPlayer/原视频像素帧解码自检
 "$APP" --mode-audit              # 60 项模式切换、跟播、字幕与画面就绪闸门集成断言
-"$APP" --ui-snapshot             # 45 屏真实 GUI 截图 + 功能冒烟（输出 /tmp/parrot_ui_shots）
+"$APP" --ui-snapshot             # 46 屏真实 GUI 截图 + 功能冒烟（输出 /tmp/parrot_ui_shots）
 ```
 
 ## 已知边界

@@ -509,6 +509,10 @@ struct SettingsView: View {
     @State private var soeSecretKey = ""
     @State private var soeSaving = false
     @State private var soeMsg = ""
+    @State private var translationProvider: OnlineTranslationProvider = TranslationPreferences.provider
+    @State private var deepLKeyDraft = ""
+    @State private var deepLMsg = ""
+    @State private var deepLHasKey = DeepLKeyStore.hasKey
 
     var body: some View {
         ScrollView {
@@ -565,6 +569,50 @@ struct SettingsView: View {
                     dividerLine()
                     settingRow("全文阅读默认显示释义", sub: "在「完整」页签中默认在每个英文单词下方显示词库短释义。") {
                         Toggle("", isOn: prefReaderGloss).labelsHidden().toggleStyle(.switch).tint(Theme.brandGreen)
+                    }
+                }
+
+                settingGroup(title: "词典与翻译", icon: "character.book.closed.fill") {
+                    settingRow("内置词库与系统词典", sub: "查词依次使用 Anki 内置词库（\(app.deck.entries) 词）→ 扩展内置词条（\(SupplementalLexicon.glossaryCount) 条）→ macOS 系统词典 → 词根词缀与同根关联词引擎；本机即可出结果，不联网。") {
+                        BrandBadge(text: "本机即时可查", color: Theme.brandGreen)
+                    }
+                    dividerLine()
+                    settingRow("在线翻译提供方", sub: "本机词库与系统词典未覆盖时，可在词卡上一键翻译当前单词。Google 免费无需 Key；DeepL 需自备 API Key。") {
+                        pillMenu(value: translationProvider.displayName) {
+                            ForEach(OnlineTranslationProvider.allCases, id: \.rawValue) { p in
+                                Button(p.displayName) {
+                                    translationProvider = p
+                                    TranslationPreferences.provider = p
+                                }
+                            }
+                        }
+                    }
+                    dividerLine()
+                    settingRow("DeepL API Key", sub: deepLHasKey ? "已保存到 macOS 钥匙串（免费版 Key 以 :fx 结尾，自动选择 api-free 端点）；Key 不写日志、不进入 AI 提示词。" : "仅在选择 DeepL 时需要。Key 只存 macOS 钥匙串，不写日志、不进入 AI 提示词。") {
+                        HStack(spacing: 8) {
+                            SecureField("粘贴 DeepL Key", text: $deepLKeyDraft)
+                                .textFieldStyle(.roundedBorder).frame(width: 170)
+                            Button("保存") {
+                                do {
+                                    try DeepLKeyStore.save(deepLKeyDraft)
+                                    deepLHasKey = DeepLKeyStore.hasKey
+                                    deepLMsg = deepLHasKey ? "已存入钥匙串" : "Key 为空"
+                                    deepLKeyDraft = ""
+                                } catch {
+                                    deepLMsg = error.localizedDescription
+                                }
+                            }.toyPrimary(Theme.brandGreen, fontSize: 12).disabled(deepLKeyDraft.trimmingCharacters(in: .whitespaces).isEmpty)
+                            if deepLHasKey {
+                                Button("清除") {
+                                    DeepLKeyStore.delete()
+                                    deepLHasKey = false
+                                    deepLMsg = "已清除钥匙串中的 DeepL Key"
+                                }.toyOutline(Theme.red, fontSize: 12)
+                            }
+                        }
+                    }
+                    if !deepLMsg.isEmpty {
+                        Text(deepLMsg).font(.system(size: 11)).foregroundStyle(Theme.textSecondary).padding(.horizontal, 14)
                     }
                 }
 

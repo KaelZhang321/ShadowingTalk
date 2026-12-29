@@ -206,3 +206,28 @@
 - Mac `swift test`：97/97 PASS；Python 单测：21/21 OK；隔离本机引擎 e2e：9/9 PASS；TV JUnit：66/66 PASS。
 - `--selfcheck` PASS；`--mode-audit` 60/60 PASS；`--ui-snapshot` 45 屏 45 唯一哈希 PASS（思维导图已在 `init` 同步初始化首帧文档，截图确认节点与贝塞尔连线完整渲染）。
 - 已实装 `/Applications/ShadowingTalk.app`（v2.0.0，CFBundleVersion 20），内嵌 Python 3.12.12 引擎正常拉起，`progress.json` / `phrases.json` / `vocab.json` 安装前后哈希完全一致。
+
+---
+
+## 九、v2.1.0 词典体系迁移整合（来自本机 snapper / KaelTalk）
+
+需求：升级内置词库，并接入 **macOS 系统词典、Google / DeepL、AI 分析、Anki 词库**，补充**词根词缀说明与相似/关联单词**。实现方式是把本机已开发完成的 `snapper`（KaelTalk）词典模块迁移进 ShadowingTalk，而不是另写一套。
+
+### 迁移清单（源文件 → ShadowingTalk 落点）
+| snapper 源实现 | 迁移后位置 | 说明 |
+|---|---|---|
+| `Agent/DictionaryDefinitionFormatter.swift` | `ShadowCore/DictionaryFormatter.swift` | 原样迁移：把 `DCSCopyTextDefinition` 原始文本解析为音标、词性分段、①②③ 义项、领域标签与双语例句（本机实测为牛津英汉双解，含 BrE/AmE 音标） |
+| `Agent/WordMorphologyEngine.swift`（1318 行） | `ShadowCore/WordMorphology.swift` | 50+ 希腊拉丁词根族、前后缀规则、保守词干校验与同根关联词；仅把 `VocabularyItem` 解耦为 `SavedGloss`，DCS 调用收口到 `SystemDictionary` |
+| `Agent/VocabularyLookup.swift` 的 DCS/NLTagger 逻辑 | `ShadowCore/SystemDictionary.swift` | 系统词典查询缓存、词形还原、词性识别；snapper 的 `IPALexicon`（37 条）与 `miniGlossary`（22 条）合并为 `SupplementalLexicon`，未收录的词不伪造音标释义 |
+| `Persistence/KeychainStore.swift` | `ShadowMac/OnlineTranslateService.swift` 内 `DeepLKeyStore` | DeepL Key 仅存 macOS 钥匙串（service `com.fubao.shadow.mac.secrets`），不写日志、不进 AI 提示词 |
+| `Features/Conversation/WordLookupCard.swift` 的展示理念 | `ShadowMac/Views/WordCardView.swift` | 沿用 ShadowingTalk 自身 Theme 重写，未搬 snapper 配色 |
+
+### 新增（snapper 没有、本次补齐）
+- **统一聚合 `ShadowCore/WordInsight.swift`**：Anki 内置词库（721 词）→ 扩展内置词条（22 条）→ macOS 系统词典中文义项，音标按 Anki → 扩展 IPA → 系统词典顺序取；词根以词根族引擎为主、Anki 词条 `r` 兜底，关联词合并同根族与 Anki `s` 同根/形近词并去重。
+- **DeepL / Google 在线翻译**：DeepL 按 Key 是否 `:fx` 结尾自动选择 `api-free` / 付费端点（POST 表单），Google 走免 Key `translate.googleapis.com/translate_a/single`（本机 curl 实测返回正确中文）。请求构建与响应解析为纯函数，单测不联网；在线结果不覆盖本机权威释义，只补充并标注来源。
+- **AI 分析增强**：`kind="word"` 的提示词现在附带 `WordInsight.aiContext()`（系统词典义项、词根拆解、词根家族、关联词、在线翻译），要求模型与真实词典保持一致、禁止编造词根；Key 绝不进入上下文。
+- **词卡交互**：新增来源徽标、「词根词缀 · 关联单词」区（前/词根/后缀三色 chip + 词根家族 + 可点击关联词，嵌套词卡连续查）、「macOS 系统词典 · 义项与例句」区（多义项去重、领域标签、双语例句、超 3 条展开）；「AI 深度解析 / 在线翻译」固定底部不滚动。
+- **设置 → 词典与翻译**：提供方（关闭 / Google / DeepL）与 DeepL Key 保存、清除、状态提示。
+
+### 验证
+新增 `WordInsightTests` 14 项（系统词典格式化、词根族、聚合优先级、DeepL/Google 纯函数、在线不覆盖本机释义），全量 `swift test` **111/111 PASS**；`--ui-snapshot` **46 屏 46 唯一哈希 PASS**（新增 `47_word_card_dictionary` 与 3 项 v2.1 断言），`--mode-audit` 60/60、`--selfcheck` PASS。

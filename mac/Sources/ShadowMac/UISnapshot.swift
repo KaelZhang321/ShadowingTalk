@@ -901,6 +901,24 @@ enum UISnapshot {
             app.activePractice = prevP
         }
 
+        // v2.1 多来源词典卡（Anki + macOS 系统词典 + 词根词缀 + 关联单词 + 在线翻译入口）
+        check("v2.1 多来源词典卡完整渲染并截图",
+              capturePanel("47_word_card_dictionary", size: NSSize(width: 660, height: 780), title: "词典", waitMs: 900_000_000) {
+                  WordCardSheet(raw: "education")
+              })
+        let wordInsight = WordInsightBuilder.build(deck: app.deck, raw: "education")
+        check("v2.1 查词聚合命中 Anki 词库、系统词典义项与词根关联词",
+              wordInsight.meaningSource == .anki &&
+              wordInsight.formatted?.senses.isEmpty == false &&
+              !wordInsight.combinedMorphemes.isEmpty &&
+              !wordInsight.relatedWords.isEmpty)
+        check("v2.1 词根拆解含前缀/词根/后缀语义，AI 提示上下文携带真实词典资料",
+              !wordInsight.aiContext().isEmpty &&
+              wordInsight.combinedMorphemes.allSatisfy { !$0.meaning.isEmpty })
+        check("v2.1 DeepL 免费端点识别与 Google 请求构建正确（不联网）",
+              DeepLTranslator.endpoint(forAPIKey: "demo:fx").contains("api-free.deepl.com") &&
+              (try? GoogleTranslator.makeRequest(text: "education").url?.absoluteString.contains("q=education")) == true)
+
         // 校验截图非空白、哈希互不相同，并且所有功能断言通过
         let values = Array(hashes.values)
         let unique = Set(values).count
