@@ -23,7 +23,7 @@ final class LocalEngine: ObservableObject {
     init(dataDir customDir: URL? = nil) {
         if let customDir {
             dataDir = customDir
-        } else if CommandLine.arguments.contains("--selfcheck") || CommandLine.arguments.contains("--ui-snapshot") {
+        } else if CommandLine.arguments.contains("--selfcheck") || CommandLine.arguments.contains("--ui-snapshot") || CommandLine.arguments.contains("--mode-audit") {
             dataDir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
                 .appendingPathComponent("parrot_shadow_test_support", isDirectory: true)
                 .appendingPathComponent("local_engine_\(ProcessInfo.processInfo.processIdentifier)_\(UUID().uuidString.prefix(8))", isDirectory: true)

@@ -208,8 +208,8 @@ public struct PracticeState {
     }
 
     public mutating func beginRecording() {
-        step = 6; cc = Steps.CC[6]
-        recording = true; playing = false; paused = false; elapsedMs = 0; repeatCount = 0
+        // 录音在任意学习模式/步骤下都是辅助工具：只切换录音与播放状态，绝不篡改当前步骤号、字幕开关或遍数计数
+        recording = true; playing = false; paused = false; elapsedMs = 0
     }
 
     public mutating func endRecording() {

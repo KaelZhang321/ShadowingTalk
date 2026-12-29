@@ -263,10 +263,12 @@ struct CourseDetailView: View {
                               startLabel: sec.startLabel, endLabel: sec.endLabel, durationSec: sec.durationSec,
                               sentenceCount: sec.sentenceCount, wpm: sec.wpm, level: sec.level,
                               levelBasis: sec.levelBasis, difficulty: sec.difficulty, changes: sec.changes, sentences: [])
-        let session = PracticeSession(app: app, full: course, section: fullSec)
+        let session = PracticeSession(app: app, full: course, section: fullSec, mode: .freeListen)
         app.activePractice?.stopAll()
         app.activePractice = session
+        app.detailCourse = course
         app.selection = .practice
+        app.saveLastSession(LastSession(vid: course.id, sec: fullSec.n, s: 0, step: 0, quick: false, isRest: true, restIndex: 0))
         session.onEnter()
     }
 }

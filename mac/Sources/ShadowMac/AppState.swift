@@ -100,7 +100,7 @@ final class AppState: ObservableObject {
 
     init() {
         deck = Deck.loadBundled()
-        let isTestMode = CommandLine.arguments.contains("--ui-snapshot") || CommandLine.arguments.contains("--selfcheck")
+        let isTestMode = CommandLine.arguments.contains("--ui-snapshot") || CommandLine.arguments.contains("--selfcheck") || CommandLine.arguments.contains("--mode-audit")
         let dir: URL
         if isTestMode {
             dir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
@@ -160,14 +160,43 @@ final class AppState: ObservableObject {
     var soeUsable: Bool { soeConfig.configured && (soeConfig.enabled && ((UserDefaults.standard.object(forKey: "shadow.soeEnabled") as? Bool) ?? true)) }
 
     func setLearningTrack(_ track: LearningTrack) {
-        // 即使偏好值相同，若当前仍残留另一种模式的活动会话，也必须清理以维持全站互斥
-        let sessionMismatch = activePractice.map { $0.mode != track.practiceMode } ?? false
-        guard learningTrack != track || sessionMismatch else { return }
+        guard let old = activePractice else {
+            if learningTrack == track { return }
+            learningTrack = track
+            UserDefaults.standard.set(track.rawValue, forKey: "shadow.learningTrack")
+            return
+        }
+        let targetMode: PracticeMode = old.section.sentences.isEmpty ? .freeListen : track.practiceMode
+        if learningTrack == track, old.mode == targetMode { return }
+
         learningTrack = track
         UserDefaults.standard.set(track.rawValue, forKey: "shadow.learningTrack")
-        // 全站互斥：切换全局学习模式时结束旧模式会话，避免带着另一种模式留在工作台
-        activePractice?.stopAll()
+
+        // 无缝重建到同课程、同小节、同句的新模式会话（静音待命不自动外放），不再把会话置 nil 让工作台变空白页
+        let resumeS = old.displaySentenceIndex
+        let resumeStep = track == .sevenStep ? old.P.step : nil
+        let keepQuick = track == .sevenStep ? old.P.quick : false
+        let course = old.course
+        let sec = old.section
+        old.stopAll()
+        let newS = PracticeSession(app: self, full: course, section: sec, resumeS: resumeS,
+                                   quick: keepQuick, mode: targetMode,
+                                   resumeStep: resumeStep, autoplayOnEnter: false)
+        activePractice = newS
+        saveLastSession(LastSession(vid: course.id, sec: sec.n, s: newS.P.s, step: newS.P.step,
+                                    quick: newS.P.quick, isRest: sec.sentences.isEmpty, restIndex: 0))
+        newS.onEnter()
+        showToast("已切换至「\(track.fullTitle)」，保持在第 \(sec.n) 节第 \(resumeS + 1) 句 · 按空格开始")
+    }
+
+    /// 明确退出练习回小节列表：彻底清理会话引用（避免留下 stopAll 后 focusTimer 已销毁的僵尸会话被侧栏重新打开）。
+    func exitPracticeToShelf() {
+        guard let s = activePractice else { selection = .shelf; return }
+        s.stopAll()
+        detailCourse = s.course
+        detailOrigin = .shelf
         activePractice = nil
+        selection = .shelf
     }
 
     func refreshSOEConfig() async {
@@ -569,16 +598,16 @@ final class AppState: ObservableObject {
         }
     }
 
-    func startPractice(full: Video, section: CourseSection, resumeS: Int = 0, quick: Bool = false, mode: PracticeMode? = nil) {
+    func startPractice(full: Video, section: CourseSection, resumeS: Int = 0, quick: Bool = false, mode: PracticeMode? = nil, resumeStep: Int? = nil) {
         // 默认严格服从全局唯一学习路线（首页右上角选定）；显式 mode 仅供内部工具/快照测试使用
         let baseMode = mode ?? learningTrack.practiceMode
         let effectiveMode: PracticeMode = section.sentences.isEmpty ? .freeListen : baseMode
-        let s = PracticeSession(app: self, full: full, section: section, resumeS: resumeS, quick: quick, mode: effectiveMode)
+        let s = PracticeSession(app: self, full: full, section: section, resumeS: resumeS, quick: quick, mode: effectiveMode, resumeStep: resumeStep)
         activePractice?.stopAll()
         activePractice = s
         detailCourse = full
         selection = .practice
-        saveLastSession(LastSession(vid: full.id, sec: section.n, s: s.P.s, step: s.P.step, quick: s.P.quick, isRest: false, restIndex: 0))
+        saveLastSession(LastSession(vid: full.id, sec: section.n, s: s.P.s, step: s.P.step, quick: s.P.quick, isRest: section.sentences.isEmpty, restIndex: 0))
         s.onEnter()
     }
 
@@ -587,11 +616,17 @@ final class AppState: ObservableObject {
         guard !last.vid.isEmpty else { showToast("还没有学习记录，先挑一门课程开始吧"); return }
         if let lite = catalog.first(where: { $0.id == last.vid }) {
             await openCourse(lite, origin: .home)
-            if let full = detailCourse, let sec = full.sections.first(where: { $0.n == last.sec }) ?? full.sections.first {
-                startPractice(full: full, section: sec, resumeS: last.s, quick: last.quick)
+            if let full = detailCourse,
+               let sec = ModePolicy.findLastSection(in: full.sections, restSections: full.restSections, last: last) ?? full.sections.first {
+                let rest = sec.sentences.isEmpty
+                startPractice(full: full, section: sec, resumeS: rest ? 0 : last.s, quick: rest ? false : last.quick, resumeStep: rest ? 0 : last.step)
+            } else {
+                showToast("找不到上次学习的小节，请从课程目录重新进入")
             }
-        } else if let full = try? await APIClient.shared.video(baseURL, last.vid), let sec = full.sections.first {
-            startPractice(full: full, section: sec, resumeS: last.s, quick: last.quick)
+        } else if let full = try? await APIClient.shared.video(baseURL, last.vid),
+                  let sec = ModePolicy.findLastSection(in: full.sections, restSections: full.restSections, last: last) ?? full.sections.first {
+            let rest = sec.sentences.isEmpty
+            startPractice(full: full, section: sec, resumeS: rest ? 0 : last.s, quick: rest ? false : last.quick, resumeStep: rest ? 0 : last.step)
         } else {
             showToast("找不到上次学习的课程")
         }

@@ -89,10 +89,7 @@ struct PracticeView: View {
     private var playerTopBar: some View {
         HStack(spacing: 12) {
             Button {
-                session.stopAll()
-                app.detailCourse = session.course
-                app.detailOrigin = .shelf
-                app.selection = .shelf
+                app.exitPracticeToShelf()
             } label: {
                 Image(systemName: "arrow.left")
                     .font(.system(size: 16, weight: .bold))
@@ -105,7 +102,7 @@ struct PracticeView: View {
             .help("返回小节列表")
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(session.mode == .ls100 ? "100LS 听说训练空间" : "英语学习空间")
+                Text(session.mode == .ls100 ? "100LS 听说训练空间" : (session.mode == .sevenStep ? "七步影子跟读空间" : "自由精听空间"))
                     .font(.system(size: 10.5, weight: .heavy))
                     .foregroundStyle(session.mode == .ls100 ? Theme.brandGreenDark : Color(hex: 0x64748B))
                 Text(session.course.title)
@@ -125,9 +122,9 @@ struct PracticeView: View {
 
             // 全站唯一学习模式：只在首页右上角选择，练习页仅显示当前模式徽章，不出现另一种模式切换器
             HStack(spacing: 6) {
-                Image(systemName: session.mode == .ls100 ? "waveform.and.mic" : "list.number")
+                Image(systemName: session.mode == .ls100 ? "waveform.and.mic" : (session.mode == .sevenStep ? "list.number" : "waveform"))
                     .font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.brandGreenDark)
-                Text(app.learningTrack.fullTitle)
+                Text(ModePolicy.topBarBadgeTitle(sessionMode: session.mode, globalTrack: app.learningTrack))
                     .font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.brandGreenDark)
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
@@ -188,7 +185,7 @@ struct PracticeView: View {
     }
 
     private var compactSubtitleCard: some View {
-        let s = session.curSentence
+        let s = session.displaySentence
         let showText = session.subMode != .hidden
         let absElapsed = player.currentAbsMs - Double(session.subtitleDelayMs) - Double(s?.startMs ?? 0)
         let activeWord = (player.isPlaying && showText) ? (s?.wordIndexAt(elapsedMs: absElapsed) ?? -1) : -1
@@ -319,7 +316,7 @@ struct PracticeView: View {
     }
 
     private var sentencesLabel: String {
-        session.sentences.isEmpty ? "区间泛听" : "第 \(session.P.s + 1)/\(session.sentences.count) 句 · \(Fmt.fmtMs(session.curSentence?.startMs ?? 0))"
+        session.sentences.isEmpty ? "区间泛听" : (session.rangeDisplayIdx != nil ? "跟播第 \(session.displaySentenceIndex + 1)/\(session.sentences.count) 句 · \(Fmt.fmtMs(session.displaySentence?.startMs ?? 0))" : "第 \(session.P.s + 1)/\(session.sentences.count) 句 · \(Fmt.fmtMs(session.curSentence?.startMs ?? 0))")
     }
 
     private var bottomControlArea: some View {
@@ -644,13 +641,10 @@ struct PracticeView: View {
                 .padding(.bottom, 3)
                 .popover(isPresented: $popLoop, arrowEdge: .top) {
                     popMenuContent(width: 238) {
-                        popItem(session.loopCurrentSentence ? "单句循环已开" : "开启单句循环", icon: "repeat.1", checked: session.loopCurrentSentence) {
-                            session.loopCurrentSentence.toggle()
-                            session.player.stopRepeat()
-                            if session.loopCurrentSentence {
-                                if session.abLoopOn { session.stopABLoop(silent: true) }
-                                session.playFreeCurrent()
-                            }
+                        popItem(session.canUseSentenceLoopTools ? (session.loopCurrentSentence ? "单句循环已开" : "开启单句循环") : "单句循环（第3/4步可用）",
+                                icon: session.canUseSentenceLoopTools ? "repeat.1" : "lock.fill",
+                                checked: session.loopCurrentSentence) {
+                            session.toggleSingleLoopTool()
                             popLoop = false
                         }
                         popItem(session.abLoopOn ? "退出 AB 区间循环 (A)" : "开启当前句 AB 循环 (A)", icon: "repeat", checked: session.abLoopOn) {

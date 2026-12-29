@@ -273,6 +273,7 @@ struct RootView: View {
             if event.modifierFlags.contains(.command) || event.modifierFlags.contains(.control) { return event }
 
             guard app.selection == .practice, let s = app.activePractice else { return event }
+            if NSApp.modalWindow != nil || NSApp.windows.contains(where: { $0.isSheet && $0.isVisible }) { return event }
             if s.summaryOpen || s.selectedWord != nil || s.showLoopSheet || s.aiSheetOpen { return event }
             let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
             switch event.keyCode {
@@ -287,10 +288,10 @@ struct RootView: View {
             case 30: // ]
                 s.markPlayheadAsB(); return nil
             case 43: // ,
-                if s.mode == .freeListen || s.abLoopOn || s.mode == .sevenStep { s.fineSeek(byDeltaMs: -3000); return nil }
+                if ModePolicy.fineSeekAllowed(mode: s.mode, abLoopOn: s.abLoopOn) { s.fineSeek(byDeltaMs: -3000); return nil }
                 return event
             case 47: // .
-                if s.mode == .freeListen || s.abLoopOn || s.mode == .sevenStep { s.fineSeek(byDeltaMs: 3000); return nil }
+                if ModePolicy.fineSeekAllowed(mode: s.mode, abLoopOn: s.abLoopOn) { s.fineSeek(byDeltaMs: 3000); return nil }
                 return event
             default:
                 if chars == "r" { s.replay(); return nil }

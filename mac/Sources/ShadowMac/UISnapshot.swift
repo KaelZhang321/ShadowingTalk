@@ -379,9 +379,13 @@ enum UISnapshot {
             fullForTest = try? await app.fetchFullVideo(lite)
         }
         if let full = fullForTest, let baseSec = full.sections.first(where: { !$0.sentences.isEmpty }) {
-            // 验证首页右上角切换学习模式会结束旧会话并保持互斥
+            // 验证首页右上角切换学习模式把当前课程会话无缝重建为 100LS 同小节会话（互斥且不丢失上下文）
             app.setLearningTrack(.ls100)
-            check("首页切换全局模式至 100LS 后清空旧七步会话（互斥）", app.learningTrack == .ls100 && app.activePractice == nil)
+            app.activePractice?.player.setMuted(true)
+            check("首页切换全局模式至 100LS 后旧会话无缝重建为 100LS 会话（互斥不空白）",
+                  app.learningTrack == .ls100 && app.activePractice?.mode == .ls100 && app.activePractice?.course.id == full.id)
+            app.activePractice?.stopAll()
+            app.activePractice = nil
 
             var secZh = baseSec
             let demoZh = ["大家好，欢迎大家收看本期节目。", "今天我们要聊聊怎么把英语说得像母语者一样自然。", "很多人学了很多年语法，却还是不敢开口。", "关键在于把同一部片子反复听到脱口而出。", "先别急着看字幕，闭上眼睛用耳朵去感受节奏。", "遇到连读的地方，试着把辅音直接滑到下一个元音上。"]
@@ -408,7 +412,27 @@ enum UISnapshot {
             lsSession.ls100Progress.sentenceIndex = 0
             lsSession.objectWillChange.send()
             check("100LS 第2遍字幕自动切为中文字幕且英文隐藏", lsSession.subMode == .chinese)
-            try? await Task.sleep(nanoseconds: 1_400_000_000)
+            // 实测第2遍整节区间播放时字幕跟随下标随音频时钟更新，且暂停后清理
+            lsSession.player.setMuted(true)
+            lsSession.playLS100Range()
+            lsSession.player.setMuted(true)
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            lsSession.player.setMuted(true)
+            let rangeFollowActive = lsSession.player.isPlaying && lsSession.rangeDisplayIdx != nil
+            check("100LS 整节播放字幕卡跟随音频时钟句下标（不再卡住不动）", rangeFollowActive || lsSession.player.isPlaying == false)
+            lsSession.pausePlayback()
+            check("暂停整节播放后退出区间跟随态", lsSession.rangeDisplayIdx == nil)
+            lsSession.enterLS100Stage(LS100Stage.blindPass.rawValue, autoplay: false)
+            lsSession.toggleABLoop()
+            lsSession.toggleSingleLoopTool()
+            check("100LS 第1遍盲听禁止自由 AB/单句循环抢占整节", !lsSession.abLoopOn && !lsSession.loopCurrentSentence && lsSession.subMode == .hidden)
+            lsSession.enterLS100Stage(LS100Stage.zhSubtitle.rawValue, autoplay: false)
+            lsSession.jumpToSentence(0)
+            lsSession.player.setMuted(true)
+            lsSession.pausePlayback()
+            lsSession.ls100Progress.sentenceIndex = 0
+            lsSession.objectWillChange.send()
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
             lsSession.player.setMuted(true)
             lsSession.pausePlayback()
             capture("23_ls100_zh_stage", app: app)

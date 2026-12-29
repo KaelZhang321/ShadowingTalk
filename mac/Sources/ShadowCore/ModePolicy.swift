@@ -1,0 +1,83 @@
+import Foundation
+
+/// 学习模式与跨模式切换纯策略（集中收口，供 SwiftUI 会话层与 XCTest 共用，避免散落 if-else 规则漂移）。
+public enum ModePolicy {
+
+    /// 从当前会话切换到另一小节时应使用的会话模式。
+    /// - 无逐句字幕的区间泛听小节固定为 `.freeListen`；
+    /// - 若当前会话本身处于 `.freeListen`（例如用户刚点过「区间精听」，或从区间小节切回普通小节），
+    ///   绝不能把 `.freeListen` 继续带进带字幕小节，而应回到全局唯一学习轨道 `globalTrack`；
+    /// - 若当前会话已经处于明确的训练模式（`.sevenStep` / `.ls100`，例如显式指定模式的练习会话），保持一致。
+    public static func targetSectionMode(targetIsEmpty: Bool,
+                                         sessionMode: PracticeMode,
+                                         globalTrack: LearningTrack) -> PracticeMode {
+        if targetIsEmpty { return .freeListen }
+        if sessionMode == .freeListen { return globalTrack.practiceMode }
+        return sessionMode
+    }
+
+    /// 新建会话时恢复到的合法七步步骤：普通七步夹紧 0...6；快练 3 步对齐到最接近的快练步骤索引对应步。
+    public static func validResumeStep(_ raw: Int, quick: Bool) -> Int {
+        if quick {
+            let clamped = min(6, max(0, raw))
+            return Steps.QUICK_STEPS.min(by: { abs($0 - clamped) < abs($1 - clamped) }) ?? 0
+        }
+        return min(6, max(0, raw))
+    }
+
+    /// 100LS 整节听读阶段（第1遍盲听、第2遍中文字幕、第5步盲跟百遍）保护原书理论，不允许单句/AB 自由循环工具抢占整节流程；
+    /// 第3步英文字幕精学与第4步片段循环本身基于单句，允许单句循环与 AB 区间工具。
+    public static func ls100AllowsLoopTools(_ stage: LS100Stage) -> Bool {
+        switch stage {
+        case .enSubtitle, .segmentDrill: return true
+        case .blindPass, .zhSubtitle, .blindHundred: return false
+        }
+    }
+
+    /// 100LS 阶段切换或句切换后的字幕模式：
+    /// - 第1遍盲听、第5步盲跟：一律收回隐藏（临时亮英文核对只对当前这一次生效，切句/切阶段绝不把英文带过去）；
+    /// - 第2遍中文字幕：只开中文；
+    /// - 第3步/第4步：保留当前英文/词下释义，仅在隐藏或中文残留时切回英文。
+    public static func ls100Subtitle(afterStageOrSentenceChangeIn stage: LS100Stage,
+                                     current: SubtitleDisplayMode) -> SubtitleDisplayMode {
+        switch stage {
+        case .blindPass, .blindHundred: return .hidden
+        case .zhSubtitle: return .chinese
+        case .enSubtitle, .segmentDrill:
+            return (current == .hidden || current == .chinese) ? .english : current
+        }
+    }
+
+    /// 键盘 `,` / `.` 快进快退仅在自由精听或已开启 AB 循环时有意义（七步用 R 重听、←/→ 切句，避免跨句跳出步骤机区间）。
+    public static func fineSeekAllowed(mode: PracticeMode, abLoopOn: Bool) -> Bool {
+        mode == .freeListen || abLoopOn
+    }
+
+    /// 顶栏徽章文案：区间自由精听工具如实标注自身模式，不再顶着全局「100LS」或「七步」徽章误导用户。
+    public static func topBarBadgeTitle(sessionMode: PracticeMode, globalTrack: LearningTrack) -> String {
+        switch sessionMode {
+        case .freeListen: return "区间自由精听"
+        case .ls100: return "100LS 听说训练"
+        case .sevenStep: return globalTrack == .sevenStep ? globalTrack.fullTitle : "七步影子跟读"
+        }
+    }
+
+    /// 区间泛听（无逐句字幕）主按钮文案：不能出现「本句」字样。
+    public static func intervalPrimaryTitle(playerPlaying: Bool, paused: Bool, streamFailed: Bool) -> String {
+        if streamFailed { return "重试音频" }
+        if playerPlaying { return "暂停区间" }
+        return paused ? "继续区间" : "播放本区间"
+    }
+
+    /// 「继续上次学习」定位目标小节：优先按 `isRest` 决定先查区间小节还是正课字幕小节，找不到再回退另一组。
+    public static func findLastSection(in sections: [CourseSection],
+                                       restSections: [CourseSection],
+                                       last: LastSession) -> CourseSection? {
+        if last.isRest {
+            return restSections.first(where: { $0.n == last.sec })
+                ?? sections.first(where: { $0.n == last.sec })
+        }
+        return sections.first(where: { $0.n == last.sec })
+            ?? restSections.first(where: { $0.n == last.sec })
+    }
+}

@@ -1,0 +1,2 @@
+16a248468bbdb0b1f2c6723820bf1efda982411655aada65d9534b251f64b830  dist/ParrotShadowingMac-v1.6.2-macOS-arm64.zip
+2deb2f963b70f7bed5ba3f2cc8d8edbe343431ffb657327dc696719a6183d50f  dist/ParrotShadowingMac-v1.6.2-macOS-arm64.dmg

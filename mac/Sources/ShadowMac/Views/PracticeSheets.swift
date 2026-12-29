@@ -181,10 +181,7 @@ struct SummarySheet: View {
                     Button("留在本句精练") { dismiss() }.buttonStyle(.bordered)
                     Button("回小节列表") {
                         dismiss()
-                        session.stopAll()
-                        app.detailCourse = session.course
-                        app.detailOrigin = .shelf
-                        app.selection = .shelf
+                        app.exitPracticeToShelf()
                     }.buttonStyle(.bordered)
                 }
             }

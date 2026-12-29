@@ -9,7 +9,7 @@ struct ShadowMacApp: App {
 
     var body: some Scene {
         WindowGroup("鹦鹉跟读 Mac") {
-            if CommandLine.arguments.contains("--test-import-url") || CommandLine.arguments.contains("--selfcheck") || FileManager.default.fileExists(atPath: "/tmp/parrot_test_import_url.txt") {
+            if CommandLine.arguments.contains("--test-import-url") || CommandLine.arguments.contains("--selfcheck") || CommandLine.arguments.contains("--mode-audit") || FileManager.default.fileExists(atPath: "/tmp/parrot_test_import_url.txt") {
                 EmptyView()
             } else {
                 RootView()
@@ -28,7 +28,7 @@ struct ShadowMacApp: App {
                 Button("关于 鹦鹉跟读 Mac") {
                     NSApplication.shared.orderFrontStandardAboutPanel(options: [
                         NSApplication.AboutPanelOptionKey.applicationName: "鹦鹉跟读 Mac",
-                        NSApplication.AboutPanelOptionKey.applicationVersion: "1.6.1",
+                        NSApplication.AboutPanelOptionKey.applicationVersion: "1.6.2",
                         NSApplication.AboutPanelOptionKey.credits: "原生 Swift / SwiftUI · 七步影子跟读法\n内置本机独立引擎（语料/取流/切句/链接导入，无需外部服务器）\n内置 Anki 词根词库与本地节奏评分引擎"
                     ])
                 }
@@ -46,6 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if ModeAudit.startIfRequested() { return }
         if SelfCheck.startAsyncIfRequested() { return }
         var targetURL: String? = nil
         if let idx = CommandLine.arguments.firstIndex(of: "--test-import-url"), idx + 1 < CommandLine.arguments.count {
