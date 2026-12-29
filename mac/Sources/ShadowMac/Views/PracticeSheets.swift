@@ -147,25 +147,28 @@ struct SummarySheet: View {
         VStack(spacing: 20) {
             Image(systemName: "checkmark.seal.fill").font(.system(size: 62)).foregroundStyle(Theme.teal)
             VStack(spacing: 6) {
-                Text(session.fullCourseMode && session.nextSectionCandidate == nil
-                     ? "整课全节练习完成"
-                     : (session.P.quick ? "快练 3 步完成" : "本节七步练习完成")).font(.title.weight(.bold))
+                Text(session.fullCourseMode ? "整课完整学习完成" : (session.P.quick ? "快练 3 步完成" : "本节七步练习完成")).font(.title.weight(.bold))
                 Text(session.course.title).font(.headline).foregroundStyle(.secondary).lineLimit(1)
                 if session.fullCourseMode {
-                    Text("全课连练模式 · 共 \(FullCoursePlanner.playableSections(in: session.course.sections).count) 个有字幕小节")
+                    Text("全课完整模式 · 不分小节 · 共 \(session.sentences.count) 句")
                         .font(.caption.weight(.semibold)).foregroundStyle(Theme.violet)
                 }
             }
 
             SurfaceCard(padding: 16) {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("第 \(session.section.n) 节 · \(session.section.startLabel)–\(session.section.endLabel)").font(.body.weight(.semibold))
-                    Text("\(session.sentences.count) 个精编句子 · 遍数配方 \(session.loopCfg.slash) · 已计入「已完成小节」")
-                        .font(.callout).foregroundStyle(.secondary)
-                    Text(session.fullCourseMode
-                         ? "全课连练已自动衔接全部后续小节；也可选择「留在本句精练」自由回看。"
-                         : "「下一句」会继续留在本节循环练；想练新内容推荐「练下一节」，系统按难易交替挑选。")
-                        .font(.caption).foregroundStyle(.tertiary)
+                    if session.fullCourseMode {
+                        Text("完整视频 · \(session.section.startLabel)–\(session.section.endLabel)").font(.body.weight(.semibold))
+                        Text("\(session.sentences.count) 个完整句子 · 整课作为一个完整学习单元已学完").font(.callout).foregroundStyle(.secondary)
+                        Text("已标记整课完整模式完成（不会拆分或篡改各小节完成状态）；也可选择「留在本句精练」自由回看。")
+                            .font(.caption).foregroundStyle(.tertiary)
+                    } else {
+                        Text("第 \(session.section.n) 节 · \(session.section.startLabel)–\(session.section.endLabel)").font(.body.weight(.semibold))
+                        Text("\(session.sentences.count) 个精编句子 · 遍数配方 \(session.loopCfg.slash) · 已计入「已完成小节」")
+                            .font(.callout).foregroundStyle(.secondary)
+                        Text("「下一句」会继续留在本节循环练；想练新内容推荐「练下一节」，系统按难易交替挑选。")
+                            .font(.caption).foregroundStyle(.tertiary)
+                    }
                 }
             }
 
@@ -181,14 +184,14 @@ struct SummarySheet: View {
                 }
                 HStack(spacing: 12) {
                     if session.fullCourseMode {
-                        Button("再从头连练全课") {
+                        Button("再从头学一遍全课") {
                             dismiss()
-                            session.app.startFullCoursePractice(full: session.course)
+                            session.restartFullCourseFromBeginning()
                         }.buttonStyle(.borderedProminent).tint(Theme.violet)
                     }
-                    Button("再练一遍本节") {
+                    Button(session.fullCourseMode ? "重练最后一句" : "再练一遍本节") {
                         dismiss()
-                        session.P.reset(s: 0, step: 0)
+                        session.P.reset(s: session.fullCourseMode ? max(0, session.sentences.count - 1) : 0, step: 0)
                         session.summaryOpen = false
                         session.startStep()
                     }.buttonStyle(.bordered)

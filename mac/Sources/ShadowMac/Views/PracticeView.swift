@@ -114,34 +114,35 @@ struct PracticeView: View {
             }
             .frame(maxWidth: 320, alignment: .leading)
 
-            Text("第 \(String(format: "%02d", session.section.n)) 集")
-                .font(.system(size: 11, weight: .heavy))
-                .foregroundStyle(Theme.greenText)
-                .padding(.horizontal, 10).padding(.vertical, 4)
-                .background(Capsule().fill(Color(hex: 0xECFDF5)))
+            if session.fullCourseMode {
+                Text("完整全课 · 不分小节")
+                    .font(.system(size: 11, weight: .heavy))
+                    .foregroundStyle(Color.white)
+                    .padding(.horizontal, 10).padding(.vertical, 4)
+                    .background(Capsule().fill(Theme.violet))
+            } else {
+                Text("第 \(String(format: "%02d", session.section.n)) 集")
+                    .font(.system(size: 11, weight: .heavy))
+                    .foregroundStyle(Theme.greenText)
+                    .padding(.horizontal, 10).padding(.vertical, 4)
+                    .background(Capsule().fill(Color(hex: 0xECFDF5)))
+            }
 
             if session.fullCourseMode {
-                HStack(spacing: 6) {
-                    Text("全课连练 · \(session.fullCoursePositionText)")
-                        .font(.system(size: 11, weight: .heavy))
-                        .foregroundStyle(Color.white)
-                        .padding(.horizontal, 10).padding(.vertical, 4)
-                        .background(Capsule().fill(Theme.violet))
-                    Menu {
-                        Button("跳到下一小节（不标本节完成）") { session.advanceFullCourseManually() }
-                        Button("从头重新连练全课") { session.restartFullCourseFromBeginning() }
-                        Divider()
-                        Button("退出全课连练，改练单节") { session.exitFullCourseMode() }
-                    } label: {
-                        Image(systemName: "ellipsis.circle")
-                            .font(.system(size: 15, weight: .bold))
-                            .foregroundStyle(Theme.violet)
-                            .frame(width: 28, height: 28)
-                    }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
-                    .help("全课完整连练选项：跨节跳转、重练或退出连练")
+                Menu {
+                    Button("从头开始学习整课") { session.restartFullCourseFromBeginning() }
+                    Divider()
+                    Button("退出整课模式，按当前句回到对应小节") { session.exitFullCourseMode() }
+                } label: {
+                    Label("整课 \(session.P.s + 1)/\(session.sentences.count) 句", systemImage: "ellipsis.circle")
+                        .font(.system(size: 11.5, weight: .bold))
+                        .foregroundStyle(Theme.violet)
+                        .padding(.horizontal, 10).padding(.vertical, 5)
+                        .background(Capsule().fill(Theme.violet.opacity(0.1)))
                 }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .help("全课是一个完整学习单元：共 \(session.sentences.count) 句，时间轴覆盖完整视频；点击可重练或回到单节模式")
             }
 
             let isFav = app.courseLibrary.isFavorite(session.course.id)
@@ -159,6 +160,7 @@ struct PracticeView: View {
             .buttonStyle(.plain)
             .help(isFav ? "已收藏本课，点击取消收藏" : "收藏本课（收藏后首页优先展示）")
 
+            if !session.fullCourseMode {
             Button {
                 app.toggleStudyMark(vid: session.course.id, section: session.section.n)
             } label: {
@@ -174,6 +176,7 @@ struct PracticeView: View {
             .help(markedSec == session.section.n
                   ? "本节已被标记为「我现在在学」，点击取消标记"
                   : "把本课第 \(session.section.n) 节标记为「我现在在学」\(markedSec > 0 ? "（当前标记在第 \(markedSec) 节，点击改标到本节）" : "")")
+            }
 
             Spacer(minLength: 8)
 
@@ -526,15 +529,6 @@ struct PracticeView: View {
                     .buttonStyle(ToyButtonStyle(color: Theme.brandGreen, shadowColor: Theme.brandGreenDark,
                                                hPad: 14, vPad: 9, depth: 4, fontSize: 13))
                     .help("进入下一阶段：\(next.title)（当前：\(session.ls100Progress.lsStage.shortTitle)）")
-                } else if session.fullCourseMode {
-                    Button { session.advanceFullCourseManually() } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "forward.end.fill").font(.system(size: 13, weight: .bold))
-                            Text(session.nextFullCourseSection != nil ? "下一小节 ›" : "完成全课").font(.system(size: 12.5, weight: .heavy))
-                        }
-                    }
-                    .buttonStyle(ToyOutlineButtonStyle(textColor: Theme.violet, fontSize: 12.5))
-                    .help("100LS 全课连练：不必在本节凑满百遍才换节，点此直接进入下一小节继续连练")
                 }
             }
 

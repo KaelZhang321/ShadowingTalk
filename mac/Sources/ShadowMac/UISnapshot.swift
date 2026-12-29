@@ -769,49 +769,58 @@ enum UISnapshot {
             check("重新生成学习素材弹窗有可用的课程样本", false)
         }
 
-        // 全课完整连练（全部模式）集成断言：启动、手动跨节不乱标完成、句尾下一句跨节、最后一节弹整课总结
-        if let sampleCourse = app.courseCache.values.first(where: { FullCoursePlanner.playableSections(in: $0.sections).count >= 2 }) {
-            let playable = FullCoursePlanner.playableSections(in: sampleCourse.sections)
+        // 全课完整模式（整课合并为一个学习单元，不分小节）集成断言
+        if let sampleCourse = app.courseCache.values.first(where: { $0.sections.filter(\.hasSentences).count >= 2 }) {
+            let baseSections = sampleCourse.sections.filter(\.hasSentences)
+            let totalExpected = baseSections.flatMap(\.sentences).count
             let prevPractice = app.activePractice
             let prevSelection = app.selection
 
             app.startFullCoursePractice(full: sampleCourse)
             let s1 = app.activePractice
-            check("全课连练从第 1 个有字幕小节开启且开启自动连播",
-                  s1?.fullCourseMode == true && s1?.section.n == playable[0].n && s1?.autoAdvanceSentence == true)
+            check("整课完整模式合并全部字幕句为一个单元且时间轴为完整视频",
+                  s1?.fullCourseMode == true
+                  && s1?.section.n == FullCoursePlanner.fullCourseSectionN
+                  && s1?.sentences.count == totalExpected
+                  && s1?.section.startMs == 0
+                  && s1?.section.endMs ?? 0 >= sampleCourse.durationSec * 1000
+                  && s1?.autoAdvanceSentence == true)
 
-            let firstN = s1?.section.n ?? playable[0].n
-            let wasDoneBefore = app.progress.isDone(sampleCourse.id, firstN)
-            s1?.advanceFullCourseManually()
-            let s2 = app.activePractice
-            check("全课连练手动跳下一小节不强制标本节完成",
-                  s2 !== s1 && s2?.section.n == playable[1].n && s2?.fullCourseMode == true
-                  && app.progress.isDone(sampleCourse.id, firstN) == wasDoneBefore)
+            // 七步中途走完当前句第 6 步：自动推进到下一句，不换 session、不弹总结、不标整课完成
+            if let s1 {
+                s1.stopAll()
+                let direct = PracticeSession(app: app, full: sampleCourse, section: baseSections[0],
+                                             resumeS: 0, mode: .sevenStep, autoplayOnEnter: false, fullCourseMode: true)
+                app.activePractice = direct
+                direct.completeCurrentSectionFlow()
+                let nextS = direct.P.s
+                check("整课模式中途完成当前句自动进入下一句且不弹总结、不换会话",
+                      nextS == 1 && !direct.summaryOpen && app.activePractice === direct
+                      && !app.progress.isDone(sampleCourse.id, FullCoursePlanner.fullCourseSectionN))
+                direct.stopAll()
 
-            // 在第一节最后一句按「下一句」跨到第二节第 1 句
-            let crossS = PracticeSession(app: app, full: sampleCourse, section: playable[0],
-                                         resumeS: max(0, playable[0].sentences.count - 1),
-                                         mode: .freeListen, autoplayOnEnter: false, fullCourseMode: true)
-            crossS.nextSentence()
-            check("全课连练按「下一句」从节尾自动跨到下一节开头",
-                  app.activePractice?.section.n == playable[1].n && app.activePractice?.P.s == 0)
-            crossS.stopAll()
-            app.activePractice?.stopAll()
+                // 下一句/上一句直接在大列表中移动，不切换会话
+                direct.nextSentence()
+                check("整课模式按「下一句」在同一合并列表中前进且会话不变",
+                      app.activePractice === direct && direct.P.s == nextS + 1)
 
-            // 最后一节完成 → 弹出整课总结
-            let lastSec = playable[playable.count - 1]
-            app.startPractice(full: sampleCourse, section: lastSec, fullCourseMode: true)
-            app.activePractice?.completeCurrentSectionFlow()
-            check("全课连练最后一节完成后直接弹整课总结而不跳走",
-                  app.activePractice?.summaryOpen == true && app.activePractice?.nextSectionCandidate == nil
-                  && app.progress.isDone(sampleCourse.id, lastSec.n))
+                // 跳到最后一句完成 → 弹整课总结，且不污染真实小节完成状态
+                let realN1 = baseSections[0].n
+                let realDoneBefore = app.progress.isDone(sampleCourse.id, realN1)
+                direct.P.s = direct.sentences.count - 1
+                direct.completeCurrentSectionFlow()
+                check("整课模式只有学到全课最后一句才弹整课总结并标记整课完成",
+                      direct.summaryOpen && direct.nextSectionCandidate == nil
+                      && app.progress.isDone(sampleCourse.id, FullCoursePlanner.fullCourseSectionN)
+                      && app.progress.isDone(sampleCourse.id, realN1) == realDoneBefore)
+                direct.summaryOpen = false
+            }
 
-            app.activePractice?.summaryOpen = false
             app.activePractice?.stopAll()
             app.activePractice = prevPractice
             app.selection = prevSelection
         } else {
-            check("全课连练样本课程至少有 2 个有字幕小节", false)
+            check("整课完整模式样本课程至少有 2 个有字幕小节", false)
         }
 
         // 校验截图非空白、哈希互不相同，并且所有功能断言通过

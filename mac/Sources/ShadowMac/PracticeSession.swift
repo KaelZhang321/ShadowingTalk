@@ -141,7 +141,7 @@ final class PracticeSession: ObservableObject {
     @Published var lastScore: ShadowScore.Result?
     @Published var summaryOpen = false
     @Published var nextSectionCandidate: CourseSection?
-    /// 「完整开始 / 全部模式」：整课按目录顺序连续连练全部小节（学完一节自动衔接下一节）
+    /// 「完整开始 / 全课完整模式」：整门课合并为一个完整学习单元（不分小节），本节列表为全课全部字幕句、时间轴覆盖整条视频
     @Published var fullCourseMode: Bool = false
 
     // 区间泛听（针对 restSections 无句子正文的区间）
@@ -164,10 +164,13 @@ final class PracticeSession: ObservableObject {
          resumeStep: Int? = nil, autoplayOnEnter: Bool = true, fullCourseMode: Bool = false) {
         self.app = app
         self.course = full
-        self.section = section
+        let effectiveSection: CourseSection = fullCourseMode
+            ? (FullCoursePlanner.mergedSection(in: full.sections, courseDurationSec: full.durationSec) ?? section)
+            : section
+        self.section = effectiveSection
         self.autoplayOnEnter = autoplayOnEnter
-        self.mode = section.sentences.isEmpty ? .freeListen : mode
-        let initialS = min(max(0, resumeS), max(0, section.sentences.count - 1))
+        self.mode = effectiveSection.sentences.isEmpty ? .freeListen : mode
+        let initialS = min(max(0, resumeS), max(0, effectiveSection.sentences.count - 1))
         let initialStep = ModePolicy.validResumeStep(resumeStep ?? 0, quick: quick)
         var p = PracticeState(s: initialS, step: initialStep)
         if quick { p.resetQuick(s: initialS); p.step = initialStep; p.cc = Steps.CC[p.step] } else { p.reset(s: initialS, step: initialStep) }
@@ -304,7 +307,7 @@ final class PracticeSession: ObservableObject {
         player.releaseAll()
         urlPreview.stop()
         preview.stop()
-        app.saveLastSession(LastSession(vid: course.id, sec: section.n, s: P.s, step: P.step, quick: P.quick, isRest: section.sentences.isEmpty, restIndex: 0))
+        app.saveLastSession(LastSession(vid: course.id, sec: self.fullCourseMode ? FullCoursePlanner.fullCourseSectionN : section.n, s: P.s, step: P.step, quick: P.quick, isRest: section.sentences.isEmpty, restIndex: 0))
         app.saveStudyNow()
     }
 
@@ -680,96 +683,58 @@ final class PracticeSession: ObservableObject {
         if P.step >= 6 { completeCurrentSectionFlow() }
     }
 
-    /// 本节完成统一出口：单节模式弹本节总结；全课连练模式标记本节后自动衔接下一小节（最后一节弹整课完成总结）。
+    /// 练习流程完成出口：
+    /// - 单节模式：标记本节完成并弹本节总结；
+    /// - 全课完整模式（整课合并为一个大节）：中途句子走完当前七步流程自动进入下一句，只有学到全课最后一句才标记整课完成并弹整课总结。
     func completeCurrentSectionFlow() {
-        app.markSectionDone(course.id, section.n)
         if fullCourseMode {
-            if let next = FullCoursePlanner.nextSection(afterN: section.n, in: course.sections) {
-                nextSectionCandidate = next
-                lapLabel = "本节已完成 · 即将自动进入第 \(next.n) 节（\(FullCoursePlanner.positionText(currentN: next.n, in: course.sections))）"
-                schedule(afterMs: 900) { [weak self] in
-                    guard let self, self.fullCourseMode else { return }
-                    self.switchToFullCourseSection(next, announce: true)
-                }
+            if P.s < sentences.count - 1 {
+                let wasQuick = P.quick
+                let nextIdx = P.s + 1
+                P.reset(s: nextIdx, step: 0)
+                P.quick = wasQuick
+                ccOn = P.cc
+                saveProgressSnapshot()
+                lapLabel = "整课完整模式 · 自动进入全课第 \(P.s + 1)/\(sentences.count) 句"
+                startStep()
             } else {
+                app.markSectionDone(course.id, FullCoursePlanner.fullCourseSectionN)
                 nextSectionCandidate = nil
-                lapLabel = "🎉 整课全节练习完成 · 全部 \(FullCoursePlanner.playableSections(in: course.sections).count) 节已练完"
-                app.showToast("恭喜完成整课全部小节的连练！")
+                P.playing = false; P.paused = true
+                saveProgressSnapshot()
+                lapLabel = "🎉 整课完整学习完成 · 全课 \(sentences.count) 句已全部学完"
+                app.showToast("恭喜完成整课完整学习！")
                 summaryOpen = true
             }
-        } else {
-            nextSectionCandidate = app.findNextSectionInFull(course, afterN: section.n)
-            schedule(afterMs: 350) { [weak self] in
-                self?.summaryOpen = true
-            }
+            return
+        }
+        app.markSectionDone(course.id, section.n)
+        nextSectionCandidate = app.findNextSectionInFull(course, afterN: section.n)
+        schedule(afterMs: 350) { [weak self] in
+            self?.summaryOpen = true
         }
     }
 
-    /// 全课连练中切换到指定小节（新建真实小节会话，进度/100LS 数据都落在真实小节号上）
-    func switchToFullCourseSection(_ target: CourseSection, announce: Bool = false, resumeS: Int = 0) {
-        stopAll()
-        let nextMode = ModePolicy.targetSectionMode(targetIsEmpty: target.sentences.isEmpty, sessionMode: mode, globalTrack: app.learningTrack)
-        let newS = PracticeSession(app: app, full: course, section: target, resumeS: resumeS, quick: false,
-                                   mode: nextMode, fullCourseMode: true)
-        newS.autoAdvanceSentence = true
-        app.activePractice = newS
-        app.saveLastSession(LastSession(vid: course.id, sec: target.n, s: newS.P.s, step: newS.P.step,
-                                        quick: false, isRest: target.sentences.isEmpty, restIndex: 0))
-        if announce {
-            app.showToast("全课连练 · \(newS.fullCoursePositionText)（小节 P\(target.n)）")
-        }
-        newS.onEnter()
-    }
-
-    /// 全课连练中手动跳到下一小节（不强制把当前小节标记为已完成，便于跳过不想练的小节）
-    func advanceFullCourseManually() {
-        guard fullCourseMode else { return }
-        if let next = FullCoursePlanner.nextSection(afterN: section.n, in: course.sections) {
-            switchToFullCourseSection(next, announce: true)
-        } else {
-            nextSectionCandidate = nil
-            summaryOpen = true
-        }
-    }
-
-    /// 退出全课连练，恢复单节练习（保留当前所在小节与句子位置）
+    /// 退出全课完整模式：按当前句所属的真实小节切回单节会话（保留句子学习位置）
     func exitFullCourseMode() {
-        fullCourseMode = false
-        lapLabel = "已退出全课连练 · 当前为单节模式（第 \(section.n) 节）"
-        app.showToast("已退出全课连练，回到单节练习")
-    }
-
-    func restartFullCourseFromBeginning() {
-        if let first = FullCoursePlanner.playableSections(in: course.sections).first {
-            switchToFullCourseSection(first, announce: true)
+        guard fullCourseMode else { return }
+        let startMs = curSentence?.startMs ?? section.startMs
+        guard let realSec = FullCoursePlanner.containingSection(forStartMs: startMs, in: course.sections) else {
+            fullCourseMode = false
+            return
         }
+        let realIdx = realSec.sentences.firstIndex(where: { $0.startMs == startMs }) ?? 0
+        app.showToast("已退出全课完整模式，回到第 \(realSec.n) 节单节练习")
+        app.startPractice(full: course, section: realSec, resumeS: realIdx, resumeStep: P.step)
     }
 
-    var nextFullCourseSection: CourseSection? {
-        FullCoursePlanner.nextSection(afterN: section.n, in: course.sections)
-    }
-
-    var previousFullCourseSection: CourseSection? {
-        FullCoursePlanner.previousSection(beforeN: section.n, in: course.sections)
+    /// 从头开始学习整课（重新创建干净的整课合并会话）
+    func restartFullCourseFromBeginning() {
+        app.startFullCoursePractice(full: course)
     }
 
     var fullCoursePositionText: String {
-        FullCoursePlanner.positionText(currentN: section.n, in: course.sections)
-    }
-
-    /// 自由精听 / 100LS 英字幕精学的连续通读到达本节末尾时：全课连练自动跨到下一小节并继续播放
-    private func tryAdvanceContinuousAcrossSection() -> Bool {
-        guard fullCourseMode, autoAdvanceSentence, !abLoopOn else { return false }
-        guard mode == .freeListen || (mode == .ls100 && ls100Progress.lsStage == .enSubtitle) else { return false }
-        if let next = nextFullCourseSection {
-            switchToFullCourseSection(next, announce: true)
-        } else {
-            P.playing = false; P.paused = true
-            nextSectionCandidate = nil
-            lapLabel = "🎉 全课连续通读完成 · 全部 \(FullCoursePlanner.playableSections(in: course.sections).count) 节已播完"
-            app.showToast("恭喜听完全课所有句子！")
-        }
-        return true
+        "整课第 \(P.s + 1)/\(sentences.count) 句"
     }
 
     func handlePrimary() {
@@ -905,15 +870,11 @@ final class PracticeSession: ObservableObject {
         shadowPending = false; replayOnce = false
         preview.stop()
         let wasActiveBefore = player.isPlaying || P.playing
-        if fullCourseMode, FullCoursePlanner.nextSentenceShouldCrossSection(s: P.s, sentenceCount: sentences.count) {
-            if let next = nextFullCourseSection {
-                switchToFullCourseSection(next, announce: true)
-            } else {
-                P.s = max(0, sentences.count - 1)
-                P.playing = false; P.paused = true
-                lapLabel = "已到全课最后一句 · 全课连练终点"
-                app.showToast("已经是全课的最后一句了")
-            }
+        if fullCourseMode, P.s >= sentences.count - 1 {
+            player.stop()
+            P.playing = false; P.paused = true
+            lapLabel = "已到全课最后一句（共 \(sentences.count) 句）"
+            app.showToast("已经是全课的最后一句了")
             return
         }
         P.nextSentence(sentences.count)
@@ -936,12 +897,8 @@ final class PracticeSession: ObservableObject {
         shadowPending = false; replayOnce = false
         preview.stop()
         let wasActiveBefore = player.isPlaying || P.playing
-        if fullCourseMode, FullCoursePlanner.prevSentenceShouldCrossSection(s: P.s) {
-            if let prev = previousFullCourseSection {
-                switchToFullCourseSection(prev, announce: true, resumeS: max(0, prev.sentences.count - 1))
-            } else {
-                app.showToast("已经是全课的第一句了")
-            }
+        if fullCourseMode, P.s <= 0 {
+            app.showToast("已经是全课的第一句了")
             return
         }
         P.prevSentence(sentences.count)
@@ -1094,7 +1051,7 @@ final class PracticeSession: ObservableObject {
     }
 
     private func saveProgressSnapshot() {
-        app.saveLastSession(LastSession(vid: course.id, sec: section.n, s: P.s, step: P.step, quick: P.quick, isRest: section.sentences.isEmpty, restIndex: 0))
+        app.saveLastSession(LastSession(vid: course.id, sec: self.fullCourseMode ? FullCoursePlanner.fullCourseSectionN : section.n, s: P.s, step: P.step, quick: P.quick, isRest: section.sentences.isEmpty, restIndex: 0))
     }
 
     // MARK: - 跟读录音与评分
@@ -1380,7 +1337,7 @@ final class PracticeSession: ObservableObject {
         // 从区间泛听（freeListen）切回普通字幕小节时回到全局轨道，绝不把 freeListen 带进七步/100LS 页面
         let nextMode = ModePolicy.targetSectionMode(targetIsEmpty: target.sentences.isEmpty, sessionMode: mode, globalTrack: app.learningTrack)
         let newS = PracticeSession(app: app, full: course, section: target, resumeS: 0, quick: false, mode: nextMode,
-                                   fullCourseMode: fullCourseMode)
+                                   fullCourseMode: false)
         app.activePractice = newS
         app.saveLastSession(LastSession(vid: course.id, sec: target.n, s: 0, step: newS.P.step, quick: false, isRest: target.sentences.isEmpty, restIndex: 0))
         newS.onEnter()
@@ -1567,18 +1524,16 @@ extension PracticeSession {
                 self.P.s += 1
                 self.P.repeatCount = 0
                 self.saveProgressSnapshot()
-                self.lapLabel = self.fullCourseMode
-                    ? "全课连读 · \(self.fullCoursePositionText) 第 \(self.P.s + 1)/\(self.sentences.count) 句"
-                    : "连续播放 · 第 \(self.P.s + 1)/\(self.sentences.count) 句"
+                self.lapLabel = "连续播放 · 第 \(self.P.s + 1)/\(self.sentences.count) 句"
                 self.playFreeCurrent()
                 return
             }
-            if self.tryAdvanceContinuousAcrossSection() { return }
             self.P.playing = false; self.P.paused = true
             if self.mode == .ls100 {
                 self.lapLabel = "已播完第 \(self.P.s + 1) 句 · 空格重听，←/→ 切句，可点「AI 深解」"
             } else {
-                self.lapLabel = (self.autoAdvanceSentence && self.P.s + 1 >= self.sentences.count) ? "本节连续通读完成 · 空格重听" : "本句播放完成 · 空格重听"
+                let tail = self.fullCourseMode ? "整课连续通读完成" : "本节连续通读完成"
+                self.lapLabel = (self.autoAdvanceSentence && self.P.s + 1 >= self.sentences.count) ? "\(tail) · 空格重听" : "本句播放完成 · 空格重听"
             }
         }
         prefetchSentenceClip(at: P.s + 1)
@@ -2344,18 +2299,13 @@ extension PracticeSession {
                 if self.ls100Progress.isBlindTargetMet {
                     self.lsPhase = .done
                     self.app.markSectionDone(self.course.id, self.section.n)
-                    self.lapLabel = "🎉 已凑满 100 遍听说闭环（盲跟 \(self.ls100Progress.blindPassCount) 遍）· 本节完成"
-                    self.app.showToast("恭喜完成本节 100LS 百遍听说闭环！")
+                    self.lapLabel = self.fullCourseMode
+                        ? "🎉 整课已凑满 100 遍听说闭环（盲跟 \(self.ls100Progress.blindPassCount) 遍）· 整课完成"
+                        : "🎉 已凑满 100 遍听说闭环（盲跟 \(self.ls100Progress.blindPassCount) 遍）· 本节完成"
+                    self.app.showToast(self.fullCourseMode ? "恭喜完成整课 100LS 百遍听说闭环！" : "恭喜完成本节 100LS 百遍听说闭环！")
                     if self.fullCourseMode {
-                        if let next = self.nextFullCourseSection {
-                            self.schedule(afterMs: 1600) { [weak self] in
-                                guard let self, self.fullCourseMode, self.mode == .ls100 else { return }
-                                self.switchToFullCourseSection(next, announce: true)
-                            }
-                        } else {
-                            self.nextSectionCandidate = nil
-                            self.summaryOpen = true
-                        }
+                        self.nextSectionCandidate = nil
+                        self.summaryOpen = true
                     }
                 } else {
                     self.lsPhase = .idle

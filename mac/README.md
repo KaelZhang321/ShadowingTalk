@@ -9,7 +9,7 @@
 
 | 项目 | 说明 |
 |---|---|
-| 当前版本 | **1.8.1**（`CFBundleVersion = 18`），最新 Release [`mac-v1.8.1`](https://github.com/KaelZhang321/shadowing-tv/releases/tag/mac-v1.8.1) |
+| 当前版本 | **1.8.2**（`CFBundleVersion = 19`），最新 Release [`mac-v1.8.2`](https://github.com/KaelZhang321/shadowing-tv/releases/tag/mac-v1.8.2) |
 | 系统要求 | **Apple Silicon（arm64）+ macOS 13.0 及以上**（不支持 Intel） |
 | 应用包 / Bundle ID | `ShadowingTalk.app`（可执行文件 `ShadowingTalk`）/ `com.fubao.shadow.mac`（保持不变） |
 | 默认数据来源 | **本机独立引擎**（仅监听 `127.0.0.1`，内嵌 Python 3.12 + yt-dlp + deno + 预置语料，无需另装 Python / ffmpeg / Node） |
@@ -18,10 +18,10 @@
 
 ## 下载与安装
 
-- **DMG（推荐）**：[ShadowingTalk-v1.8.1-macOS-arm64.dmg](https://github.com/KaelZhang321/shadowing-tv/releases/download/mac-v1.8.1/ShadowingTalk-v1.8.1-macOS-arm64.dmg)（70,979,562 B）
-  - SHA-256：`0cc61a191c02384ab70d03f5d731a1ebc2942649dba78af6fed025a7319bde73`
-- **ZIP**：[ShadowingTalk-v1.8.1-macOS-arm64.zip](https://github.com/KaelZhang321/shadowing-tv/releases/download/mac-v1.8.1/ShadowingTalk-v1.8.1-macOS-arm64.zip)（65,974,477 B）
-  - SHA-256：`a42ca4242aa2681fb57ce8cf4855b6e878846325699cf1bd7414b5f8f71e1ca5`
+- **DMG（推荐）**：[ShadowingTalk-v1.8.2-macOS-arm64.dmg](https://github.com/KaelZhang321/shadowing-tv/releases/download/mac-v1.8.2/ShadowingTalk-v1.8.2-macOS-arm64.dmg)（70,972,636 B）
+  - SHA-256：`72ced1fbc878c1290150d311f8e5e28e404217dd0d44f3a2750666e7136c4e37`
+- **ZIP**：[ShadowingTalk-v1.8.2-macOS-arm64.zip](https://github.com/KaelZhang321/shadowing-tv/releases/download/mac-v1.8.2/ShadowingTalk-v1.8.2-macOS-arm64.zip)（65,977,259 B）
+  - SHA-256：`bca9caab804a3b47d4e0322ed10242b5179a35dd3a60d9435ed47d108c306afc`
 
 打开 DMG 后把 `ShadowingTalk.app` 拖入 `Applications`（镜像内已带快捷方式）。所有历史版本永久保留在 [GitHub Releases](https://github.com/KaelZhang321/shadowing-tv/releases)（`mac-v1.0.0`～`mac-v1.8.0` 等，不覆盖不删除）。
 
@@ -40,14 +40,14 @@ xattr -dr com.apple.quarantine /Applications/ShadowingTalk.app
 - **课程管理**：收藏 ★、手动标记「正在学」小节、自动记录最近学习；首页与语料册按「在学 → 收藏 → 其他」优先排序，支持小节搜索、筛选与「我的学习书架」。
 - **原视频舞台**：上方原视频（H.264 MP4 本机缓存、静音跟随音频主时钟、画面就绪才起播）+ 可调高度马赛克遮罩（遮挡硬字幕）+ 字幕小卡与底部全量控制区。
 - **自定义链接导入**：在 App 内粘贴 YouTube / 哔哩哔哩链接即可导入学习；YouTube 自动对齐 CC/ASR 字幕，B 站等无字幕视频走本机 faster-whisper / macOS 语音识别生成字幕；封面与音频落盘，导入后永久离线可学。
-- **完整开始 · 全课连练（v1.8.1）**：课程详情页新增紫色「完整开始（全课）」按钮（右键可从未完成小节继续），从第 1 句连续练到最后一句：学完一节自动衔接下一节，不弹本节结束框；按 →「下一句」到节尾也自动跨到下一小节。练习页顶栏显示「全课连练 k/N」徽章，可跨节跳转、从头重练或一键退出连练。
+- **完整开始 · 全课完整模式（v1.8.2）**：课程详情页紫色「完整开始（全课）」把整门课**合并成一个完整学习单元**（不再分小节）：一条覆盖完整视频的时间轴（00:00 到片尾）、一份合并全课所有字幕句的完整列表、一个独立学习进度。中途走完当前句自动接下一句，学到全课最后一句才弹整课总结；退出整课模式时按当前句自动回到对应小节。
 - **学习后智能预取（v1.8.0）**：开始学某门课后，后台自动缓存本课音频到 Mac、服务端预下载音频并补齐中文，并按学习列表顺序预取后续课程的音频与字幕。课程详情页「学习素材与智能预取」卡片可查看进度与开关。
 - **重新生成学习素材（v1.8.0）**：课程目录页可将英文字幕按**内置算法 / 本地 Whisper 模型 / 大模型语义断句**（本地 Ollama 或远端大模型）重新处理，并生成中文字幕与 **AI 精讲学习卡**。成果可**缓存到本地**（Mac 缓存立即生效）或**缓存到服务器**（持久化覆盖库，重启保留、电视端同步受益），也可推送到另一台远端服务器。临时填写的 Key 仅用于当次任务，不写日志、不改全局配置。
 - **词汇与复习闭环**：点词查词卡（词根/例句/TTS）、生词本、短语闪卡间隔复习、十级 XP 成长徽章与同句录音历史，支持生词/短语/精讲导出 CSV/TSV。
 
 ## 界面预览
 
-以下截图由 v1.8.1 签名包真实窗口渲染抓取，全部 **38 张**见 [`docs/screenshots-v1.8/`](docs/screenshots-v1.8/)。
+以下截图由 v1.8.2 签名包真实窗口渲染抓取，全部 **38 张**见 [`docs/screenshots-v1.8/`](docs/screenshots-v1.8/)。
 
 <table>
 <tr>
@@ -64,10 +64,10 @@ xattr -dr com.apple.quarantine /Applications/ShadowingTalk.app
 </tr>
 </table>
 
-## v1.8.1 更新与验证
+## v1.8.2 更新与验证
 
-- **完整开始模式（全部模式）**：课程详情页原「当前模式」右侧新增紫色「完整开始（全课）」按钮，一键开启全课全部小节连续连练（七步 / 100LS / 自由精听通用），七步学完当前节自动进入下一节，100LS 在第 5 阶段达标或点「下一小节」后自动衔接；自由精听连续通读可不间断播完全课。学习进度、100LS 记录仍记到真实小节上，不乱数据。
-- **验证结论**：`swift test` **87/87 PASS**（新增 6 项全课连练规划器单测），Python 单测 19/19 OK；包内二进制 `--selfcheck` PASS、`--mode-audit` 60/60 PASS、`--ui-snapshot` 38 屏全 PASS 且新增 4 项全课连练 GUI 集成断言全 PASS；实装 `/Applications` 验证 `progress.json` 哈希前后不变。日志见 `docs/test-artifacts/*v1.8.1*`。v1.8.0 的智能预取、重新生成学习素材与 0.8s 碎段根治全部保留。
+- **全课完整模式（一个整体，不分小节）**：按你的要求重做「完整开始」——不再按小节切换会话，而是把整门课合成**唯一一个学习单元**：一条从 `00:00` 到视频片尾的完整时间轴、一份按时间排序合并全课所有句子的完整字幕列表、一个独立单元进度（编号 `-1`，不会污染任何小节的完成标记）。上一句/下一句、七步跟读、100LS、自由精听都在这一个整体里进行，只有学到全课最后一句才出整课总结；首页「继续练习」也可恢复到整课上次位置。
+- **验证结论**：`swift test` **86/86 PASS**（5 项整课合并规划器与进度计数单测），selfcheck PASS、mode-audit 60/60 PASS、ui-snapshot 38 屏 + 4 项整课完整模式真实会话断言全 PASS；实装 `/Applications` 验证 `progress.json` 哈希前后不变。日志见 `docs/test-artifacts/*v1.8.2*`。
 
 ## 版本简史
 
@@ -75,6 +75,7 @@ xattr -dr com.apple.quarantine /Applications/ShadowingTalk.app
 
 | 版本 | Release | 核心变化 |
 |---|---|---|
+| 1.8.2 | [`mac-v1.8.2`](https://github.com/KaelZhang321/shadowing-tv/releases/tag/mac-v1.8.2) | 「完整开始」改为真正不分小节的整课完整模式：合并为一条完整时间轴、一份完整字幕、一个学习单元（取代 1.8.1 的分节切换方案） |
 | 1.8.1 | [`mac-v1.8.1`](https://github.com/KaelZhang321/shadowing-tv/releases/tag/mac-v1.8.1) | 课程详情页「完整开始（全课）」模式：全部小节按顺序完整连练、自动衔接下一节 |
 | 1.8.0 | [`mac-v1.8.0`](https://github.com/KaelZhang321/shadowing-tv/releases/tag/mac-v1.8.0) | 学习后智能预取、重新生成学习素材（本地/远端模型、本地/服务器缓存）、0.8s 假分段根治 |
 | 1.7.0 | `mac-v1.7.0` | 更名 ShadowingTalk、新绿鹦鹉图标与包名，数据目录与偏好无缝继承 |
@@ -111,7 +112,7 @@ mac/
 │                             #   CoursePrefetchManager / AudioEngine / SentenceClipBuilder / VideoStageView /
 │                             #   MaterialAPIModels / Views/（含 CourseDetailView、CoursePrefetchCardView、
 │                             #   RegenerateMaterialView 等）/ SelfCheck / ModeAudit / UISnapshot
-├── Tests/ShadowCoreTests/    # 87 项 XCTest 单元测试
+├── Tests/ShadowCoreTests/    # 86 项 XCTest 单元测试
 ├── tools/                    # build_app.sh / prepare_local_engine.sh / stage_local_engine.py / package_artifacts.py
 └── Package.swift
 ```

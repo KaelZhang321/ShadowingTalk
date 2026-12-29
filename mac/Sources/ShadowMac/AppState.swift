@@ -706,31 +706,44 @@ final class AppState: ObservableObject {
         activePractice = s
         detailCourse = full
         selection = .practice
-        saveLastSession(LastSession(vid: full.id, sec: section.n, s: s.P.s, step: s.P.step, quick: s.P.quick, isRest: section.sentences.isEmpty, restIndex: 0))
+        saveLastSession(LastSession(vid: full.id, sec: s.section.n, s: s.P.s, step: s.P.step, quick: s.P.quick, isRest: s.section.sentences.isEmpty, restIndex: 0))
         s.onEnter()
         prefetch.onStudyStarted(full)
     }
 
-    /// 「完整开始（全课）」：从第 1 个有字幕小节开始，按目录顺序连续练完所有小节；startFromUnfinished 时从首个未完成小节继续。
+    /// 「完整开始（全课）」：整门课合并为一个完整学习单元（不分小节、一条完整视频时间轴、一份完整字幕列表）。
+    /// startFromUnfinished 为 true 时从首个未完成真实小节的首句（在整课大列表中的位置）继续。
     func startFullCoursePractice(full: Video, startFromUnfinished: Bool = false) {
-        let playable = FullCoursePlanner.playableSections(in: full.sections)
-        guard !playable.isEmpty else {
-            showToast("本课暂无带逐句字幕的小节，无法开启全课连练")
+        guard let merged = FullCoursePlanner.mergedSection(in: full.sections, courseDurationSec: full.durationSec) else {
+            showToast("本课暂无带逐句字幕的内容，无法开启全课完整模式")
             return
         }
-        let target: CourseSection
-        if startFromUnfinished, let firstUndone = playable.first(where: { !progress.isDone(full.id, $0.n) }) {
-            target = firstUndone
-        } else {
-            target = playable[0]
+        var resumeS = 0
+        if startFromUnfinished {
+            resumeS = FullCoursePlanner.resumeIndexForFirstUnfinished(in: full.sections, mergedSentences: merged.sentences) {
+                self.progress.isDone(full.id, $0)
+            }
         }
-        startPractice(full: full, section: target, fullCourseMode: true)
-        showToast("已开启全课完整连练（全部 \(playable.count) 节）· 当前模式：\(learningTrack.title)")
+        startPractice(full: full, section: merged, resumeS: resumeS, fullCourseMode: true)
+        showToast("已开启全课完整模式：不分小节 · 完整音频与全课 \(merged.sentences.count) 句 · 当前路线「\(learningTrack.title)」")
     }
 
     func resumeLast() async {
         let last = progress.last
         guard !last.vid.isEmpty else { showToast("还没有学习记录，先挑一门课程开始吧"); return }
+        if last.sec == FullCoursePlanner.fullCourseSectionN {
+            // 上次学习的是「全课完整模式」：直接恢复整课合并单元与上次句子位置
+            var full = detailCourse?.id == last.vid ? detailCourse : nil
+            if full == nil, let lite = catalog.first(where: { $0.id == last.vid }) {
+                await openCourse(lite, origin: .home)
+                full = detailCourse
+            }
+            if full == nil { full = try? await APIClient.shared.video(baseURL, last.vid) }
+            if let full {
+                startPractice(full: full, section: full.sections.first!, resumeS: last.s, quick: last.quick, resumeStep: last.step, fullCourseMode: true)
+                return
+            }
+        }
         if let lite = catalog.first(where: { $0.id == last.vid }) {
             await openCourse(lite, origin: .home)
             if let full = detailCourse,

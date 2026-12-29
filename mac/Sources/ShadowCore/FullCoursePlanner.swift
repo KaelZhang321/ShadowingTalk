@@ -1,53 +1,74 @@
 import Foundation
 
-/// 「完整开始 / 全部模式」整课连练纯逻辑规划器：
-/// 严格按课程目录原数组顺序依次衔接全部有字幕小节（不因已完成或难易交替而跳节），
-/// 与单节模式下 `findNextSectionInFull` 的「难易交替 + 跳过已完成」规则区分开。
+/// 「完整开始 / 全课完整模式」纯逻辑规划器：
+/// 整门课不分小节，合并为一个完整学习单元：一条覆盖完整视频的时间轴、一份合并后的完整字幕句子列表、
+/// 一个独立的虚拟小节编号（-1），绝不与任何真实小节的进度/100LS 记录混淆。
 public enum FullCoursePlanner {
 
-    /// 可纳入全课连练的小节：有逐句字幕的非空小节，保持课程目录原始顺序。
-    public static func playableSections(in sections: [CourseSection]) -> [CourseSection] {
-        sections.filter { $0.hasSentences }
+    /// 整课虚拟单元编号（存入 `done` / `LastSession.sec` 作为「整课完整模式」标识，不对应任何真实小节）。
+    public static let fullCourseSectionN = -1
+
+    /// 把课程全部有字幕小节合并成唯一一个完整学习大节：
+    /// - 句子 = 全部真实小节的句子按发声时间 `startMs` 升序合并（原字幕字段逐字保留，不改写文本/时间）；
+    /// - 时间范围 = `0` 到完整视频总时长（`courseDurationSec * 1000`，若字幕末尾更长则取字幕末尾），保证时间轴是整条完整视频；
+    /// - `n = -1`，`sentenceCount` 为合并后总句数。
+    public static func mergedSection(in sections: [CourseSection], courseDurationSec: Int = 0) -> CourseSection? {
+        let baseSections = sections.filter { $0.hasSentences }
+        let all = baseSections.flatMap(\.sentences)
+        guard !all.isEmpty else { return nil }
+        let merged = all.sorted { lhs, rhs in
+            lhs.startMs != rhs.startMs ? lhs.startMs < rhs.startMs : lhs.endMs < rhs.endMs
+        }
+        let lastSentEnd = merged.map(\.endMs).max() ?? 0
+        let secEnd = baseSections.map(\.endMs).max() ?? 0
+        let endMs = max(0, max(courseDurationSec * 1000, max(secEnd, lastSentEnd)))
+        let first = baseSections[0]
+        let wpmValues = baseSections.map(\.wpm).filter { $0 > 0 }
+        let avgWpm = wpmValues.isEmpty ? 0 : wpmValues.reduce(0, +) / wpmValues.count
+        let changes = Array(Set(baseSections.flatMap(\.changes))).sorted()
+        return CourseSection(
+            id: "full_course_\(fullCourseSectionN)",
+            n: fullCourseSectionN,
+            startMs: 0,
+            endMs: max(1000, endMs),
+            startLabel: formatClock(0),
+            endLabel: formatClock(max(1000, endMs)),
+            durationSec: Double(max(1000, endMs)) / 1000.0,
+            sentenceCount: merged.count,
+            wpm: avgWpm > 0 ? avgWpm : first.wpm,
+            level: first.level,
+            levelBasis: first.levelBasis,
+            difficulty: first.difficulty,
+            changes: changes,
+            sentences: merged
+        )
     }
 
-    /// 当前小节之后的下一小节（严格按目录顺序，不跳过已完成小节）。
-    public static func nextSection(afterN currentN: Int, in sections: [CourseSection]) -> CourseSection? {
-        let list = playableSections(in: sections)
-        guard let idx = list.firstIndex(where: { $0.n == currentN }), idx + 1 < list.count else { return nil }
-        return list[idx + 1]
+    /// 「从未完成小节继续」：首个未完成真实小节第一句在合并句子列表中的下标（找不到回退 0）。
+    public static func resumeIndexForFirstUnfinished(in sections: [CourseSection],
+                                                     mergedSentences: [Sentence],
+                                                     isDone: (Int) -> Bool) -> Int {
+        for sec in sections where sec.hasSentences && !isDone(sec.n) {
+            if let target = sec.sentences.first(where: { s in s.startMs >= 0 }) {
+                // 用 startMs/endMs 精确定位到合并列表
+                if let idx = mergedSentences.firstIndex(where: { $0.startMs == target.startMs && $0.endMs == target.endMs }) {
+                    return idx
+                }
+            }
+        }
+        return 0
     }
 
-    /// 当前小节之前的上一小节。
-    public static func previousSection(beforeN currentN: Int, in sections: [CourseSection]) -> CourseSection? {
-        let list = playableSections(in: sections)
-        guard let idx = list.firstIndex(where: { $0.n == currentN }), idx > 0 else { return nil }
-        return list[idx - 1]
+    /// 在真实小节列表中查找包含指定起始时刻句子的真实小节（用于退出整课模式时回到对应单节）。
+    public static func containingSection(forStartMs startMs: Int, in sections: [CourseSection]) -> CourseSection? {
+        for sec in sections where sec.hasSentences {
+            if sec.sentences.contains(where: { $0.startMs == startMs }) { return sec }
+        }
+        return sections.first(where: { $0.hasSentences && $0.startMs <= startMs && startMs <= $0.endMs })
     }
 
-    /// 当前小节在全部可连练小节中的 1 起始序号与总节数（找不到时序号取 0）。
-    public static func position(currentN: Int, in sections: [CourseSection]) -> (index: Int, total: Int) {
-        let list = playableSections(in: sections)
-        guard let idx = list.firstIndex(where: { $0.n == currentN }) else { return (0, list.count) }
-        return (idx + 1, list.count)
-    }
-
-    public static func positionText(currentN: Int, in sections: [CourseSection]) -> String {
-        let p = position(currentN: currentN, in: sections)
-        guard p.index > 0 else { return "全课共 \(p.total) 节" }
-        return "全课第 \(p.index)/\(p.total) 节"
-    }
-
-    public static func isLastSection(currentN: Int, in sections: [CourseSection]) -> Bool {
-        nextSection(afterN: currentN, in: sections) == nil
-    }
-
-    /// 全课连练中按「下一句」是否应跨到下一小节（当前已是本节最后一句或本节为空）。
-    public static func nextSentenceShouldCrossSection(s: Int, sentenceCount: Int) -> Bool {
-        sentenceCount <= 0 || s >= sentenceCount - 1
-    }
-
-    /// 全课连练中按「上一句」是否应跨回上一小节最后一句（当前已是本节第一句）。
-    public static func prevSentenceShouldCrossSection(s: Int) -> Bool {
-        s <= 0
+    public static func formatClock(_ ms: Int) -> String {
+        let totalSec = max(0, ms / 1000)
+        return String(format: "%02d:%02d", totalSec / 60, totalSec % 60)
     }
 }

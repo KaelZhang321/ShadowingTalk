@@ -262,9 +262,9 @@ struct CourseDetailView: View {
                         }
                         .toyPrimary(Theme.violet, shadow: Color(hex: 0x553A99), fontSize: 14)
                         .disabled(!course.audioPlayable && !nextSentencePracticeAllowed(course))
-                        .help("完整开始模式（全部模式）：从第 1 节连续练完全部 \(course.sections.count) 节，学完一节自动进入下一节，不中途停在「本节结束」")
+                        .help("完整开始（全部模式）：整门课不分小节，合并成一条完整音频进度与一份完整字幕列表（共 \(totalSents) 句），从第 1 句连续学到全课最后一句")
                         .contextMenu {
-                            Button("从未完成小节继续连练") { app.startFullCoursePractice(full: course, startFromUnfinished: true) }
+                            Button("从首个未完成位置继续（整课模式）") { app.startFullCoursePractice(full: course, startFromUnfinished: true) }
                         }
                         if !course.audioPlayable {
                             Button("换一门可播放课程") {
@@ -279,8 +279,11 @@ struct CourseDetailView: View {
                             .font(.caption.weight(.semibold)).foregroundStyle(Theme.textSecondary)
                         Text("·")
                             .font(.caption).foregroundStyle(Theme.textSecondary)
-                        Text("紫色按钮「完整开始（全课）」= 全部小节连续连练（右键可从未完成小节继续）")
+                        Text("紫色「完整开始」= 不分小节 · 一个完整视频 · 一份完整字幕（共 \(totalSents) 句）")
                             .font(.caption).foregroundStyle(Theme.violet)
+                        if app.progress.isDone(course.id, FullCoursePlanner.fullCourseSectionN) {
+                            BrandBadge(text: "整课已学完", color: Theme.brandGreen)
+                        }
                     }
                 }
                 Spacer(minLength: 10)

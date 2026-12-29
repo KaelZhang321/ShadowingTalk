@@ -232,8 +232,9 @@ public struct ProgressStore: Codable {
     }
 
     public func isDone(_ vid: String, _ sec: Int) -> Bool { (done[vid] ?? []).contains(sec) }
-    public func doneCount(_ vid: String) -> Int { (done[vid] ?? []).count }
-    public var totalDoneSections: Int { done.values.reduce(0) { $0 + $1.count } }
+    /// 只统计真实小节序号（过滤整课完整模式的虚拟编号 -1，避免虚增已完成小节数）。
+    public func doneCount(_ vid: String) -> Int { (done[vid] ?? []).filter { $0 > 0 }.count }
+    public var totalDoneSections: Int { done.values.reduce(0) { $0 + $1.filter { $0 > 0 }.count } }
 
     public mutating func addFocus(seconds: Int, todayDays: Int = Dates.today()) {
         guard seconds > 0 else { return }
