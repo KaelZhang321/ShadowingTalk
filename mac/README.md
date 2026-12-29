@@ -9,7 +9,7 @@
 
 | 项目 | 说明 |
 |---|---|
-| 当前版本 | **2.2.1**（`CFBundleVersion = 24`），最新 Release [`mac-v2.2.1`](https://github.com/KaelZhang321/shadowing-tv/releases/tag/mac-v2.2.1) |
+| 当前版本 | **2.2.1**（`CFBundleVersion = 24`），最新 Release [`mac-v2.2.1`](https://github.com/KaelZhang321/ShadowingTalk/releases/tag/mac-v2.2.1) |
 | 系统要求 | **Apple Silicon（arm64）+ macOS 13.0 及以上**（不支持 Intel） |
 | 应用包 / Bundle ID | `ShadowingTalk.app`（可执行文件 `ShadowingTalk`）/ `com.fubao.shadow.mac`（保持不变） |
 | 默认数据来源 | **本机独立引擎**（仅监听 `127.0.0.1`，内嵌 Python 3.12 + yt-dlp + deno + 预置语料，无需另装 Python / ffmpeg / Node） |
@@ -18,12 +18,12 @@
 
 ## 下载与安装
 
-- **DMG（推荐）**：[ShadowingTalk-v2.2.1-macOS-arm64.dmg](https://github.com/KaelZhang321/shadowing-tv/releases/download/mac-v2.2.1/ShadowingTalk-v2.2.1-macOS-arm64.dmg)（72,340,984 B）
+- **DMG（推荐）**：[ShadowingTalk-v2.2.1-macOS-arm64.dmg](https://github.com/KaelZhang321/ShadowingTalk/releases/download/mac-v2.2.1/ShadowingTalk-v2.2.1-macOS-arm64.dmg)（72,340,984 B）
   - SHA-256：`2e2e98dd55ad46f34ab68603d90397b4cb6bfe0b1421f87e7de66f59e0e7e421`
-- **ZIP**：[ShadowingTalk-v2.2.1-macOS-arm64.zip](https://github.com/KaelZhang321/shadowing-tv/releases/download/mac-v2.2.1/ShadowingTalk-v2.2.1-macOS-arm64.zip)（67,144,710 B）
+- **ZIP**：[ShadowingTalk-v2.2.1-macOS-arm64.zip](https://github.com/KaelZhang321/ShadowingTalk/releases/download/mac-v2.2.1/ShadowingTalk-v2.2.1-macOS-arm64.zip)（67,144,710 B）
   - SHA-256：`374585d43be5cffa1a438dc7a23b68566dc03b36ae3bec7eb3664699b2fd2093`
 
-打开 DMG 后把 `ShadowingTalk.app` 拖入 `Applications`（镜像内已带快捷方式）。所有历史版本永久保留在 [GitHub Releases](https://github.com/KaelZhang321/shadowing-tv/releases)（`mac-v1.0.0`～`mac-v2.0.0` 等，不覆盖不删除）。
+打开 DMG 后把 `ShadowingTalk.app` 拖入 `Applications`（镜像内已带快捷方式）。所有历史版本永久保留在 [GitHub Releases](https://github.com/KaelZhang321/ShadowingTalk/releases)（`mac-v1.0.0`～`mac-v2.0.0` 等，不覆盖不删除）。
 
 **首次打开**：本包为 ad-hoc 签名、未做 Apple 公证，如提示「无法验证开发者」，请右键 App →「打开」，或执行：
 ```bash
@@ -126,13 +126,13 @@ xattr -dr com.apple.quarantine /Applications/ShadowingTalk.app
 
 | 版本 | Release | 核心变化 |
 |---|---|---|
-| 2.2.1 | [`mac-v2.2.1`](https://github.com/KaelZhang321/shadowing-tv/releases/tag/mac-v2.2.1) | 修复首页「添加链接」点击无弹窗；嵌套导入状态实时驱动界面，新增停留首页的真实 sheet 回归断言 |
-| 2.2.0 | [`mac-v2.2.0`](https://github.com/KaelZhang321/shadowing-tv/releases/tag/mac-v2.2.0) | 字幕多词框选与单词/短语精准分流、悬浮小窗与主窗互斥、词下释义与整体英汉对应升级、macOS 内置 SQLite 统一存储与旧数据安全迁移 |
-| 2.1.0 | [`mac-v2.1.0`](https://github.com/KaelZhang321/shadowing-tv/releases/tag/mac-v2.1.0) | 迁移整合 snapper 词典：macOS 系统词典结构化义项、Google/DeepL 在线翻译、AI 结合真实词典分析、词根词缀与同根关联词、DeepL Key 钥匙串 |
-| 2.0.0 | [`mac-v2.0.0`](https://github.com/KaelZhang321/shadowing-tv/releases/tag/mac-v2.0.0) | FSRS-6 跨端统一复习、一键跟读姿势、思维导图与大纲、多格式材料转课、全库搜句与生词高亮、悬浮迷你播放器、Prompt 自定义、战报卡与留白练习导出 |
-| 1.8.2 | [`mac-v1.8.2`](https://github.com/KaelZhang321/shadowing-tv/releases/tag/mac-v1.8.2) | 「完整开始」改为真正不分小节的整课完整模式：合并为一条完整时间轴、一份完整字幕、一个学习单元（取代 1.8.1 的分节切换方案） |
-| 1.8.1 | [`mac-v1.8.1`](https://github.com/KaelZhang321/shadowing-tv/releases/tag/mac-v1.8.1) | 课程详情页「完整开始（全课）」模式：全部小节按顺序完整连练、自动衔接下一节 |
-| 1.8.0 | [`mac-v1.8.0`](https://github.com/KaelZhang321/shadowing-tv/releases/tag/mac-v1.8.0) | 学习后智能预取、重新生成学习素材（本地/远端模型、本地/服务器缓存）、0.8s 假分段根治 |
+| 2.2.1 | [`mac-v2.2.1`](https://github.com/KaelZhang321/ShadowingTalk/releases/tag/mac-v2.2.1) | 修复首页「添加链接」点击无弹窗；嵌套导入状态实时驱动界面，新增停留首页的真实 sheet 回归断言 |
+| 2.2.0 | [`mac-v2.2.0`](https://github.com/KaelZhang321/ShadowingTalk/releases/tag/mac-v2.2.0) | 字幕多词框选与单词/短语精准分流、悬浮小窗与主窗互斥、词下释义与整体英汉对应升级、macOS 内置 SQLite 统一存储与旧数据安全迁移 |
+| 2.1.0 | [`mac-v2.1.0`](https://github.com/KaelZhang321/ShadowingTalk/releases/tag/mac-v2.1.0) | 迁移整合 snapper 词典：macOS 系统词典结构化义项、Google/DeepL 在线翻译、AI 结合真实词典分析、词根词缀与同根关联词、DeepL Key 钥匙串 |
+| 2.0.0 | [`mac-v2.0.0`](https://github.com/KaelZhang321/ShadowingTalk/releases/tag/mac-v2.0.0) | FSRS-6 跨端统一复习、一键跟读姿势、思维导图与大纲、多格式材料转课、全库搜句与生词高亮、悬浮迷你播放器、Prompt 自定义、战报卡与留白练习导出 |
+| 1.8.2 | [`mac-v1.8.2`](https://github.com/KaelZhang321/ShadowingTalk/releases/tag/mac-v1.8.2) | 「完整开始」改为真正不分小节的整课完整模式：合并为一条完整时间轴、一份完整字幕、一个学习单元（取代 1.8.1 的分节切换方案） |
+| 1.8.1 | [`mac-v1.8.1`](https://github.com/KaelZhang321/ShadowingTalk/releases/tag/mac-v1.8.1) | 课程详情页「完整开始（全课）」模式：全部小节按顺序完整连练、自动衔接下一节 |
+| 1.8.0 | [`mac-v1.8.0`](https://github.com/KaelZhang321/ShadowingTalk/releases/tag/mac-v1.8.0) | 学习后智能预取、重新生成学习素材（本地/远端模型、本地/服务器缓存）、0.8s 假分段根治 |
 | 1.7.0 | `mac-v1.7.0` | 更名 ShadowingTalk、新绿鹦鹉图标与包名，数据目录与偏好无缝继承 |
 | 1.6.7 | `mac-v1.6.7` | 课程收藏、「正在学」章节标记、最近学习标识与首页三档优先排序 |
 | 1.6.6 | `mac-v1.6.6` | 31 门长课补全全文逐句字幕（消除前 3 节预览截断）、详情目录重做与中文缓存回填 |
