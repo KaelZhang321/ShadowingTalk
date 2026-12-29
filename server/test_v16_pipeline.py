@@ -207,5 +207,52 @@ class ZhTranslateTests(unittest.TestCase):
             zh_translate.translate_batch = orig_batch
 
 
+class FullCorpusSectionsTests(unittest.TestCase):
+    def test_apply_cached_zh_fills_only_empty_and_is_idempotent(self):
+        with tempfile.TemporaryDirectory() as td:
+            cache = {'hello world': '你好世界', 'second sentence': '第二句译文'}
+            with open(os.path.join(td, 'zh_cache.json'), 'w', encoding='utf-8') as f:
+                json.dump(cache, f, ensure_ascii=False)
+            zh_translate.CACHE = {'data': None, 'path': ''}
+            v = {'id': 'zh_fill_test', 'sections': [{'sentences': [
+                {'text': 'Hello  world', 'zh': ''},
+                {'text': 'Second sentence.', 'zh': '已有译文'},
+            ]}]}
+            # 'Second sentence.' 与缓存键不完全一致，保持已有译文；先精确匹配再验证幂等
+            cache['second sentence.'] = '缓存不应覆盖'
+            with open(os.path.join(td, 'zh_cache.json'), 'w', encoding='utf-8') as f:
+                json.dump(cache, f, ensure_ascii=False)
+            zh_translate.CACHE = {'data': None, 'path': ''}
+            filled = zh_translate.apply_cached_zh(v, td)
+            self.assertEqual(filled, 1)
+            sents = v['sections'][0]['sentences']
+            self.assertEqual(sents[0]['zh'], '你好世界')
+            self.assertEqual(sents[1]['zh'], '已有译文')
+            prog = zh_translate.course_zh_progress(v)
+            self.assertEqual((prog['done'], prog['total']), (2, 2))
+            self.assertEqual(zh_translate.apply_cached_zh(v, td), 0)
+
+    def test_bundled_corpus_has_no_fake_preview_sections(self):
+        corpus_p = os.path.join(REPO, 'data', 'youtube_corpus.json')
+        with open(corpus_p, 'r', encoding='utf-8') as f:
+            data = json.load(f)
+        videos = data['videos']
+        self.assertTrue(videos)
+        total_rest = sum(len(v.get('restSections') or []) for v in videos)
+        self.assertEqual(total_rest, 0, '预置语料不应再把带字幕小节剥离到 restSections')
+        expanded = [v for v in videos if v.get('fullSectionsExpanded')]
+        self.assertEqual(len(expanded), 31)
+        for v in expanded:
+            self.assertGreaterEqual(len(v['sections']), 4)
+            for sec in v['sections']:
+                self.assertTrue(sec['sentences'])
+                self.assertEqual(sec['sentenceCount'], len(sec['sentences']))
+                for s in sec['sentences']:
+                    self.assertTrue(s['text'])
+                    self.assertTrue(s['words'])
+        ted = [v for v in videos if v['id'] == '8KkKuTCFvzI'][0]
+        self.assertGreaterEqual(ted['totalSentences'], 110)
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

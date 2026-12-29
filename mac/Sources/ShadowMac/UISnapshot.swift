@@ -676,6 +676,29 @@ enum UISnapshot {
         } else {
             check("100LS / 深解测试会话课程存在", false)
         }
+
+        // 第 37 屏：长课全文逐句精听目录页实拍（原被截断为前3节+19无字幕区间的 TED 课，现全部小节带词级字幕）
+        app.activePractice?.stopAll()
+        app.activePractice = nil
+        let longLite = app.catalog.first(where: { $0.id == "8KkKuTCFvzI" })
+            ?? app.catalog.first(where: { $0.audioPlayable && $0.sections.count >= 3 })
+        if let longLite, let longFull = try? await APIClient.shared.video(app.baseURL, longLite.id, useDiskCache: false) {
+            app.setLearningTrack(.ls100)
+            app.courseCache[longFull.id] = longFull
+            app.detailCourse = longFull
+            app.detailLoading = false
+            app.detailError = nil
+            app.detailOrigin = .shelf
+            app.selection = .shelf
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            check("长课全部小节统一带逐句词级字幕且无伪无字幕区间（restSections=0）",
+                  longFull.id != "8KkKuTCFvzI" || (longFull.sections.count >= 15 &&
+                  CourseDirectory.isFullTextSubtitled(longFull.sections) && longFull.restSections.isEmpty),
+                  "id=\(longFull.id) 节=\(longFull.sections.count) 句=\(CourseDirectory.sentenceCount(longFull.sections)) rest=\(longFull.restSections.count)")
+            capture("37_course_detail_full", app: app)
+        } else {
+            check("第37屏长课加载成功", false)
+        }
         app.setLearningTrack(.sevenStep)
 
         // 校验截图非空白、哈希互不相同，并且所有功能断言通过

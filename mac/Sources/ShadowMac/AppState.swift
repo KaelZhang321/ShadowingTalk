@@ -512,13 +512,18 @@ final class AppState: ObservableObject {
         return health != nil
     }
 
-    func fetchFullVideo(_ lite: Video) async throws -> Video {
-        if let cached = courseCache[lite.id], cached.sections.contains(where: { !$0.sentences.isEmpty }) || !lite.audioPlayable {
+    func fetchFullVideo(_ lite: Video, forceRefresh: Bool = false) async throws -> Video {
+        if !forceRefresh, let cached = courseCache[lite.id], cached.sections.contains(where: { !$0.sentences.isEmpty }) || !lite.audioPlayable {
             return cached
         }
-        let v = try await APIClient.shared.video(baseURL, lite.id)
-        courseCache[v.id] = v
-        return v
+        do {
+            let v = try await APIClient.shared.video(baseURL, lite.id)
+            courseCache[v.id] = v
+            return v
+        } catch {
+            if let cached = courseCache[lite.id], !cached.sections.isEmpty { return cached }
+            throw error
+        }
     }
 
     func videoById(_ id: String) async -> Video? {
@@ -535,11 +540,12 @@ final class AppState: ObservableObject {
 
     func openCourse(_ lite: Video, origin: SidebarItem = .shelf) async {
         detailOrigin = origin
-        detailLoading = true
+        // 已有同课内容时静默刷新，不再整页闪 loading；且强制拉最新字幕/中文（不命中旧内存缓存）
+        detailLoading = (detailCourse?.id != lite.id)
         detailError = nil
         if selection != .shelf { selection = .shelf }
         do {
-            let v = try await fetchFullVideo(lite)
+            let v = try await fetchFullVideo(lite, forceRefresh: true)
             // 合并 lite 的 audioPlayable/audioSource 与全文的小节
             detailCourse = v
         } catch {

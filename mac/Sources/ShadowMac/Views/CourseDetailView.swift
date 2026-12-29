@@ -7,6 +7,11 @@ struct CourseDetailView: View {
     @State private var captionRepairText = ""
     @State private var zhGenerating = false
     @State private var zhStatusText = ""
+    @State private var zhProgressModel = ""
+    @State private var searchText = ""
+    @State private var filterMode = 0 // 0 全部 / 1 未练 / 2 已完成
+
+    private let gridCols = [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -31,7 +36,7 @@ struct CourseDetailView: View {
                     ProgressView()
                     Text("正在拉取课程逐句时间轴与字幕…").foregroundStyle(.secondary)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if let err = app.detailError {
+            } else if let err = app.detailError, app.detailCourse == nil {
                 EmptyStateView(icon: "exclamationmark.triangle", title: "课程加载失败", subtitle: err,
                                primaryTitle: "重试", primaryAction: {
                                    if let c = app.catalog.first(where: { $0.id == app.progress.last.vid }) {
@@ -45,140 +50,380 @@ struct CourseDetailView: View {
         }
     }
 
-    @ViewBuilder private func content(_ course: Video) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                // 课程信息头
-                HStack(alignment: .top, spacing: 20) {
-                    AsyncThumb(urlString: course.thumbnail, baseURL: app.baseURL)
-                        .frame(width: 260)
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(course.title).font(.title.weight(.bold))
-                        Text("\(course.channel) · \(course.level) · \(course.wpm) wpm · 时长 \(course.duration) · 约 \(course.totalSentences) 句")
-                            .font(.callout).foregroundStyle(.secondary)
-                        HStack(spacing: 8) {
-                            BrandBadge(text: course.level, color: Theme.levelColor(course.level))
-                            BrandBadge(text: course.topic.isEmpty ? "英语" : course.topic, color: Theme.violet)
-                            if course.audioPlayable {
-                                BrandBadge(text: course.audioSource == "bilibili" ? "哔哩哔哩音频源 · 可直接播放" : "音频源可播放", color: Theme.teal)
-                            } else {
-                                BrandBadge(text: "当前服务器无该课音频源", color: Theme.red)
-                            }
-                        }
-                        HStack(spacing: 10) {
-                            if let first = course.sections.first {
-                                Button {
-                                    app.startPractice(full: course, section: first)
-                                } label: {
-                                    Label(course.audioPlayable
-                                          ? (app.learningTrack == .sevenStep ? "开始七步跟读" : "开始 100LS 练习")
-                                          : "字幕学习（音频受限）",
-                                          systemImage: app.learningTrack == .sevenStep ? "list.number" : "repeat.1.circle")
-                                }
-                                .toyPrimary(fontSize: 14)
-                                .help("当前全站模式为「\(app.learningTrack.fullTitle)」，如需更换请回首页右上角切换")
-                            }
-                            if !course.audioPlayable {
-                                Button("换一门可播放课程") {
-                                    if let rec = app.recommendedPlayable(excludeId: course.id) {
-                                        Task { await app.openCourse(rec, origin: .shelf) }
-                                    }
-                                }.buttonStyle(.bordered).controlSize(.large)
-                            }
-                        }.padding(.top, 4)
-                    }
-                    Spacer()
-                }
+    // MARK: - 统计计算
 
-                if course.isCustomImport {
-                    SurfaceCard(padding: 14) {
-                        VStack(alignment: .leading, spacing: 10) {
-                            HStack(spacing: 8) {
-                                Image(systemName: "captions.bubble.fill").foregroundStyle(Theme.brandGreen)
-                                Text("字幕与切句状态").font(.headline)
-                                BrandBadge(text: course.captionVersion >= 2 ? "已词级对齐 v\(course.captionVersion)" : (course.captionsKind.isEmpty ? "字幕源待确认" : course.captionsKind),
-                                           color: course.captionVersion >= 2 ? Theme.brandGreen : Theme.amber)
+    private func totalSentenceCount(_ course: Video) -> Int {
+        let s = CourseDirectory.sentenceCount(course.sections)
+        return s > 0 ? s : course.totalSentences
+    }
+
+    private func zhReadyCount(_ course: Video) -> Int {
+        CourseDirectory.zhReadyCount(course.sections)
+    }
+
+    private func doneSectionCount(_ course: Video) -> Int {
+        course.sections.filter { app.progress.isDone(course.id, $0.n) }.count
+    }
+
+    private func nextSection(_ course: Video) -> CourseSection? {
+        course.sections.first { !app.progress.isDone(course.id, $0.n) } ?? course.sections.first
+    }
+
+    private func filteredSections(_ course: Video) -> [CourseSection] {
+        CourseDirectory.filterSections(course.sections, query: searchText, filterRaw: filterMode) {
+            app.progress.isDone(course.id, $0)
+        }
+    }
+
+    @ViewBuilder private func content(_ course: Video) -> some View {
+        let totalSents = totalSentenceCount(course)
+        let zhReady = zhReadyCount(course)
+        let doneSec = doneSectionCount(course)
+        let next = nextSection(course)
+        let shown = filteredSections(course)
+
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                heroCard(course, totalSents: totalSents, zhReady: zhReady, doneSec: doneSec, next: next)
+                captionCoverageCard(course, totalSents: totalSents, zhReady: zhReady)
+                directoryToolbar(course, shownCount: shown.count)
+
+                if course.sections.isEmpty {
+                    SurfaceCard(padding: 24) {
+                        VStack(spacing: 10) {
+                            Image(systemName: "text.badge.xmark").font(.system(size: 32)).foregroundStyle(Theme.textSecondary)
+                            Text("本课暂未装配逐句字幕小节").font(.headline)
+                            if !course.restSections.isEmpty {
+                                Text("可在下方「区间泛听工具」直接循环播放音频区间，或尝试重新获取字幕。")
+                                    .font(.callout).foregroundStyle(.secondary)
                             }
-                            Text("字幕优先使用 YouTube 人工 CC（含词级时间轴）并与口播局部对齐；无官方字幕时用本机 faster-whisper 识别，句尾硬夹到下一句起音前，避免多带下一句单词。")
-                                .font(.callout).foregroundStyle(.secondary)
-                            if !captionRepairText.isEmpty {
-                                Label(captionRepairText, systemImage: repairingCaptions ? "arrow.triangle.2.circlepath" : "info.circle")
-                                    .font(.caption).foregroundStyle(Theme.brandGreenDark)
-                            }
-                            if !zhStatusText.isEmpty {
-                                Label(zhStatusText, systemImage: "character.bubble.zh")
-                                    .font(.caption).foregroundStyle(Theme.primaryBlueDark)
-                            }
-                            HStack(spacing: 12) {
-                                Button {
-                                    startRepairCaptions(course)
-                                } label: {
-                                    Label(repairingCaptions ? "正在重校字幕…" : "重新获取并重校字幕", systemImage: "arrow.clockwise")
-                                }
-                                .buttonStyle(.bordered).disabled(repairingCaptions)
-                                Button {
-                                    startZhTranslation(course)
-                                } label: {
-                                    Label(zhGenerating ? "正在生成中文字幕…" : "生成 / 补全中文字幕", systemImage: "globe")
-                                }
-                                .buttonStyle(.bordered).disabled(zhGenerating)
-                                Text("100LS 第2遍会自动生成中文字幕").font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
+                        }.frame(maxWidth: .infinity)
+                    }
+                } else if shown.isEmpty {
+                    SurfaceCard(padding: 26) {
+                        VStack(spacing: 10) {
+                            Image(systemName: "magnifyingglass").font(.system(size: 28)).foregroundStyle(Theme.textSecondary)
+                            Text("没有符合当前筛选条件的小节").font(.headline)
+                            Button("清除搜索与筛选") {
+                                searchText = ""
+                                filterMode = 0
+                            }.buttonStyle(.bordered)
+                        }.frame(maxWidth: .infinity)
                     }
                 } else {
-                    SurfaceCard(padding: 14) {
-                        Text("本课共 \(course.sections.count) 个带逐句字幕与词级时间轴的小节（按「\(app.learningTrack.fullTitle)」模式学习），另有 \(course.restSections.count) 个原声区间工具（可用于循环泛听磨耳朵）。")
-                            .font(.callout).foregroundStyle(.secondary)
+                    LazyVGrid(columns: gridCols, spacing: 14) {
+                        ForEach(shown, id: \.id) { sec in
+                            sectionCard(course, sec)
+                        }
                     }
                 }
 
-                // 精编跟读小节
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("\(app.learningTrack.fullTitle) · 逐句字幕小节（\(course.sections.count) 节）").font(.title3.weight(.semibold))
-                    ForEach(Array(course.sections.enumerated()), id: \.element.id) { idx, sec in
-                        previewRow(course, sec, idx)
-                    }
-                }
-
-                // 区间泛听小节
+                // 仅当数据源真的存在「无句子正文」的纯音频区间时才显示为泛听工具（历史预置截断已消除）
                 if !course.restSections.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("原声区间循环泛听（\(course.restSections.count) 节 · 无逐句字幕区间）").font(.title3.weight(.semibold))
-                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 10) {
+                        HStack(spacing: 8) {
+                            Text("区间泛听工具（无逐句字幕正文）").font(.title3.weight(.semibold))
+                            BrandBadge(text: "\(course.restSections.count) 个音频区间", color: Theme.textSecondary)
+                        }
+                        Text("以下区间仅作原声循环磨耳朵工具，点「区间循环」按自由精听打开整段区间；上方小节均可正常逐句精学。")
+                            .font(.caption).foregroundStyle(.secondary)
+                        LazyVGrid(columns: gridCols, spacing: 10) {
                             ForEach(Array(course.restSections.enumerated()), id: \.offset) { _, sec in
                                 restRow(course, sec)
                             }
                         }
                     }
+                    .padding(.top, 6)
                 }
             }
             .padding(.horizontal, 24).padding(.bottom, 30)
         }
     }
 
-    private func previewRow(_ course: Video, _ sec: CourseSection, _ idx: Int) -> some View {
+    // MARK: - 顶部课程信息卡
+
+    private func heroCard(_ course: Video, totalSents: Int, zhReady: Int, doneSec: Int, next: CourseSection?) -> some View {
+        SurfaceCard(padding: 18) {
+            HStack(alignment: .top, spacing: 20) {
+                AsyncThumb(urlString: course.thumbnail, corner: 12, baseURL: app.baseURL)
+                    .frame(width: 256)
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(course.title).font(.system(size: 23, weight: .heavy)).foregroundStyle(Theme.heading)
+                        .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                    Text("\(course.channel) · \(course.level) · \(course.wpm) wpm · 时长 \(course.duration)")
+                        .font(.callout).foregroundStyle(Theme.textSecondary)
+                    HStack(spacing: 8) {
+                        BrandBadge(text: course.level, color: Theme.levelColor(course.level))
+                        BrandBadge(text: course.topic.isEmpty ? "英语" : course.topic, color: Theme.violet)
+                        if !course.captionsKind.isEmpty {
+                            BrandBadge(text: course.captionsKind, color: Theme.primaryBlue)
+                        }
+                        if course.audioPlayable {
+                            BrandBadge(text: course.audioSource == "bilibili" ? "B站音源 · 可播" : "音频源可播", color: Theme.brandGreen)
+                        } else {
+                            BrandBadge(text: "当前服务器无该课音频源", color: Theme.red)
+                        }
+                    }
+
+                    // 全文进度条
+                    HStack(spacing: 12) {
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Theme.softGray)
+                            Capsule().fill(Theme.brandGreen)
+                                .frame(width: doneSec <= 0 ? 0 : max(6, 200 * Double(doneSec) / Double(max(1, course.sections.count))))
+                        }
+                        .frame(width: 200, height: 6)
+                        Text("已练 \(doneSec)/\(course.sections.count) 节")
+                            .font(.caption.weight(.semibold)).foregroundStyle(Theme.textPrimary)
+                        Text("共 \(totalSents) 句 · 中文已就绪 \(zhReady) 句")
+                            .font(.caption).foregroundStyle(Theme.textSecondary)
+                    }
+
+                    HStack(spacing: 12) {
+                        if let first = course.sections.first {
+                            Button {
+                                app.startPractice(full: course, section: next ?? first)
+                            } label: {
+                                Label(primaryHeroTitle(course, next: next), systemImage: "play.fill")
+                            }
+                            .toyPrimary(fontSize: 14)
+                            .disabled(!course.audioPlayable && !nextSentencePracticeAllowed(course))
+                            .help("按当前学习路线「\(app.learningTrack.fullTitle)」进入 \(next.map { "第 \($0.n) 节" } ?? "练习")")
+
+                            Button {
+                                app.startPractice(full: course, section: first)
+                            } label: {
+                                Label("从第 1 节开始", systemImage: "backward.end.fill")
+                            }
+                            .toyOutline(fontSize: 13)
+                        }
+                        if !course.audioPlayable {
+                            Button("换一门可播放课程") {
+                                if let rec = app.recommendedPlayable(excludeId: course.id) {
+                                    Task { await app.openCourse(rec, origin: .shelf) }
+                                }
+                            }.buttonStyle(.bordered).controlSize(.large)
+                        }
+                        Text("当前模式：\(app.learningTrack.fullTitle)")
+                            .font(.caption).foregroundStyle(Theme.textSecondary)
+                    }.padding(.top, 2)
+                }
+                Spacer(minLength: 0)
+            }
+        }
+    }
+
+    private func nextSentencePracticeAllowed(_ course: Video) -> Bool {
+        course.sections.contains { !$0.sentences.isEmpty }
+    }
+
+    private func primaryHeroTitle(_ course: Video, next: CourseSection?) -> String {
+        guard let next else { return app.learningTrack == .sevenStep ? "开始七步跟读" : "开始 100LS 练习" }
+        let doneAll = doneSectionCount(course) == course.sections.count && !course.sections.isEmpty
+        if doneAll { return "全部练完 · 再练第 1 节" }
+        if next.n == 1 && doneSectionCount(course) == 0 {
+            return app.learningTrack == .sevenStep ? "开始第 1 节七步跟读" : "开始第 1 节 100LS"
+        }
+        return "继续第 \(next.n) 节（\(next.startLabel) 起）"
+    }
+
+    // MARK: - 字幕覆盖说明与中文字幕工具
+
+    private func captionCoverageCard(_ course: Video, totalSents: Int, zhReady: Int) -> some View {
+        SurfaceCard(padding: 14) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .center, spacing: 12) {
+                    ZStack {
+                        Circle().fill(Theme.greenTint).frame(width: 36, height: 36)
+                        Image(systemName: "checkmark.seal.fill").font(.system(size: 18)).foregroundStyle(Theme.brandGreen)
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("全文 \(course.sections.count) 节均有逐句英文字幕与词级时间轴（共 \(totalSents) 句）")
+                            .font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.heading)
+                        Text(course.restSections.isEmpty
+                             ? "所有小节统一支持点句即播、查词、连读标注与「\(app.learningTrack.fullTitle)」练习，不再区分预览小节与无字幕区间。"
+                             : "上方小节均有完整逐句字幕；底部另有少量纯音频区间泛听工具。")
+                            .font(.caption).foregroundStyle(Theme.textSecondary)
+                    }
+                    Spacer()
+                    Button {
+                        startZhTranslation(course)
+                    } label: {
+                        Label(zhGenerating ? "正在生成中文字幕…" : (zhReady >= totalSents && totalSents > 0 ? "中文字幕已全课就绪" : "生成 / 补全全课中文字幕"),
+                              systemImage: zhReady >= totalSents && totalSents > 0 ? "character.bubble.fill" : "globe")
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(zhGenerating)
+                }
+                if course.isCustomImport {
+                    Divider().opacity(0.5)
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 8) {
+                            BrandBadge(text: course.captionVersion >= 2 ? "已词级对齐 v\(course.captionVersion)" : (course.captionsKind.isEmpty ? "字幕源待确认" : course.captionsKind),
+                                       color: course.captionVersion >= 2 ? Theme.brandGreen : Theme.amber)
+                            Text("自定义导入课：优先 YouTube 人工 CC 词级对齐；无官方字幕时用本机 faster-whisper 识别。")
+                                .font(.caption).foregroundStyle(.secondary)
+                            Spacer()
+                            Button {
+                                startRepairCaptions(course)
+                            } label: {
+                                Label(repairingCaptions ? "正在重校字幕…" : "重新获取并重校字幕", systemImage: "arrow.clockwise")
+                            }
+                            .buttonStyle(.bordered).disabled(repairingCaptions)
+                        }
+                    }
+                }
+                if !captionRepairText.isEmpty {
+                    Label(captionRepairText, systemImage: repairingCaptions ? "arrow.triangle.2.circlepath" : "info.circle")
+                        .font(.caption).foregroundStyle(Theme.brandGreenDark)
+                }
+                if !zhStatusText.isEmpty {
+                    HStack(spacing: 10) {
+                        Label(zhStatusText, systemImage: "character.bubble.zh")
+                            .font(.caption).foregroundStyle(Theme.primaryBlueDark)
+                        if !zhProgressModel.isEmpty {
+                            Text("模型：\(zhProgressModel)").font(.caption2).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - 目录筛选与搜索工具栏
+
+    private func filterPill(_ tag: Int, _ title: String, _ count: Int) -> some View {
+        let active = filterMode == tag
+        return Button {
+            filterMode = tag
+        } label: {
+            HStack(spacing: 5) {
+                Text(title).font(.system(size: 12.5, weight: .bold))
+                Text("\(count)")
+                    .font(.system(size: 10.5, weight: .heavy))
+                    .padding(.horizontal, 5).padding(.vertical, 1)
+                    .background(Capsule().fill(active ? Color.white.opacity(0.22) : Theme.softGray))
+            }
+            .foregroundStyle(active ? Color.white : Theme.textPrimary)
+            .padding(.horizontal, 12).padding(.vertical, 7)
+            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(active ? Theme.brandGreen : Theme.surface2))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func directoryToolbar(_ course: Video, shownCount: Int) -> some View {
+        let notDone = course.sections.filter { !app.progress.isDone(course.id, $0.n) }.count
+        let done = course.sections.count - notDone
+        return SurfaceCard(padding: 14) {
+            VStack(alignment: .leading, spacing: 11) {
+                HStack(spacing: 10) {
+                    Text("逐句精听目录").font(.title3.weight(.heavy)).foregroundStyle(Theme.heading)
+                    BrandBadge(text: shownCount == course.sections.count ? "共 \(course.sections.count) 节" : "显示 \(shownCount)/\(course.sections.count) 节",
+                               color: Theme.primaryBlue)
+                    Spacer()
+                    HStack(spacing: 6) {
+                        filterPill(0, "全部", course.sections.count)
+                        filterPill(1, "未练", notDone)
+                        filterPill(2, "已练", done)
+                    }
+                }
+                HStack(spacing: 10) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass").font(.system(size: 13)).foregroundStyle(Theme.textSecondary)
+                        TextField("搜索节号（如 12）、时间点（如 2:06）或英文/中文句子…", text: $searchText)
+                            .textFieldStyle(.plain).font(.system(size: 13))
+                        if !searchText.isEmpty {
+                            Button { searchText = "" } label: {
+                                Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.textSecondary)
+                            }.buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 11).padding(.vertical, 8)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.surface2))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.stroke))
+                    if filterMode != 0 || !searchText.isEmpty {
+                        Button("重置筛选") {
+                            searchText = ""
+                            filterMode = 0
+                        }.buttonStyle(.borderless).font(.caption.weight(.semibold)).foregroundStyle(Theme.primaryBlueDark)
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - 统一的小节卡片（前 3 节与后续所有节完全同一结构）
+
+    private func sectionCard(_ course: Video, _ sec: CourseSection) -> some View {
         let done = app.progress.isDone(course.id, sec.n)
         let sents = sec.sentences
-        return SurfaceCard(padding: 14) {
-            HStack(spacing: 14) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 9).fill(Theme.orange.opacity(0.14)).frame(width: 42, height: 42)
-                    Text("P\(idx + 1)").font(.headline).foregroundStyle(Theme.orange)
-                }
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 8) {
-                        Text("第 \(sec.n) 节 · \(sec.startLabel)–\(sec.endLabel)").font(.body.weight(.semibold))
-                        BrandBadge(text: "\(sents.count) 句 · \(sec.wpm) wpm", color: Theme.teal)
-                        if !sec.difficulty.isEmpty { BrandBadge(text: sec.difficulty, color: .secondary) }
-                        if done { Label("已完成", systemImage: "checkmark.circle.fill").font(.caption).foregroundStyle(Theme.teal) }
+        let ls = app.loadLS100Progress(vid: course.id, sec: sec.n)
+        let lsStarted = ls.stage > 0 || ls.blindPassCount > 0 || !ls.drillBySentence.isEmpty
+        let first = sents.first
+        let firstZh = first?.zh.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let secLevel = sec.level.isEmpty ? course.level : sec.level
+        let diffColor: Color = sec.difficulty == "难" ? Theme.orangeAccent : (sec.difficulty == "易" ? Theme.brandGreen : Theme.primaryBlue)
+
+        return SurfaceCard(padding: 14, radius: 16) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 11) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(done ? Theme.brandGreen : Theme.orange.opacity(0.14))
+                            .frame(width: 40, height: 40)
+                        Text("P\(sec.n)").font(.system(size: 14, weight: .heavy))
+                            .foregroundStyle(done ? Color.white : Theme.orangeDeep)
                     }
-                    Text(sents.first?.text ?? "点击开始跟读").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("第 \(sec.n) 节 · \(sec.startLabel)–\(sec.endLabel)")
+                            .font(.system(size: 14.5, weight: .bold)).foregroundStyle(Theme.heading)
+                        Text("\(sents.count) 句 · \(sec.wpm) wpm · \(Int(sec.durationSec.rounded()))s")
+                            .font(.caption).foregroundStyle(Theme.textSecondary)
+                    }
+                    Spacer(minLength: 4)
+                    if done {
+                        Label("已完成", systemImage: "checkmark.circle.fill")
+                            .font(.caption.weight(.bold)).foregroundStyle(Theme.brandGreen)
+                    } else if app.learningTrack == .ls100 && lsStarted {
+                        BrandBadge(text: ls.lsStage == .blindHundred ? "累计 \(ls.overallHundredCount)/100" : ls.lsStage.shortTitle,
+                                   color: Theme.primaryBlue)
+                    } else if !sec.difficulty.isEmpty {
+                        BrandBadge(text: "\(sec.difficulty) · \(secLevel)", color: diffColor)
+                    }
                 }
-                Spacer()
-                Button(app.learningTrack == .sevenStep ? (done ? "再练一遍" : "七步跟读") : "练本节") {
-                    app.startPractice(full: course, section: sec)
-                }.buttonStyle(.borderedProminent).tint(done ? Theme.teal : Theme.brandGreen)
+
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(first?.text ?? "点击开始练习本节")
+                        .font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textPrimary)
+                        .lineLimit(2).multilineTextAlignment(.leading)
+                    Text(firstZh.isEmpty ? "点「练本节」逐句精听；进练习页可切中文字幕" : firstZh)
+                        .font(.system(size: 12)).foregroundStyle(firstZh.isEmpty ? Theme.textSecondary : Theme.brandGreenDark)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 10).padding(.vertical, 9)
+                .frame(maxWidth: .infinity, minHeight: 60, alignment: .topLeading)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.surface2))
+
+                HStack(spacing: 10) {
+                    if app.learningTrack == .ls100 {
+                        Text(lsStarted ? "100LS 累计约 \(ls.overallHundredCount)/100 遍" : "100LS 五阶段：盲听→中文→英文→循环→百遍")
+                            .font(.system(size: 10.5)).foregroundStyle(Theme.textSecondary).lineLimit(1)
+                    } else {
+                        Text("\(sents.filter { !$0.changes.isEmpty }.count) 句含连读/音变提示")
+                            .font(.system(size: 10.5)).foregroundStyle(Theme.textSecondary).lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                    Button("区间循环") { startSectionInterval(course, sec) }
+                        .buttonStyle(.bordered).controlSize(.regular)
+                        .help("以自由精听打开本节（保留全部句子字幕），配合区间循环工具磨耳朵")
+                    Button {
+                        app.startPractice(full: course, section: sec)
+                    } label: {
+                        Text(done ? "再练一遍" : (app.learningTrack == .sevenStep ? "七步跟读" : "练本节"))
+                    }
+                    .buttonStyle(.borderedProminent).tint(done ? Theme.primaryBlue : Theme.brandGreen)
+                    .controlSize(.regular)
+                }
             }
         }
     }
@@ -191,15 +436,20 @@ struct CourseDetailView: View {
                     Text("第 \(sec.n) 节 · \(sec.startLabel)–\(sec.endLabel)").font(.callout.weight(.medium))
                     if done { Image(systemName: "checkmark.circle.fill").font(.caption).foregroundStyle(Theme.teal) }
                 }
-                Text("\(sec.durationSec > 0 ? String(format: "%.0f", sec.durationSec) : "—")s · \(sec.wpm) wpm · \(sec.difficulty) · 区间泛听")
+                Text("\(sec.durationSec > 0 ? String(format: "%.0f", sec.durationSec) : "—")s · \(sec.wpm) wpm · 区间泛听")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
-            Button("区间精听") { startSegmentOnly(course, sec) }.buttonStyle(.bordered)
+            Button("区间循环") { startSegmentOnly(course, sec) }.buttonStyle(.bordered)
         }
         .padding(12)
         .background(RoundedRectangle(cornerRadius: 11).fill(Theme.surface))
         .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(Theme.stroke))
+    }
+
+    private func startSectionInterval(_ course: Video, _ sec: CourseSection) {
+        // 保留本节全部句子字幕进入自由精听，用户既可看字幕点句播放，也能用区间循环工具
+        app.startPractice(full: course, section: sec, mode: .freeListen)
     }
 
     private func startRepairCaptions(_ course: Video) {
@@ -226,6 +476,7 @@ struct CourseDetailView: View {
                 }
                 if done {
                     await app.refreshHealthAndCatalog()
+                    app.courseCache.removeValue(forKey: course.id)
                     await app.openCourse(course, origin: app.detailOrigin)
                 }
             } catch {
@@ -237,19 +488,25 @@ struct CourseDetailView: View {
 
     private func startZhTranslation(_ course: Video) {
         zhGenerating = true
-        zhStatusText = "正在调用本机模型离线翻译中文字幕…"
+        zhStatusText = "正在调用本机模型离线翻译全课中文字幕（优先翻译当前未练小节）…"
         Task {
             do {
-                var p = try await APIClient.shared.translateZh(app.baseURL, videoId: course.id)
-                zhStatusText = "中文字幕：\(p.done)/\(max(1, p.total))"
+                let pri = nextSection(course)?.sentences.map { $0.text } ?? []
+                var p = try await APIClient.shared.translateZh(app.baseURL, videoId: course.id, priorityTexts: pri)
+                zhProgressModel = p.model
+                zhStatusText = "全课中文字幕生成中：\(p.done)/\(max(1, p.total)) 句"
                 while p.running {
-                    try? await Task.sleep(nanoseconds: 3_000_000_000)
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
                     if let q = try? await APIClient.shared.fetchZhProgress(app.baseURL, videoId: course.id) {
                         p = q
-                        zhStatusText = q.error.isEmpty ? "中文字幕：\(q.done)/\(max(1, q.total))" : "翻译提示：\(q.error)"
+                        zhProgressModel = q.model.isEmpty ? zhProgressModel : q.model
+                        zhStatusText = q.error.isEmpty ? "全课中文字幕生成中：\(q.done)/\(q.total) 句" : "翻译提示：\(q.error)"
                     } else { break }
                 }
-                zhStatusText = "中文字幕已更新（\(p.done)/\(max(1, p.total)) 句），进入 100LS 第2遍即可查看。"
+                zhStatusText = p.error.isEmpty
+                    ? "全课中文字幕已更新（\(p.done)/\(p.total) 句），100LS 第2遍与字幕切换可直接查看。"
+                    : "中文字幕部分完成（\(p.done)/\(p.total) 句）：\(p.error)"
+                app.courseCache.removeValue(forKey: course.id)
                 await app.openCourse(course, origin: app.detailOrigin)
             } catch {
                 zhStatusText = "中文字幕生成失败（请确认 Ollama 已安装运行及翻译模型）：\(error.localizedDescription)"
@@ -262,13 +519,8 @@ struct CourseDetailView: View {
         let fullSec = CourseSection(id: sec.id, n: sec.n, startMs: sec.startMs, endMs: sec.endMs,
                               startLabel: sec.startLabel, endLabel: sec.endLabel, durationSec: sec.durationSec,
                               sentenceCount: sec.sentenceCount, wpm: sec.wpm, level: sec.level,
-                              levelBasis: sec.levelBasis, difficulty: sec.difficulty, changes: sec.changes, sentences: [])
-        let session = PracticeSession(app: app, full: course, section: fullSec, mode: .freeListen)
-        app.activePractice?.stopAll()
-        app.activePractice = session
-        app.detailCourse = course
-        app.selection = .practice
-        app.saveLastSession(LastSession(vid: course.id, sec: fullSec.n, s: 0, step: 0, quick: false, isRest: true, restIndex: 0))
-        session.onEnter()
+                              levelBasis: sec.levelBasis, difficulty: sec.difficulty, changes: sec.changes,
+                              sentences: sec.sentences)
+        app.startPractice(full: course, section: fullSec, mode: .freeListen)
     }
 }

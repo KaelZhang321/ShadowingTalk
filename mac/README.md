@@ -2,7 +2,7 @@
 
 与「鹦鹉跟读 TV」同源的 **macOS 原生桌面客户端**：界面、播放、录音与评分用 **Swift + SwiftUI / AppKit + AVFoundation** 原生编写，不使用 Electron 或 WebView 网页套壳；自 v1.4.0 起在 App 资源目录内**内置本机独立引擎运行时**（完整服务端逻辑随包分发，仅监听本机回环地址）。
 
-- 当前版本：**`1.6.5`**（`CFBundleVersion = 13`，`CFBundleIdentifier = com.fubao.shadow.mac`）
+- 当前版本：**`1.6.6`**（`CFBundleVersion = 14`，`CFBundleIdentifier = com.fubao.shadow.mac`）
 - 系统要求：**macOS 13.0+**，**Apple Silicon（arm64）**
 - 默认数据来源：**本机独立引擎**（内置在 App 内的 Python 3.12 + yt-dlp + deno + 语料/字幕/切句/导入服务端代码，只在 `127.0.0.1` 回环地址运行，**不依赖任何外部服务器**，也不要求用户另装 Python/Homebrew/ffmpeg/Node/Deno）
 - 远程服务端：仅作可选模式（例如 Android 电视仍在使用的 `http://152.136.109.23:8765`，或自建服务器）；可在「设置 → 数据来源与本机独立引擎」一键切换。
@@ -10,14 +10,14 @@
 
 ## 下载与安装
 
-最新版 v1.6.5 发布在独立 GitHub Release **`mac-v1.6.5`**（与历史 TV 包、Mac 1.0.0 / 1.1.0 / 1.2.0 / 1.3.0 / 1.3.1 / 1.4.0 / 1.5.0 / 1.6.0 / 1.6.1 / 1.6.2 / 1.6.3 / 1.6.4 分开，永久保留不覆盖）：
+最新版 v1.6.6 发布在独立 GitHub Release **`mac-v1.6.6`**（与历史 TV 包、Mac 1.0.0 / 1.1.0 / 1.2.0 / 1.3.0 / 1.3.1 / 1.4.0 / 1.5.0 / 1.6.0 / 1.6.1 / 1.6.2 / 1.6.3 / 1.6.4 / 1.6.5 分开，永久保留不覆盖）：
 
-- `ParrotShadowingMac-v1.6.5-macOS-arm64.dmg`（推荐，约 65 MB）：打开后把 `ParrotShadowingMac.app` 拖入 `Applications`（镜像内已带 `/Applications` 快捷方式）。
-  - SHA-256：`011a1234caca159529db54b6d6fd75450fcec74b74c6b1dbc22ddd6be79302fc`
-- `ParrotShadowingMac-v1.6.5-macOS-arm64.zip`（约 61 MB）：解压后把 App 拖入「应用程序」。
-  - SHA-256：`1b5deb1c6e83a19b54d7f02efa34a0fd6a85d2901be90637ca9fc0f397f683a3`
+- `ParrotShadowingMac-v1.6.6-macOS-arm64.dmg`（推荐，约 65 MB）：打开后把 `ParrotShadowingMac.app` 拖入 `Applications`（镜像内已带 `/Applications` 快捷方式）。
+  - SHA-256：`bbbac36ee603c7619642ad070a73cd7a648359c76e72e31f554636934f3eed8b`
+- `ParrotShadowingMac-v1.6.6-macOS-arm64.zip`（约 61 MB）：解压后把 App 拖入「应用程序」。
+  - SHA-256：`7f5aa47983c338850ae4a4b52f888cad2bdc053261570531925077a88bdde517`
 
-> 历史版本保留位置：Mac 1.6.4 在 `mac-v1.6.4`，Mac 1.6.3 在 `mac-v1.6.3`，Mac 1.6.2 在 `mac-v1.6.2`，Mac 1.6.1 在 `mac-v1.6.1`，Mac 1.6.0 在 `mac-v1.6.0`，Mac 1.5.0 在 `mac-v1.5.0`，Mac 1.4.0 在 `mac-v1.4.0`，Mac 1.3.1 在 `mac-v1.3.1`，Mac 1.3.0 在 `mac-v1.3.0`，Mac 1.2.0 在 `mac-v1.2.0`，Mac 1.1.0 在 `mac-v1.1.0`，Mac 1.0.0 在原 Release `v1.4.0` 资产中（`v1.4.0` tag 是历史 TV/Mac 1.0 包，请勿混淆）。
+> 历史版本保留位置：Mac 1.6.5 在 `mac-v1.6.5`，Mac 1.6.4 在 `mac-v1.6.4`，Mac 1.6.3 在 `mac-v1.6.3`，Mac 1.6.2 在 `mac-v1.6.2`，Mac 1.6.1 在 `mac-v1.6.1`，Mac 1.6.0 在 `mac-v1.6.0`，Mac 1.5.0 在 `mac-v1.5.0`，Mac 1.4.0 在 `mac-v1.4.0`，Mac 1.3.1 在 `mac-v1.3.1`，Mac 1.3.0 在 `mac-v1.3.0`，Mac 1.2.0 在 `mac-v1.2.0`，Mac 1.1.0 在 `mac-v1.1.0`，Mac 1.0.0 在原 Release `v1.4.0` 资产中（`v1.4.0` tag 是历史 TV/Mac 1.0 包，请勿混淆）。
 
 > **给其他 Mac 安装**：拷过去 `.dmg`（或 `.zip`）即可，**对方不需要安装任何其它应用**（不用装 Homebrew、Python、yt-dlp、ffmpeg、Node、Deno）。硬性前提：对方电脑必须是 **Apple Silicon（arm64）+ macOS 13.0 及以上**（Intel Mac 不支持）。首次打开因未做 Apple 公证可能提示「无法验证开发者」：在 Finder 中**右键 App → 打开**，或执行：
 >
@@ -26,6 +26,26 @@
 > ```
 
 > **权限说明**：本包为 ad-hoc 签名（`codesign -s -`），非沙盒运行（保留本机数据目录读写与内嵌本地服务子进程能力）。首次使用麦克风跟读或导入「无英文字幕」的链接需要本机语音识别时，系统会弹窗请求「麦克风」与「语音识别」权限，点击允许即可（在「系统设置 → 隐私与安全性」中也可手动开启）。所有数据保存在 `~/Library/Application Support/ParrotShadowing/`，本机引擎数据与自定义课程保存在其下 `local_engine/`。
+
+## v1.6.6：长课全文逐句字幕补全 + 逐句精听完整目录页重做 + 中文缓存回填
+
+1. **为什么之前只有上面 3 段有字幕？—— 它们其实都有字幕，是被「预览截断」剥掉了正文**
+   - 根因：历史预置语料 `data/youtube_corpus.json` 用 `F.build_video(..., max_preview_sections=3)` 生成，31 门超过约 3 分钟的长课只把前 3 节的句子正文放进 `sections`，第 4 节起明明每节有 5–6 句带词级时间轴的字幕，却被剥掉 `sentences` 塞进 `restSections`，客户端因此误标为「无逐句字幕区间 / 纯音乐区间」。全库共 464 个这样的「伪无字幕区间」。
+   - 修复：新增 `tools/expand_full_sections.py`，对全部 31 门长课重新拉取 YouTube 官方人工 CC + ASR 词级时间轴，用同一套 `F.build_video` 切句算法生成自然整句小节（每节约 5–6 句），`restSections` 全部清零；同时把 `fetch_youtube_corpus.py` / `app.py` / `sync_parroto_corpus.py` 默认 `max_preview_sections` 改为全量，避免以后再被截断。
+   - 以截图课程 `8KkKuTCFvzI`（TED《What Makes a Good Life?》）为例：由「3 节带字幕 + 19 节无字幕」变为 **20 个自然小节、121 句全文带词级时间轴字幕**，从开场 `0:13` 覆盖到最后一句总结 `12:38`。
+2. **全课中文字幕预翻译 + 磁盘缓存回填（重启引擎不丢中文）**
+   - 用本机 Ollama `hy-mt2:latest` 预翻译这 31 门补全长课的中文字幕并随语料分发；同时新增 `zh_translate.apply_cached_zh`，在 `/api/video/<id>`、`/api/local/zh_status`、`/api/local/translate_zh` 返回前自动把磁盘 `zh_cache.json` 已有译文回填到 `s['zh']`（只填空不覆盖），100LS 第2遍「中文字幕就绪闸门」与详情页中文进度即时可见，不再重启后归零。
+3. **逐句精听完整目录页（CourseDetailView）全面重做**
+   - 前 3 节与其余小节改为**完全统一的卡片**：`P序号` 徽章、时间段、句数/语速/时长、难度或 100LS 阶段进度、首句英文（2 行）+ 中文预览（1 行）、连读提示计数与「练本节 / 七步跟读」主按钮；另提供「区间循环」副按钮（以自由精听打开本节并保留全部句子字幕）。
+   - 新增**全文进度卡**（自绘进度轨道、`已练 X/N 节`、总句数、中文已就绪句数）、`继续第 K 节` / `从第 1 节开始` 快捷入口、**搜索框**（支持节号 `12`/`P12`/`第 12 节`、时间点 `2:06`、英文原句或中文译文）与**全部 / 未练 / 已练筛选胶囊**；逻辑抽入 `ShadowCore/CourseDirectory` 并有单元测试覆盖。
+   - 详情页刷新不再闪整页 loading；`openCourse` 改为强制拉取最新全文（旧逻辑命中 `courseCache` 内存缓存会导致翻译/重校完成后页面仍显示旧字幕），「区间循环」与 `startSegmentOnly` 不再把有字幕小节的句子清空。
+   - 仅当数据源真的存在无句子正文的区间时才在底部单独显示「区间泛听工具」。
+
+
+- **v1.6.6 构建与实测结论**：
+  - `swift test --disable-sandbox` **74/74 PASS**（新增 `CourseDirectoryTests` 2 项：节号/时间点/中英文搜索、完成度筛选与词级字幕完整性判定）；`python3 server/test_v16_pipeline.py` **10/10 OK**（新增 `apply_cached_zh` 幂等回填测试与全量语料 `restSections=0` / 31 门全文词级字幕完整性测试）。
+  - 最终包内二进制 `--selfcheck` PASS、`--mode-audit` **60/60** PASS、`--ui-snapshot` **36 屏 36 个唯一哈希 PASS**（新增第 37 屏 TED 长课 100LS 模式全文目录实拍，已目检）。截图见 `docs/screenshots-v1.6/`，测试日志见 `docs/test-artifacts/*_v1.6.6.log`。
+  - 产物：`ParrotShadowingMac-v1.6.6-macOS-arm64.zip` **64,197,420 B**（SHA-256 `7f5aa47983c338850ae4a4b52f888cad2bdc053261570531925077a88bdde517`）、`ParrotShadowingMac-v1.6.6-macOS-arm64.dmg` **69,072,464 B**（SHA-256 `bbbac36ee603c7619642ad070a73cd7a648359c76e72e31f554636934f3eed8b`）；`codesign --verify --deep --strict` 通过，`1.6.6 (14)`，`SERVER_VERSION` 保持 `1.6.0`。
 
 ## v1.6.5：原视频画面就绪再播（不抢跑）+ 底部中央按钮改回播放/暂停图标
 
@@ -437,7 +457,7 @@ mac/
 # 单测（外层沙箱环境中需加 --disable-sandbox；本机终端直接运行可省略）
 swift test --disable-sandbox
 
-# 完整构建 + 打包 dist/ParrotShadowingMac.app、v1.6.5 zip、dmg（保留历史本地旧版安装包）
+# 完整构建 + 打包 dist/ParrotShadowingMac.app、v1.6.6 zip、dmg（保留历史本地旧版安装包）
 ./tools/build_app.sh
 ```
 

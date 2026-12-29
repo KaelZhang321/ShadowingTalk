@@ -246,7 +246,7 @@ def main():
             if hp:
                 human = F.read_human_events(hp)
                 asr = F.read_asr_words(auto_p)
-                preview = 9999 if int(meta.get("duration") or 0) <= args.max_sec else 3
+                preview = 9999  # 全文小节均保留逐句字幕，不再按预览截断成无字幕区间
                 v = F.build_video(vid, meta, human, asr, max_preview_sections=preview)
                 kind = "human"
             elif os.path.exists(auto_p):

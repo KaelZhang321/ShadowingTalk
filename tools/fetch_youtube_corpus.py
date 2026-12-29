@@ -857,7 +857,7 @@ def fmt_mmss(ms):
     return f"{s // 60}:{s % 60:02d}"
 
 
-def build_video(vid, meta, human_events, asr_words, max_preview_sections=3):
+def build_video(vid, meta, human_events, asr_words, max_preview_sections=10000):
     # v1.4：整句切分（SBD + ASR 词级校准 + DP 最优分句），旧版按字符比例切句仅作回退
     sentences = segment_sentences(human_events, asr_words)
     if not sentences:

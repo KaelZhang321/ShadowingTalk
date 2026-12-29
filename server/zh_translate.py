@@ -138,6 +138,28 @@ def translate_batch(texts, model_pref=''):
     return out, model
 
 
+def apply_cached_zh(v, local_data_dir):
+    """把磁盘 zh_cache 里已有的中文译文回填到课程句子的 zh 字段（只填空，不覆盖已有译文）。
+
+    让引擎重启或换机后，已翻译过的中文字幕无需重新触发翻译任务即可在 /api/video/<id>、
+    zh_status 与 100LS 第2遍就绪闸门里立即可见。
+    """
+    if not v or not local_data_dir:
+        return 0
+    cache = _load_cache(local_data_dir)
+    if not cache:
+        return 0
+    filled = 0
+    for sec in (v.get('sections') or []):
+        for s in (sec.get('sentences') or []):
+            if not (s.get('zh') or '').strip():
+                hit = cache.get(_cache_key(s.get('text', '')))
+                if hit:
+                    s['zh'] = hit
+                    filled += 1
+    return filled
+
+
 def course_zh_progress(v):
     sents = [s for sec in (v.get('sections') or []) for s in (sec.get('sentences') or [])]
     total = len(sents)

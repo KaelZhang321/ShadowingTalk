@@ -532,7 +532,7 @@ def warm_up(cache_dir):
                     raise RuntimeError('缺少英文字幕')
                 human = F.read_human_events(hp)
                 asr = F.read_asr_words(os.path.join(cache_dir, vid + '.en-orig.json3'))
-                v = F.build_video(vid, slim, human, asr, max_preview_sections=3)
+                v = F.build_video(vid, slim, human, asr, max_preview_sections=10000)
                 if not v:
                     raise RuntimeError('字幕解析后无有效句子')
                 v['onlineAt'] = datetime.now(TZ_CN).isoformat(timespec='seconds')
@@ -1261,6 +1261,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not v:
                     code = 404; self._send(404, {'ok': False, 'error': 'unknown video'})
                 else:
+                    zh_translate.apply_cached_zh(v, LOCAL_DATA_DIR)
                     self._send(200, {'ok': True, 'progress': zh_translate.course_zh_progress(v)})
             elif path == '/api/catalog':
                 if not STATE['ready'].is_set():
@@ -1306,6 +1307,7 @@ class Handler(BaseHTTPRequestHandler):
                     if LOCAL_MAC:
                         try:
                             import zh_translate
+                            zh_translate.apply_cached_zh(v, LOCAL_DATA_DIR)
                             v['zhStatus'] = zh_translate.course_zh_progress(v)
                         except Exception:
                             pass
@@ -1483,6 +1485,7 @@ class Handler(BaseHTTPRequestHandler):
                     else:
                         raw_pri = body.get('priorityTexts')
                         pri_texts = [str(x)[:400] for x in raw_pri[:40] if isinstance(x, str)] if isinstance(raw_pri, list) else None
+                        zh_translate.apply_cached_zh(v, LOCAL_DATA_DIR)
                         started = zh_translate.translate_course(
                             v, LOCAL_DATA_DIR, persist_cb=persist_local_custom_courses,
                             force=bool(body.get('force')), model_pref=str(body.get('model') or ''),
