@@ -1,75 +1,60 @@
-/* Bilingual (English-first / 中文) language toggle + gallery lightbox */
+/* Persistent bilingual copy, platform gallery, accessible native-dialog preview. */
 (function () {
   var KEY = 'pstv_lang';
   var lang = 'en';
   try { if (localStorage.getItem(KEY) === 'zh') lang = 'zh'; } catch (e) {}
   var q = (location.search.match(/[?&]lang=(en|zh)/i) || [])[1];
   if (q) lang = q.toLowerCase();
-
-  var TITLES = {
-    en: 'Parrot Shadowing TV · Shadowing English on Android TV',
-    zh: '鹦鹉跟读 TV · Android TV 英语影子跟读应用'
-  };
-  var DESCS = {
-    en: 'Parrot Shadowing TV — a native Android TV shadowing English learning app with whole-sentence clips, 764 online courses and a 7-step practice method.',
-    zh: '鹦鹉跟读 TV — 原生 Android TV 英语影子跟读应用，764 门在线课程、整句级截取与七步跟读法。'
-  };
-
-  function decodeEntities(s) {
-    var d = document.createElement('div');
-    d.innerHTML = s;
-    return d.textContent;
+  var lb = document.getElementById('lb');
+  var lbImg = document.getElementById('lbImg');
+  var activeImage;
+  var returnFocus;
+  function caption() {
+    if (activeImage) document.getElementById('lbCap').textContent = activeImage.getAttribute('data-cap-' + lang) || activeImage.alt;
   }
-
   function apply(next) {
     lang = next;
     document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
-    document.title = TITLES[lang];
-    var md = document.querySelector('meta[name="description"]');
-    if (md) md.setAttribute('content', DESCS[lang]);
-
+    document.title = lang === 'zh' ? '鹦鹉跟读 · Mac 与 Android TV 英语影子跟读' : 'ShadowingTalk · English shadowing on Mac & Android TV';
+    document.querySelector('meta[name="description"]').content = lang === 'zh' ? '鹦鹉跟读：Mac 与 Android TV 原生英语跟读应用。查看真实界面、逐句练习与 Mac v2.2.1 下载。' : 'ShadowingTalk — native English shadowing on Mac and Android TV. Explore real app screenshots, sentence-by-sentence practice and the Mac v2.2.1 release.';
     document.querySelectorAll('[data-en][data-zh]').forEach(function (el) {
-      var v = lang === 'zh' ? el.getAttribute('data-zh') : el.getAttribute('data-en');
-      if (v == null) return;
-      if (el.namespaceURI && el.namespaceURI.indexOf('svg') !== -1) {
-        el.textContent = decodeEntities(v);
-      } else if (/[<>]/.test(v)) {
-        el.innerHTML = v;
-      } else {
-        el.textContent = decodeEntities(v);
-      }
-    });
-    document.querySelectorAll('[data-cap-en][data-cap-zh]').forEach(function (el) {
-      el.setAttribute('data-cap', lang === 'zh' ? el.getAttribute('data-cap-zh') : el.getAttribute('data-cap-en'));
+      var value = el.getAttribute('data-' + lang);
+      if (el.namespaceURI && el.namespaceURI.indexOf('svg') !== -1) el.textContent = value;
+      else el.innerHTML = value;
     });
     var btn = document.getElementById('langBtn');
-    if (btn) {
-      btn.textContent = lang === 'en' ? '中文' : 'EN';
-      btn.setAttribute('aria-label', lang === 'en' ? '切换到中文' : 'Switch to English');
-      btn.title = lang === 'en' ? 'Switch to 中文' : 'Switch to English';
-    }
+    btn.textContent = lang === 'en' ? '中文' : 'EN';
+    btn.setAttribute('aria-label', lang === 'en' ? '切换到中文' : 'Switch to English');
+    caption();
     try { localStorage.setItem(KEY, lang); } catch (e) {}
   }
-
-  document.getElementById('langBtn').addEventListener('click', function () {
-    apply(lang === 'en' ? 'zh' : 'en');
-  });
-
-  // Lightbox
-  var lb = document.getElementById('lb');
-  var lbImg = document.getElementById('lbImg');
-  var lbCap = document.getElementById('lbCap');
-  document.querySelectorAll('.shot').forEach(function (fig) {
-    fig.addEventListener('click', function () {
-      var im = fig.querySelector('img');
-      lbImg.src = im.getAttribute('src');
-      lbImg.alt = im.alt;
-      lbCap.textContent = (im.getAttribute('data-cap') || im.alt) + '  ·  ' + (lang === 'zh' ? '点击任意处关闭' : 'click anywhere to close');
-      lb.classList.add('on');
+  document.getElementById('langBtn').addEventListener('click', function () { apply(lang === 'en' ? 'zh' : 'en'); });
+  document.querySelectorAll('[data-platform]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      document.querySelectorAll('[data-platform]').forEach(function (other) { other.setAttribute('aria-pressed', String(other === btn)); });
+      document.querySelectorAll('.platform-panel').forEach(function (panel) { panel.hidden = panel.id !== 'gallery-' + btn.dataset.platform; });
     });
   });
-  lb.addEventListener('click', function () { lb.classList.remove('on'); });
-  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') lb.classList.remove('on'); });
-
+  document.querySelectorAll('[data-lightbox]').forEach(function (link) {
+    link.addEventListener('click', function (e) {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || typeof lb.showModal !== 'function') return;
+      e.preventDefault();
+      returnFocus = link;
+      activeImage = link.querySelector('img');
+      lbImg.src = link.href;
+      lbImg.alt = activeImage.alt;
+      document.getElementById('lbOriginal').href = link.href;
+      caption();
+      lb.showModal();
+      document.body.style.overflow = 'hidden';
+      document.getElementById('lbClose').focus();
+    });
+  });
+  document.getElementById('lbClose').addEventListener('click', function () { lb.close(); });
+  lb.addEventListener('click', function (e) { if (e.target === lb) lb.close(); });
+  lb.addEventListener('close', function () {
+    document.body.style.overflow = '';
+    if (returnFocus) returnFocus.focus({ preventScroll: true });
+  });
   apply(lang);
 })();
