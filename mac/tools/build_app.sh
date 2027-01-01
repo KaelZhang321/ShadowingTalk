@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-VERSION="2.3.2"
+VERSION="2.3.3"
 
 echo "[1/7] 运行纯逻辑单元测试"
 swift test --disable-sandbox

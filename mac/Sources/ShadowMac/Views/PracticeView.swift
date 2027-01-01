@@ -1062,6 +1062,15 @@ struct PracticeView: View {
         }
     }
 
+    private var filteredSentenceIndices: [Int] {
+        let q = queueFilter.trimmingCharacters(in: .whitespaces)
+        return session.sentences.enumerated().compactMap { idx, s in
+            if !q.isEmpty && !s.text.localizedCaseInsensitiveContains(q) { return nil }
+            if onlyChangesFilter && s.changes.isEmpty { return nil }
+            return idx
+        }
+    }
+
     private var selectionBannerText: String {
         if session.loopSelAnchor != nil, let f = session.loopSelFirst {
             return "已选起点第 \(f + 1) 句 · 请再点末句"
@@ -1170,6 +1179,45 @@ struct PracticeView: View {
             }
             .padding(.horizontal, 2)
 
+            // 句子搜索 + 音变筛选：长小节快速定位目标句，复用既有 queueFilter / onlyChangesFilter
+            HStack(spacing: 6) {
+                HStack(spacing: 5) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.textSecondary)
+                    TextField("搜索本小节句子或单词", text: $queueFilter)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 11.5))
+                    if !queueFilter.isEmpty {
+                        Button { queueFilter = "" } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
+                        }
+                        .buttonStyle(.plain)
+                        .help("清除搜索")
+                    }
+                }
+                .padding(.horizontal, 8).padding(.vertical, 5)
+                .background(RoundedRectangle(cornerRadius: 9).fill(Color(hex: 0xF8FAFC)))
+                .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Color(hex: 0xE2E8F0), lineWidth: 1))
+
+                Button {
+                    onlyChangesFilter.toggle()
+                    let cnt = filteredSentenceIndices.count
+                    session.flashCardNotice(session.P.s, icon: "line.3.horizontal.decrease.circle",
+                                            text: onlyChangesFilter ? "已筛选：只显示含连读/弱读音变的句子（\(cnt) 句）" : "已恢复显示全部句子",
+                                            tone: "blue", duration: 4)
+                } label: {
+                    Text(onlyChangesFilter ? "音变句 \(filteredSentenceIndices.count)" : "只看音变句")
+                        .font(.system(size: 10.5, weight: .bold))
+                        .foregroundStyle(onlyChangesFilter ? Color.white : Theme.primaryBlueDark)
+                        .padding(.horizontal, 8).padding(.vertical, 6)
+                        .background(Capsule().fill(onlyChangesFilter ? Theme.primaryBlue : Color.white))
+                        .overlay(Capsule().strokeBorder(onlyChangesFilter ? Theme.primaryBlueDark : Theme.primaryBlue.opacity(0.35), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .help("只显示含连读/弱读/同化等音变标注的句子")
+            }
+
             if session.isSelectingLoopRange {
                 VStack(alignment: .leading, spacing: 7) {
                     HStack(spacing: 6) {
@@ -1213,11 +1261,26 @@ struct PracticeView: View {
                                 .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Theme.brandGreen.opacity(0.35)))
                                 .id("scoreCardTop")
                         }
-                        ForEach(Array(session.sentences.enumerated()), id: \.offset) { idx, s in
-                            if (queueFilter.trimmingCharacters(in: .whitespaces).isEmpty || s.text.localizedCaseInsensitiveContains(queueFilter)) && (!onlyChangesFilter || !s.changes.isEmpty) {
-                                sentenceQueueCard(idx, s)
-                                    .id(idx)
+                        let visibleIndices = filteredSentenceIndices
+                        if visibleIndices.isEmpty {
+                            VStack(spacing: 8) {
+                                Image(systemName: "line.3.horizontal.decrease.circle")
+                                    .font(.system(size: 22, weight: .semibold)).foregroundStyle(Theme.textSecondary)
+                                Text("没有匹配的句子")
+                                    .font(.system(size: 12.5, weight: .bold)).foregroundStyle(Theme.heading)
+                                Text(queueFilter.isEmpty ? "当前小节没有含音变标注的句子" : "换个关键词，或清除筛选查看全部句子")
+                                    .font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
+                                HStack(spacing: 6) {
+                                    if !queueFilter.isEmpty { Button("清除搜索") { queueFilter = "" }.toyOutline(fontSize: 10.5) }
+                                    if onlyChangesFilter { Button("取消音变筛选") { onlyChangesFilter = false }.toyOutline(fontSize: 10.5) }
+                                }
                             }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 22)
+                        }
+                        ForEach(visibleIndices, id: \.self) { idx in
+                            sentenceQueueCard(idx, session.sentences[idx])
+                                .id(idx)
                         }
                     }
                     .padding(.vertical, 2)

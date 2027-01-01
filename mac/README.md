@@ -9,8 +9,8 @@
 
 | 项目 | 说明 |
 |---|---|
-| 当前版本 | **2.3.2**（`CFBundleVersion = 27`），最新 Release [`mac-v2.3.2`](https://github.com/KaelZhang321/ShadowingTalk/releases/tag/mac-v2.3.2) |
-| 当前源码系统要求（非历史 v2.3.2 发布包） | **Apple Silicon（arm64）+ macOS 14.0 及以上**（不支持 Intel） |
+| 当前版本 | **2.3.3**（`CFBundleVersion = 28`），最新 Release [`mac-v2.3.3`](https://github.com/KaelZhang321/ShadowingTalk/releases/tag/mac-v2.3.3) |
+| 当前源码系统要求（非历史 v2.3.3 发布包） | **Apple Silicon（arm64）+ macOS 14.0 及以上**（不支持 Intel） |
 | 应用包 / Bundle ID | `ShadowingTalk.app`（可执行文件 `ShadowingTalk`）/ `com.fubao.shadow.mac`（保持不变） |
 | 默认数据来源 | **本机独立引擎**（仅监听 `127.0.0.1`，内嵌 Python 3.12 + yt-dlp + deno + 预置语料，无需另装 Python / ffmpeg / Node） |
 | 远程服务端 | 可选模式，可在「设置 → 数据来源」切换（如 Android TV 使用的 `http://152.136.109.23:8765`） |
@@ -28,10 +28,10 @@
 
 ## 下载与安装
 
-- **DMG（推荐）**：[ShadowingTalk-v2.3.2-macOS-arm64.dmg](https://github.com/KaelZhang321/ShadowingTalk/releases/download/mac-v2.3.2/ShadowingTalk-v2.3.2-macOS-arm64.dmg)（88,129,694 B）
-  - SHA-256：`d11849b5c0adfb9357fba0b0cbe6a3e92371778ebc025b44abd22d118113eb36`
-- **ZIP**：[ShadowingTalk-v2.3.2-macOS-arm64.zip](https://github.com/KaelZhang321/ShadowingTalk/releases/download/mac-v2.3.2/ShadowingTalk-v2.3.2-macOS-arm64.zip)（81,869,522 B）
-  - SHA-256：`d56a873b0176a634996ba73b9ecd7d271fb4603d982ce503844678c1f2b09256`
+- **DMG（推荐）**：[ShadowingTalk-v2.3.3-macOS-arm64.dmg](https://github.com/KaelZhang321/ShadowingTalk/releases/download/mac-v2.3.3/ShadowingTalk-v2.3.3-macOS-arm64.dmg)（88,201,003 B）
+  - SHA-256：`470538b4369cdc65092f16a44c556d6e6c976e0cc8b512b08421da96a539114b`
+- **ZIP**：[ShadowingTalk-v2.3.3-macOS-arm64.zip](https://github.com/KaelZhang321/ShadowingTalk/releases/download/mac-v2.3.3/ShadowingTalk-v2.3.3-macOS-arm64.zip)（81,921,712 B）
+  - SHA-256：`f1bb49cb703e277624ad2bfc5a993f0a603d61fbd7bf89f25b90d110234ec09c`
 
 打开 DMG 后把 `ShadowingTalk.app` 拖入 `Applications`（镜像内已带快捷方式）。所有历史版本永久保留在 [GitHub Releases](https://github.com/KaelZhang321/ShadowingTalk/releases)（`mac-v1.0.0`～`mac-v2.0.0` 等，不覆盖不删除）。
 
@@ -100,6 +100,13 @@ xattr -dr com.apple.quarantine /Applications/ShadowingTalk.app
 <td align="center" colspan="2"><a href="docs/screenshots-v2.2/48_phrase_selection_gloss.png"><img src="docs/screenshots-v2.2/48_phrase_selection_gloss.png" width="720" alt="多词选择与词下释义" /></a><br/><sub>多词选中高亮 · 逐词中文 + Good morning 整体对应「早上好」（v2.2）</sub></td>
 </tr>
 </table>
+
+## v2.3.3 更新摘要（字幕区手动拖拽调宽高 + 学习页 UX）
+
+- 舞台字幕功能区支持手动拖拽调整宽高：顶部手柄上下拖动调高度，左右边缘手柄左右拖动调宽度；全屏与普通模式同步，持久化记忆，隐藏字幕后自动收起。
+- 双击手柄或点击底栏「复位」图标可恢复默认宽高；悬停手柄显示对应拖拽光标与提示。
+- 右侧逐句精听新增句子搜索（实时过滤）与「只看音变句」快捷开关，长小节可快速定位目标句；无匹配时提供一键清除筛选。
+- 手动拉高字幕后，英文字幕区扩展为可滚动多行；中文幕解除 3 行限制。
 
 ## v2.3.2 更新摘要（语音时长证据校准连读标注）
 

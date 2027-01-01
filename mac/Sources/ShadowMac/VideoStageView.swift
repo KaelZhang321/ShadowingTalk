@@ -616,6 +616,11 @@ struct VideoStageView: View {
     var onScoreBadgeTap: (() -> Void)? = nil
 
     @State private var subtitleContentHeight: CGFloat = 54
+    @State private var subtitlePanelWidthFactor: CGFloat = CGFloat(AppSettings.double("shadow.subtitlePanelWidthFactor", default: 1.0))
+    @State private var subtitlePanelHeightFactor: CGFloat = CGFloat(AppSettings.double("shadow.subtitlePanelHeightFactor", default: 0.0))
+    @State private var panelMeasuredSize: CGSize = .zero
+    @State private var dragStartPanelHeight: CGFloat? = nil
+    @State private var dragStartPanelWidth: CGFloat? = nil
     @State private var showSubtitleLegend = false
     @State private var subtitleTextSelectionMode = false
     @State private var showHeightPreset = false
@@ -766,18 +771,49 @@ struct VideoStageView: View {
                 VStack(spacing: 6) {
                     Spacer(minLength: 0)
 
+                    let hPad: CGFloat = isFullscreen ? 24 : 10
+                    let baseMaxW: CGFloat = min(isFullscreen ? 1080 : CGFloat.greatestFiniteMagnitude,
+                                                max(360, geo.size.width - hPad * 2))
+                    let minW: CGFloat = min(420, baseMaxW)
+                    let widthF = min(1.0, max(0.45, Double(subtitlePanelWidthFactor)))
+                    let panelW = max(minW, min(baseMaxW, baseMaxW * CGFloat(widthF)))
+                    let maxPanelH = max(200, geo.size.height - (isFullscreen ? 92 : 78))
+                    let rawManualH: CGFloat? = subtitlePanelHeightFactor > 0.001
+                        ? min(maxPanelH, max(180, CGFloat(subtitlePanelHeightFactor) * geo.size.height))
+                        : nil
+                    let poseReveal = session.displaySentence != nil && session.revealedStartMs == session.displaySentence?.startMs
+                    let panelExpanded = session.subMode != .hidden || poseReveal || session.shadowPoseActive
+                    let manualH: CGFloat? = panelExpanded ? rawManualH : nil
+
                     VStack(spacing: 0) {
-                        inVideoSubtitlePanel(containerWidth: geo.size.width)
+                        inVideoSubtitlePanel(containerWidth: geo.size.width, manualHeight: manualH)
                         bottomMosaicAndStageBar
                     }
-                    .frame(maxWidth: isFullscreen ? 1080 : .infinity)
+                    .frame(width: panelW, height: manualH)
                     .background(.ultraThinMaterial)
+                    .background(GeometryReader { g in
+                        Color.clear.preference(key: SubtitlePanelSizeKey.self, value: g.size)
+                    })
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
                         .strokeBorder(Color.white.opacity(0.35), lineWidth: 0.8))
+                    .overlay(alignment: .top) {
+                        subtitleTopResizeHandle(geo: geo, maxHeight: maxPanelH)
+                    }
+                    .overlay(alignment: .leading) {
+                        subtitleSideResizeHandle(leading: true, baseMaxW: baseMaxW)
+                    }
+                    .overlay(alignment: .trailing) {
+                        subtitleSideResizeHandle(leading: false, baseMaxW: baseMaxW)
+                    }
                 }
                 .padding(.horizontal, isFullscreen ? 24 : 10)
                 .padding(.bottom, isFullscreen ? 16 : 9)
+            }
+            .onPreferenceChange(SubtitlePanelSizeKey.self) { size in
+                if abs(panelMeasuredSize.width - size.width) > 0.5 || abs(panelMeasuredSize.height - size.height) > 0.5 {
+                    panelMeasuredSize = size
+                }
             }
         }
         .background(Color.black)
@@ -797,6 +833,10 @@ struct VideoStageView: View {
             if !isFullscreen {
                 controller.stop()
             }
+            persistSubtitlePanelSize(post: false)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .subtitlePanelSizeChanged)) { _ in
+            reloadSubtitlePanelSizeFromSettings()
         }
         .onChange(of: mosaicOn) { _, newVal in
             controller.updateMosaicConfig(enabled: newVal, fraction: mosaicHeight)
@@ -829,7 +869,7 @@ struct VideoStageView: View {
     // MARK: - 视频内部字幕功能区（原下方字幕卡全部功能上移至马赛克控制条正上方）
 
     @ViewBuilder
-    private func inVideoSubtitlePanel(containerWidth: CGFloat) -> some View {
+    private func inVideoSubtitlePanel(containerWidth: CGFloat, manualHeight: CGFloat? = nil) -> some View {
         let s = session.displaySentence
         let poseRevealed = (s != nil) && session.revealedStartMs != nil && session.revealedStartMs == s?.startMs
         let showText = session.subMode != .hidden || poseRevealed
@@ -908,7 +948,7 @@ struct VideoStageView: View {
                 }
 
                 // 主字幕区 + 右侧显隐与跟读麦克风按钮
-                HStack(alignment: .center, spacing: 10) {
+                HStack(alignment: manualHeight != nil ? .top : .center, spacing: 10) {
                     if let s {
                         if showText {
                             if session.subMode == .chinese {
@@ -918,9 +958,10 @@ struct VideoStageView: View {
                                     Text(s.zh)
                                         .font(.system(size: min(isFullscreen ? 26 : 21, max(15, session.fontSize * (isFullscreen ? 0.85 : 0.70))), weight: .bold))
                                         .foregroundStyle(Theme.heading)
-                                        .lineLimit(3)
+                                        .lineLimit(manualHeight != nil ? 10 : 3)
                                         .textSelection(.enabled)
                                         .fixedSize(horizontal: false, vertical: true)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
                                 }
                             } else {
                                 let isDrill = session.mode == .ls100 && session.ls100Progress.lsStage == .segmentDrill
@@ -967,7 +1008,8 @@ struct VideoStageView: View {
                                     if abs(subtitleContentHeight - height) > 0.5 { subtitleContentHeight = height }
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .frame(height: min(max(32, subtitleContentHeight), showWordGloss ? (isFullscreen ? 124 : 94) : (isFullscreen ? 88 : 64)))
+                                .frame(height: manualHeight == nil ? min(max(32, subtitleContentHeight), showWordGloss ? (isFullscreen ? 124 : 94) : (isFullscreen ? 88 : 64)) : nil)
+                                .frame(maxHeight: manualHeight != nil ? .infinity : nil, alignment: .topLeading)
                             }
                         } else if session.shadowPoseActive {
                             VStack(alignment: .leading, spacing: 6) {
@@ -1009,6 +1051,7 @@ struct VideoStageView: View {
                         }.buttonStyle(.plain).help("听原声后跟读录音评分 (S)")
                     }
                 }
+                .frame(maxHeight: manualHeight != nil ? .infinity : nil, alignment: .top)
 
                 // 底行：连读图例 + 词下中文 / 连读标注开关
                 if showText, session.subMode != .chinese, session.subMode != .hidden {
@@ -1055,9 +1098,102 @@ struct VideoStageView: View {
             }
             .padding(.horizontal, isFullscreen ? 16 : 12)
             .padding(.vertical, isFullscreen ? 10 : 8)
-            .frame(maxWidth: maxPanelW)
+            .frame(maxWidth: maxPanelW, maxHeight: manualHeight != nil ? .infinity : nil, alignment: .topLeading)
             .background(Color.white.opacity(0.90))
         }
+    }
+
+    // MARK: - 字幕区手动拖拽调宽高（顶部/左右边缘手柄，双击恢复默认并持久化）
+
+    private func persistSubtitlePanelSize(post: Bool = true) {
+        AppSettings.set(Double(subtitlePanelWidthFactor), forKey: "shadow.subtitlePanelWidthFactor")
+        AppSettings.set(Double(subtitlePanelHeightFactor), forKey: "shadow.subtitlePanelHeightFactor")
+        if post {
+            NotificationCenter.default.post(name: .subtitlePanelSizeChanged, object: nil)
+        }
+    }
+
+    private func reloadSubtitlePanelSizeFromSettings() {
+        let w = CGFloat(AppSettings.double("shadow.subtitlePanelWidthFactor", default: 1.0))
+        let h = CGFloat(AppSettings.double("shadow.subtitlePanelHeightFactor", default: 0.0))
+        if abs(w - subtitlePanelWidthFactor) > 0.001 { subtitlePanelWidthFactor = w }
+        if abs(h - subtitlePanelHeightFactor) > 0.0001 { subtitlePanelHeightFactor = h }
+    }
+
+    private func resetSubtitlePanelSize() {
+        subtitlePanelWidthFactor = 1.0
+        subtitlePanelHeightFactor = 0
+        persistSubtitlePanelSize()
+    }
+
+
+    private func subtitleTopResizeHandle(geo: GeometryProxy, maxHeight: CGFloat) -> some View {
+        let currentH = panelMeasuredSize.height > 80 ? panelMeasuredSize.height : 180
+        return Capsule()
+            .fill(Color(hex: 0x64748B).opacity(0.55))
+            .frame(width: 42, height: 4)
+            .frame(width: 72, height: 18)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 1)
+                    .onChanged { value in
+                        if dragStartPanelHeight == nil { dragStartPanelHeight = currentH }
+                        let start = dragStartPanelHeight ?? currentH
+                        let newH = min(maxHeight, max(180, start - value.translation.height))
+                        subtitlePanelHeightFactor = newH / max(1, geo.size.height)
+                    }
+                    .onEnded { _ in
+                        dragStartPanelHeight = nil
+                        persistSubtitlePanelSize()
+                    }
+            )
+            .onTapGesture(count: 2) {
+                subtitlePanelHeightFactor = 0
+                persistSubtitlePanelSize()
+            }
+            .onContinuousHover { phase in
+                switch phase {
+                case .active: NSCursor.resizeUpDown.set()
+                case .ended: NSCursor.arrow.set()
+                }
+            }
+            .help("上下拖动调整字幕区高度 · 双击恢复自动高度")
+    }
+
+    private func subtitleSideResizeHandle(leading: Bool, baseMaxW: CGFloat) -> some View {
+        let sign: CGFloat = leading ? -1 : 1
+        let currentW = panelMeasuredSize.width > 80 ? panelMeasuredSize.width : max(360, baseMaxW * subtitlePanelWidthFactor)
+        let minW = min(420, baseMaxW)
+        return RoundedRectangle(cornerRadius: 2, style: .continuous)
+            .fill(Color(hex: 0x64748B).opacity(0.45))
+            .frame(width: 3, height: 30)
+            .frame(width: 10)
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 1)
+                    .onChanged { value in
+                        if dragStartPanelWidth == nil { dragStartPanelWidth = currentW }
+                        let start = dragStartPanelWidth ?? currentW
+                        let newW = min(baseMaxW, max(minW, start + sign * value.translation.width * 2))
+                        subtitlePanelWidthFactor = newW / max(1, baseMaxW)
+                    }
+                    .onEnded { _ in
+                        dragStartPanelWidth = nil
+                        persistSubtitlePanelSize()
+                    }
+            )
+            .onTapGesture(count: 2) {
+                subtitlePanelWidthFactor = 1.0
+                persistSubtitlePanelSize()
+            }
+            .onContinuousHover { phase in
+                switch phase {
+                case .active: NSCursor.resizeLeftRight.set()
+                case .ended: NSCursor.arrow.set()
+                }
+            }
+            .help("左右拖动调整字幕区宽度 · 双击恢复全宽")
     }
 
     @ViewBuilder
@@ -1125,6 +1261,18 @@ struct VideoStageView: View {
             mosaicQuickControls
 
             Spacer(minLength: 6)
+
+            if subtitlePanelHeightFactor > 0.001 || subtitlePanelWidthFactor < 0.998 {
+                Button { resetSubtitlePanelSize() } label: {
+                    Image(systemName: "arrow.counterclockwise")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 26, height: 26)
+                        .background(Circle().fill(Color.white.opacity(0.16)))
+                }
+                .buttonStyle(.plain)
+                .help("恢复字幕区默认宽高（也可双击字幕区边缘手柄）")
+            }
 
             if isFullscreen {
                 let transportActive = player.isPlaying || (player.isPreparing && session.P.playing)
@@ -1298,4 +1446,15 @@ private struct SubtitleContentHeightKey: PreferenceKey {
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
         value = nextValue()
     }
+}
+
+private struct SubtitlePanelSizeKey: PreferenceKey {
+    static var defaultValue: CGSize = .zero
+    static func reduce(value: inout CGSize, nextValue: () -> CGSize) {
+        value = nextValue()
+    }
+}
+
+extension Notification.Name {
+    static let subtitlePanelSizeChanged = Notification.Name("shadow.subtitlePanelSizeChanged")
 }
