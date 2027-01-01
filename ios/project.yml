@@ -1,0 +1,71 @@
+name: ShadowingTalk
+options:
+  bundleIdPrefix: com.shadowingtalk
+  deploymentTarget:
+    iOS: "17.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    CODE_SIGN_STYLE: Automatic
+    DEVELOPMENT_TEAM: AS9G43Y439
+    GENERATE_INFOPLIST_FILE: NO
+    SUPPORTS_MACCATALYST: NO
+targets:
+  ShadowingTalk:
+    type: application
+    platform: iOS
+    sources:
+      - Sources
+      - Shared
+      - Resources
+    dependencies:
+      - target: ShadowingLiveActivity
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: 鹦鹉跟读
+        CFBundleShortVersionString: "0.10.4"
+        CFBundleVersion: "18"
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        NSLocalNetworkUsageDescription: 仅在你配置局域网开发服务时连接自己的资料库。
+        NSMicrophoneUsageDescription: 用于录制跟读语音，并发送到你的私人服务进行腾讯云 SOE 发音评分。
+        NSSupportsLiveActivities: true
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.kael.shadowingtalk.ios
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        INFOPLIST_FILE: Info.plist
+        MARKETING_VERSION: "0.10.4"
+        CURRENT_PROJECT_VERSION: "18"
+    scheme:
+      testTargets: []
+  ShadowingLiveActivity:
+    type: app-extension
+    platform: iOS
+    sources:
+      - Shared
+      - LiveActivity
+    info:
+      path: LiveActivity/Info.plist
+      properties:
+        CFBundleDisplayName: 鹦鹉跟读
+        CFBundleShortVersionString: "0.10.4"
+        CFBundleVersion: "18"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.kael.shadowingtalk.ios.ShadowingLiveActivity
+        INFOPLIST_FILE: LiveActivity/Info.plist
+        MARKETING_VERSION: "0.10.4"
+        CURRENT_PROJECT_VERSION: "18"
+        SKIP_INSTALL: YES

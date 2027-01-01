@@ -1,0 +1,21 @@
+[Unit]
+Description=Shadow private cloud library
+After=network.target
+
+[Service]
+Type=simple
+User=shadow-cloud
+Group=shadow-cloud
+WorkingDirectory=/opt/shadow
+EnvironmentFile=/etc/shadow-cloud.env
+ExecStart=/usr/bin/python3 /opt/shadow/server/cloud_library.py --data-dir /var/lib/shadow-cloud
+Restart=on-failure
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/shadow-cloud
+
+[Install]
+WantedBy=multi-user.target

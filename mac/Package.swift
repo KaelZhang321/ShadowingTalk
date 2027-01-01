@@ -6,7 +6,8 @@ let package = Package(
     platforms: [.macOS(.v14)],
     products: [
         .library(name: "ShadowCore", targets: ["ShadowCore"]),
-        .executable(name: "ShadowMac", targets: ["ShadowMac"])
+        .executable(name: "ShadowMac", targets: ["ShadowMac"]),
+        .executable(name: "WordLexiconExport", targets: ["WordLexiconExport"])
     ],
     dependencies: [.package(path: "Vendor/FluidAudio")],
     targets: [
@@ -25,6 +26,10 @@ let package = Package(
             dependencies: ["ShadowCore", .product(name: "FluidAudio", package: "FluidAudio")],
             resources: [.copy("Resources/BrandLogo.png")],
             linkerSettings: [.linkedLibrary("sqlite3")]
+        ),
+        .executableTarget(
+            name: "WordLexiconExport",
+            dependencies: ["ShadowCore"]
         ),
         .testTarget(
             name: "ShadowCoreTests",

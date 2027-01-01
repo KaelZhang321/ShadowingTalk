@@ -1,0 +1,5 @@
+ShadowingTalk.xcodeproj/
+.build/
+DerivedData/
+*.xcuserstate
+xcuserdata/
