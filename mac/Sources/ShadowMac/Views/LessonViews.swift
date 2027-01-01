@@ -633,6 +633,11 @@ struct InlineLessonPanel: View {
 
             VStack(alignment: .leading, spacing: 8) {
                 Text("本句连读点逐处拆解（\(lia?.spans.count ?? 0) 处）").font(.system(size: 11.5, weight: .heavy)).foregroundStyle(Theme.heading)
+                if let a = lia?.analysis, a.audioCalibrated {
+                    Text("语音时长校准：检测到 \(a.pauseCount) 处停顿（已抑制跨停顿误标）· \(a.tightLinkCount) 处紧连确认")
+                        .font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Theme.brandGreenDark)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 let spans = lia?.spans ?? []
                 if spans.isEmpty {
                     Text("本句未检出明显跨词连读边界，注意把每个词尾收干净，意群内部气流不要断。")
@@ -650,6 +655,9 @@ struct InlineLessonPanel: View {
                                 Spacer(minLength: 0)
                             }
                             Text(sp.tip).font(.system(size: 11, weight: .bold)).foregroundStyle(Color(hex: sp.kind.colorHex))
+                            if !sp.evidence.isEmpty {
+                                Text(sp.evidence).font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.textSecondary)
+                            }
                             Text(sp.howTo).font(.system(size: 11.5)).foregroundStyle(Theme.textPrimary)
                                 .fixedSize(horizontal: false, vertical: true).lineSpacing(2.5)
                         }
@@ -683,6 +691,8 @@ struct InlineLessonPanel: View {
                 .font(.system(size: 12, weight: .heavy))
         case "greenWord":
             Text("Aa").font(.system(size: 13, weight: .heavy)).foregroundStyle(Color(hex: hex))
+        case "pause":
+            RoundedRectangle(cornerRadius: 1.5).fill(Color(hex: hex)).frame(width: 3, height: 13)
         default:
             Text("中").font(.system(size: 11, weight: .heavy)).foregroundStyle(Color(hex: hex))
         }

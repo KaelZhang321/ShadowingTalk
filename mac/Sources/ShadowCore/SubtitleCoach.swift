@@ -36,6 +36,10 @@ public struct LiaisonSpan: Equatable, Identifiable {
     public var fromText: String
     public var tip: String
     public var howTo: String
+    /// 可信度：0.72 仅音系规则；0.95 语音时长紧连确认；0.85 时长弱读确认
+    public var confidence: Double = 0.72
+    /// 语音证据（词间间隙/时长），无词级时间时为空
+    public var evidence: String = ""
 
     public var id: String { "\(kind.rawValue)-\(startWord)-\(endWord)" }
 }
@@ -53,6 +57,14 @@ public struct WordLiaisonStyle: Equatable {
     public var chunkUnderline: Bool
     public var gloss: String
     public var tip: String
+    /// 与后一词之间存在可确认的明显停顿（仅当词级结束时间 e 存在时可信）
+    public var pauseAfter: Bool = false
+    /// 与后一词之间的静音间隔 ms（仅当 e 存在时计算）
+    public var gapAfterMs: Int? = nil
+    /// 该词在音频中的实际时长 ms（仅当 e 存在时计算）
+    public var speechDurMs: Int? = nil
+    /// 语音证据说明（紧连 / 停顿 / 时长弱读）
+    public var audioEvidence: String = ""
 }
 
 public struct LiaisonLegendItem: Equatable, Identifiable {
@@ -68,6 +80,12 @@ public struct LiaisonAnalysis: Equatable {
     public var words: [WordLiaisonStyle]
     public var spans: [LiaisonSpan]
     public var legend: [LiaisonLegendItem]
+    /// 是否用到了逐词时长证据（Sentence.words 带 e）
+    public var audioCalibrated: Bool = false
+    /// 检测到的明显停顿边界数（已抑制跨停顿的连读/失爆误标）
+    public var pauseCount: Int = 0
+    /// 确认紧连的边界数
+    public var tightLinkCount: Int = 0
 }
 
 public struct KeyWordLesson: Equatable, Identifiable {
@@ -354,6 +372,8 @@ public enum SubtitleCoach {
                               lineStyle: "greenWord", detail: "绿字：承载句意的核心实词要读重读清；虚词（冠词/介词/助动词）轻读带过。"),
             LiaisonLegendItem(title: "词下中文", colorHex: 0x0E8C8C, sample: "和谐地",
                               lineStyle: "gloss", detail: "词下青绿小字是对应单词的中文短释义，眼睛不用来回扫整行翻译。"),
+            LiaisonLegendItem(title: "语音停顿断连", colorHex: 0x64748B, sample: "an ‖ hour",
+                              lineStyle: "pause", detail: "灰色竖线：音频中两词之间有明显停顿（约 ≥120ms），跨停顿不连读/不失去爆破；仅在原声带逐词结束时间时自动校准。"),
         ]
     }
 
@@ -365,12 +385,42 @@ public enum SubtitleCoach {
         let sounds: [[String]?] = rawTokens.map { EnglishPronunciationLexicon.phonemes(for: $0) }
         let n = rawTokens.count
 
+        // ===== 语音时长证据：优先使用 ASR / 强制对齐给出的逐词结束时间 e =====
+        // 没有 e 的旧语料/云端语料全部回退到纯音系规则，绝不因缺少时间戳而抑制标注。
+        let gapAfter: [Int?] = (0..<max(0, n - 1)).map { i in
+            guard s.words.count == n, i + 1 < s.words.count else { return nil }
+            let cur = s.words[i], nxt = s.words[i + 1]
+            guard let e = cur.e, e > cur.t, nxt.t > cur.t else { return nil }
+            let rawGap = nxt.t - e
+            // 对齐异常（大幅重叠或异常空档）不采信，避免误抑制
+            guard rawGap > -400, rawGap <= 4000 else { return nil }
+            return max(0, rawGap)
+        }
+        let wordDur: [Int?] = (0..<n).map { i in
+            guard s.words.count == n, i < s.words.count else { return nil }
+            let w = s.words[i]
+            guard let e = w.e, e > w.t else { return nil }
+            let d = e - w.t
+            return d > 0 && d <= 8000 ? d : nil
+        }
+        let tightGapMs = 50
+        let pauseGapMs = 120
+        let pausedBoundary: Set<Int> = Set((0..<max(0, n - 1)).filter { (gapAfter[$0] ?? 0) >= pauseGapMs })
+        let hasAudioTiming = gapAfter.contains { $0 != nil } || wordDur.contains { $0 != nil }
+
+        func boundaryHasPause(_ lo: Int, _ hi: Int) -> Bool {
+            guard hi > lo else { return false }
+            for k in lo..<hi where pausedBoundary.contains(k) { return true }
+            return false
+        }
+
         var linkSet = Set<Int>()
         var purpleSet = Set<Int>()
         var weakSet = Set<Int>()
         var chunkSet = Set<Int>()
         var unreleased: [Int: [Int]] = [:]
         var tips: [Int: [String]] = [:]
+        var audioNotes: [Int: [String]] = [:]
         var spans: [LiaisonSpan] = []
         var coveredPair = Set<Int>() // startWord index of pair already given a primary mark
 
@@ -378,6 +428,20 @@ public enum SubtitleCoach {
             for i in lo...min(hi, n - 1) where i >= 0 {
                 tips[i, default: []].append(t)
             }
+        }
+        func addAudio(_ lo: Int, _ hi: Int, _ note: String) {
+            guard !note.isEmpty else { return }
+            for i in lo...min(hi, n - 1) where i >= 0 {
+                if audioNotes[i]?.contains(note) == true { continue }
+                audioNotes[i, default: []].append(note)
+            }
+        }
+        func pairEvidence(_ i: Int) -> (text: String, confidence: Double) {
+            guard i >= 0, i < gapAfter.count, let g = gapAfter[i] else {
+                return ("音系规则（无词级时长）", 0.72)
+            }
+            if g <= tightGapMs { return ("语音紧连：词间间隙 \(g)ms", 0.95) }
+            return ("语音间隔 \(g)ms（无停顿）", 0.82)
         }
 
         // A. 语料自带 changes 标签精确映射到词下标
@@ -387,26 +451,39 @@ public enum SubtitleCoach {
             let hint = ch.hint.isEmpty ? ch.type : ch.hint
             switch ch.type {
             case "连读":
+                // 语音证据：词间有明显停顿时，实际没有连读，抑制语料标签
+                guard !boundaryHasPause(r.lowerBound, r.upperBound) else { continue }
+                let ev = pairEvidence(r.lowerBound)
                 for i in r { linkSet.insert(i) }
                 if r.count >= 2 { coveredPair.insert(r.lowerBound) }
+                addAudio(r.lowerBound, r.upperBound, ev.text)
                 spans.append(LiaisonSpan(kind: .linking, startWord: r.lowerBound, endWord: r.upperBound,
                                          fromText: fromText, tip: hint,
-                                         howTo: "把「\(rawTokens[r.lowerBound])」词尾辅音不停顿地滑进「\(rawTokens[r.upperBound])」开头元音，像读一个长单词。"))
+                                         howTo: "把「\(rawTokens[r.lowerBound])」词尾辅音不停顿地滑进「\(rawTokens[r.upperBound])」开头元音，像读一个长单词。",
+                                         confidence: ev.confidence, evidence: ev.text))
                 addTip(r.lowerBound, r.upperBound, "辅音连元音：\(fromText)（\(hint)）")
             case "同化", "连读变音", "闪音", "缩略":
+                guard !boundaryHasPause(r.lowerBound, r.upperBound) else { continue }
+                let ev = pairEvidence(r.lowerBound)
                 for i in r { purpleSet.insert(i) }
                 if r.count >= 2 { coveredPair.insert(r.lowerBound) }
+                addAudio(r.lowerBound, r.upperBound, ev.text)
                 spans.append(LiaisonSpan(kind: .assimilation, startWord: r.lowerBound, endWord: r.upperBound,
                                          fromText: fromText, tip: hint,
-                                         howTo: "整块按变音后的声音记，不要按字母逐个拼：\(hint)。"))
+                                         howTo: "整块按变音后的声音记，不要按字母逐个拼：\(hint)。",
+                                         confidence: ev.confidence, evidence: ev.text))
                 addTip(r.lowerBound, r.upperBound, "连读变音：\(hint)")
             case "失去爆破", "不完全爆破":
                 let hiIdx = r.lowerBound
+                guard !pausedBoundary.contains(hiIdx) else { continue }
+                let ev = pairEvidence(hiIdx)
                 unreleased[hiIdx] = [defaultUnreleasedOrdinal(raw: rawTokens[hiIdx])]
                 if r.count >= 2 { coveredPair.insert(hiIdx) }
+                addAudio(hiIdx, min(hiIdx + 1, n - 1), ev.text)
                 spans.append(LiaisonSpan(kind: .unreleased, startWord: r.lowerBound, endWord: r.upperBound,
                                          fromText: fromText, tip: hint,
-                                         howTo: "前词词尾爆破音只做口型、憋住气流（红色字母不发声），紧接着发后一个词。"))
+                                         howTo: "前词词尾爆破音只做口型、憋住气流（红色字母不发声），紧接着发后一个词。",
+                                         confidence: ev.confidence, evidence: ev.text))
                 addTip(hiIdx, hiIdx, "不完全爆破：词尾只做口型不发音")
             default:
                 if ch.type.contains("弱读") || ch.type.contains("h") {
@@ -419,11 +496,14 @@ public enum SubtitleCoach {
         // B. 基于 CMU 音素词典的规则补全：辅元连读、t/d/s/z + y 同化、不完全爆破、词内闪音
         if n >= 2 {
             for i in 0..<(n - 1) {
+                // 语音证据：词间有明显停顿时，不判定任何跨词连读/同化/失爆
+                if pausedBoundary.contains(i) { continue }
                 let a = rawTokens[i], b = rawTokens[i + 1]
                 let ca = cleanLetters(a), cb = cleanLetters(b)
                 guard !ca.isEmpty, !cb.isEmpty else { continue }
                 let aPhones = sounds[i]
                 let bPhones = sounds[i + 1]
+                let ev = pairEvidence(i)
                 let nextIsY = startsYGlideSound(b, phones: bPhones)
                 let nextStartsVowel = startsVowelSound(b, phones: bPhones)
                 let finalBase: String? = {
@@ -449,7 +529,9 @@ public enum SubtitleCoach {
                         coveredPair.insert(i)
                         spans.append(LiaisonSpan(kind: .assimilation, startWord: i, endWord: i + 1,
                                                  fromText: "\(a) \(b)", tip: rule,
-                                                 howTo: "\(rule)：\(desc)，两个词粘成一个音节块。"))
+                                                 howTo: "\(rule)：\(desc)，两个词粘成一个音节块。",
+                                                 confidence: ev.confidence, evidence: ev.text))
+                        addAudio(i, i + 1, ev.text)
                         addTip(i, i + 1, "连读变音：\(rule)，\(desc)")
                     }
                 } else {
@@ -464,7 +546,9 @@ public enum SubtitleCoach {
                             spans.append(LiaisonSpan(kind: .unreleased, startWord: i, endWord: i + 1,
                                                      fromText: "\(a) \(b)",
                                                      tip: "词尾 /\(ipa)/ 只做口型不发音",
-                                                     howTo: "「\(a)」词尾 /\(ipa)/ 嘴型到位后憋住气，直接接「\(b)」，中间不要发出爆破声。"))
+                                                     howTo: "「\(a)」词尾 /\(ipa)/ 嘴型到位后憋住气，直接接「\(b)」，中间不要发出爆破声。",
+                                                     confidence: ev.confidence, evidence: ev.text))
+                            addAudio(i, i + 1, ev.text)
                             addTip(i, i, "不完全爆破：词尾 /\(ipa)/ 只做口型不发音（后接辅音）")
                         }
                     } else if aPhones == nil,
@@ -478,7 +562,9 @@ public enum SubtitleCoach {
                             spans.append(LiaisonSpan(kind: .unreleased, startWord: i, endWord: i + 1,
                                                      fromText: "\(a) \(b)",
                                                      tip: "词尾 \(last.uppercased()) 只做口型不发音",
-                                                     howTo: "「\(a)」词尾 \(last.uppercased()) 嘴型到位后憋住气，直接接「\(b)」，中间不要发出爆破声。"))
+                                                     howTo: "「\(a)」词尾 \(last.uppercased()) 嘴型到位后憋住气，直接接「\(b)」，中间不要发出爆破声。",
+                                                     confidence: ev.confidence, evidence: ev.text))
+                            addAudio(i, i + 1, ev.text)
                             addTip(i, i, "不完全爆破：\(ca.suffix(1).uppercased()) 只做口型不发音（后接辅音）")
                         }
                     }
@@ -495,7 +581,9 @@ public enum SubtitleCoach {
                                 ?? cleanLetters(b).first.map(String.init) ?? ""
                             spans.append(LiaisonSpan(kind: .linking, startWord: i, endWord: i + 1,
                                                      fromText: "\(a) \(b)", tip: "/\(ipa)/ 滑向 /\(v)/",
-                                                     howTo: "把「\(a)」尾巴的 /\(ipa)/ 直接连到「\(b)」开头的元音 /\(v)/ 上，读成 \(ca)~\(cb.prefix(3))… 一气呵成。"))
+                                                     howTo: "把「\(a)」尾巴的 /\(ipa)/ 直接连到「\(b)」开头的元音 /\(v)/ 上，读成 \(ca)~\(cb.prefix(3))… 一气呵成。",
+                                                     confidence: ev.confidence, evidence: ev.text))
+                            addAudio(i, i + 1, ev.text)
                             addTip(i, i + 1, "辅音连元音：\(a)~\(b)，中间不断开")
                         }
                     }
@@ -507,9 +595,64 @@ public enum SubtitleCoach {
         for i in 0..<n where containsFlapT(rawTokens[i], phones: sounds[i]) && !purpleSet.contains(i) {
             purpleSet.insert(i)
             let b = rawTokens[i]
+            let durNote = wordDur[i].map { "语音时长 \($0)ms" } ?? ""
             spans.append(LiaisonSpan(kind: .assimilation, startWord: i, endWord: i,
                                      fromText: b, tip: "闪音 t → 轻快的 /d/",
-                                     howTo: "「\(b)」中 t 夹在元音之间变成轻快闪音（接近轻 d），不要读成重重的中文“特”。"))
+                                     howTo: "「\(b)」中 t 夹在元音之间变成轻快闪音（接近轻 d），不要读成重重的中文“特”。",
+                                     confidence: 0.8, evidence: durNote))
+        }
+
+        // 4.5) 语音停顿边界：标记到前词 pauseAfter，写入词级语音证据
+        var pauseAfter = [Bool](repeating: false, count: n)
+        var tightMarkedPairs = 0
+        for i in 0..<max(0, n - 1) {
+            guard let g = gapAfter[i] else { continue }
+            if g >= pauseGapMs {
+                pauseAfter[i] = true
+                addAudio(i, i, "语音停顿：与后词间隔 \(g)ms，此处断开不连读")
+            } else if g <= tightGapMs {
+                let marked = (linkSet.contains(i) && linkSet.contains(i + 1))
+                    || (purpleSet.contains(i) && purpleSet.contains(i + 1))
+                    || unreleased[i] != nil
+                if marked {
+                    tightMarkedPairs += 1
+                    addAudio(i, i + 1, "语音紧连：与邻词间隔 \(g)ms")
+                }
+            }
+        }
+
+        // 5) 语音时长弱读：虚词的实际发音显著短于本句语速预期时自动标弱读
+        let timed = (0..<n).compactMap { i -> (Int, Double)? in
+            guard let d = wordDur[i] else { return nil }
+            let pc = Double(max(1, sounds[i]?.count ?? max(2, cleanLetters(rawTokens[i]).count / 2)))
+            return (d, pc)
+        }
+        let totalTimedDur = timed.reduce(0) { $0 + $1.0 }
+        let totalTimedPhones = timed.reduce(0.0) { $0 + $1.1 }
+        let msPerPhone = totalTimedPhones > 0 ? Double(totalTimedDur) / totalTimedPhones : 0
+        let timingStrongWords: Set<String> = ["not", "no", "never", "very", "just", "too", "so", "only", "all", "both", "each"]
+        var timingWeakCount = 0
+        if msPerPhone > 20, timed.count >= max(2, n * 6 / 10) {
+            for i in 0..<n {
+                guard let d = wordDur[i], !weakSet.contains(i), timingWeakCount < 4 else { continue }
+                let c = norms[i]
+                let isFunc = stopWords.contains(c) || deck.resolveIsFunctionWord(rawTokens[i])
+                guard isFunc, !timingStrongWords.contains(c) else { continue }
+                let pc = Double(max(1, sounds[i]?.count ?? max(2, cleanLetters(rawTokens[i]).count / 2)))
+                let expected = pc * msPerPhone
+                guard expected >= 90 else { continue }
+                if Double(d) <= max(80, expected * 0.60), d <= 220 {
+                    timingWeakCount += 1
+                    weakSet.insert(i)
+                    let note = "语音弱读：实际仅 \(d)ms（按本句语速预期约 \(Int(expected))ms）"
+                    addTip(i, i, "弱读/吞音：\(note)")
+                    addAudio(i, i, note)
+                    spans.append(LiaisonSpan(kind: .weakForm, startWord: i, endWord: i,
+                                             fromText: rawTokens[i], tip: note,
+                                             howTo: "「\(rawTokens[i])」是虚词，音频里读得很短（\(d)ms），跟着原声一带而过，不要重读拖长。",
+                                             confidence: 0.85, evidence: note))
+                }
+            }
         }
 
         // C. 关键词（绿字）与意群细线
@@ -543,7 +686,11 @@ public enum SubtitleCoach {
                 weakUnderline: weakSet.contains(i),
                 chunkUnderline: chunkSet.contains(i),
                 gloss: WordGlossEngine.contextualGloss(deck: deck, tokens: rawTokens, index: i),
-                tip: (tips[i] ?? []).prefix(3).joined(separator: "\n")
+                tip: (tips[i] ?? []).prefix(3).joined(separator: "\n"),
+                pauseAfter: pauseAfter[i],
+                gapAfterMs: i < gapAfter.count ? gapAfter[i] : nil,
+                speechDurMs: wordDur[i],
+                audioEvidence: (audioNotes[i] ?? []).prefix(3).joined(separator: "；")
             )
         }
         // 去重排序 spans
@@ -554,7 +701,10 @@ public enum SubtitleCoach {
             seenSpan.insert(key)
             return true
         }
-        return LiaisonAnalysis(words: styles, spans: orderedSpans, legend: legend())
+        return LiaisonAnalysis(words: styles, spans: orderedSpans, legend: legend(),
+                               audioCalibrated: hasAudioTiming,
+                               pauseCount: pausedBoundary.count,
+                               tightLinkCount: tightMarkedPairs)
     }
 
     public static func keyWordLessons(deck: Deck, s: Sentence, courseSentences: [Sentence]) -> [KeyWordLesson] {

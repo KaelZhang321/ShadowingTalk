@@ -9,8 +9,8 @@
 
 | 项目 | 说明 |
 |---|---|
-| 当前版本 | **2.3.1**（`CFBundleVersion = 26`），最新 Release [`mac-v2.3.1`](https://github.com/KaelZhang321/ShadowingTalk/releases/tag/mac-v2.3.1) |
-| 当前源码系统要求（非历史 v2.3.1 发布包） | **Apple Silicon（arm64）+ macOS 14.0 及以上**（不支持 Intel） |
+| 当前版本 | **2.3.2**（`CFBundleVersion = 27`），最新 Release [`mac-v2.3.2`](https://github.com/KaelZhang321/ShadowingTalk/releases/tag/mac-v2.3.2) |
+| 当前源码系统要求（非历史 v2.3.2 发布包） | **Apple Silicon（arm64）+ macOS 14.0 及以上**（不支持 Intel） |
 | 应用包 / Bundle ID | `ShadowingTalk.app`（可执行文件 `ShadowingTalk`）/ `com.fubao.shadow.mac`（保持不变） |
 | 默认数据来源 | **本机独立引擎**（仅监听 `127.0.0.1`，内嵌 Python 3.12 + yt-dlp + deno + 预置语料，无需另装 Python / ffmpeg / Node） |
 | 远程服务端 | 可选模式，可在「设置 → 数据来源」切换（如 Android TV 使用的 `http://152.136.109.23:8765`） |
@@ -28,10 +28,10 @@
 
 ## 下载与安装
 
-- **DMG（推荐）**：[ShadowingTalk-v2.3.1-macOS-arm64.dmg](https://github.com/KaelZhang321/ShadowingTalk/releases/download/mac-v2.3.1/ShadowingTalk-v2.3.1-macOS-arm64.dmg)（88,104,040 B）
-  - SHA-256：`3eaaaed0d132ab477cd578ce588332895c6c115808cf79bb33363af04b8cbe7c`
-- **ZIP**：[ShadowingTalk-v2.3.1-macOS-arm64.zip](https://github.com/KaelZhang321/ShadowingTalk/releases/download/mac-v2.3.1/ShadowingTalk-v2.3.1-macOS-arm64.zip)（81,853,166 B）
-  - SHA-256：`f5be3a5efa4c271adb61bcae95572e79797795878787336c7ddf8ceefaff7ea9`
+- **DMG（推荐）**：[ShadowingTalk-v2.3.2-macOS-arm64.dmg](https://github.com/KaelZhang321/ShadowingTalk/releases/download/mac-v2.3.2/ShadowingTalk-v2.3.2-macOS-arm64.dmg)（88,129,694 B）
+  - SHA-256：`d11849b5c0adfb9357fba0b0cbe6a3e92371778ebc025b44abd22d118113eb36`
+- **ZIP**：[ShadowingTalk-v2.3.2-macOS-arm64.zip](https://github.com/KaelZhang321/ShadowingTalk/releases/download/mac-v2.3.2/ShadowingTalk-v2.3.2-macOS-arm64.zip)（81,869,522 B）
+  - SHA-256：`d56a873b0176a634996ba73b9ecd7d271fb4603d982ce503844678c1f2b09256`
 
 打开 DMG 后把 `ShadowingTalk.app` 拖入 `Applications`（镜像内已带快捷方式）。所有历史版本永久保留在 [GitHub Releases](https://github.com/KaelZhang321/ShadowingTalk/releases)（`mac-v1.0.0`～`mac-v2.0.0` 等，不覆盖不删除）。
 
@@ -100,6 +100,15 @@ xattr -dr com.apple.quarantine /Applications/ShadowingTalk.app
 <td align="center" colspan="2"><a href="docs/screenshots-v2.2/48_phrase_selection_gloss.png"><img src="docs/screenshots-v2.2/48_phrase_selection_gloss.png" width="720" alt="多词选择与词下释义" /></a><br/><sub>多词选中高亮 · 逐词中文 + Good morning 整体对应「早上好」（v2.2）</sub></td>
 </tr>
 </table>
+
+## v2.3.2 更新摘要（语音时长证据校准连读标注）
+
+- **语音时长证据**：利用 ASR/强制对齐的逐词起止时间（`WordItem.t` / `e`）计算词间静音间隔与实际词长，与 CMU 音素规则融合。
+- **停顿断连**：词间明显停顿（约 ≥120ms）时抑制跨停顿的辅元连读、同化与不完全爆破误标，并在字幕词间显示灰色停顿竖线、图例新增「语音停顿断连」。
+- **紧连确认**：词间间隙 ≤50ms 的连读/同化/失爆提升置信度并写入语音证据（tooltip 与精讲拆解显示「语音紧连：Xms」）。
+- **语音弱读**：虚词实际发音时长显著短于本句语速预期时自动标弱读并显示实际时长；否定/强调词不自动弱读。
+- **安全回退**：旧语料无词尾时间 `e` 时完全回退纯音系规则，不因缺时间戳抑制标注。
+- **验证**：`swift test` **168/168 PASS**（新增紧连/停顿/旧语料回退/时长弱读测试）。
 
 ## v2.3.1 更新摘要（100LS 97 遍暂停/切句）
 

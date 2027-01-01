@@ -151,6 +151,68 @@ final class SubtitleCoachAndTailTests: XCTestCase {
         XCTAssertFalse(ModePolicy.shouldHoldForZhSubtitles(sessionMode: .ls100, lsStage: .zhSubtitle, zhReadyCount: 0, zhTotalCount: 0, allowEarly: false))
     }
 
+    func testSpeechTimingTightGapConfirmsAndPauseSuppressesLiaison() {
+        // 紧连：climb up / an hour 词间间隔 10ms → 连读确认；停顿：an ‖ hour 间隔 160ms → 抑制连读并标停顿
+        let tightTokens = ["climb", "up"]
+        let tightWords = [
+            WordItem(w: "climb", t: 0, e: 250),
+            WordItem(w: "up", t: 260, e: 420)
+        ]
+        let tightS = Sentence(text: "climb up", startMs: 0, endMs: 500, durMs: 500, words: tightWords, changes: [], chunks: [])
+        let tight = SubtitleCoach.analyze(s: tightS, deck: Deck())
+        XCTAssertTrue(tight.words[0].linkUnderline && tight.words[1].linkUnderline, "紧连应保留连读浪线")
+        XCTAssertTrue(tight.audioCalibrated)
+        XCTAssertEqual(tight.tightLinkCount, 1)
+        XCTAssertEqual(tight.pauseCount, 0)
+        let linkSpan = tight.spans.first { $0.kind == .linking }
+        XCTAssertNotNil(linkSpan)
+        XCTAssertGreaterThanOrEqual(linkSpan?.confidence ?? 0, 0.9, "紧连应提升置信度")
+        XCTAssertTrue(linkSpan?.evidence.contains("10ms") ?? false, "证据应含真实间隔")
+        XCTAssertFalse(tight.words[0].pauseAfter)
+        XCTAssertEqual(tight.words[0].gapAfterMs, 10)
+        XCTAssertEqual(tight.words[0].speechDurMs, 250)
+
+        // 明显停顿（160ms）：an 与 hour 之间不连读，并标出停顿标记
+        let pauseWords = [
+            WordItem(w: "an", t: 0, e: 180),
+            WordItem(w: "hour", t: 340, e: 600)
+        ]
+        let pauseS = Sentence(text: "an hour", startMs: 0, endMs: 700, durMs: 700, words: pauseWords, changes: [], chunks: [])
+        let paused = SubtitleCoach.analyze(s: pauseS, deck: Deck())
+        XCTAssertFalse(paused.words[0].linkUnderline, "跨停顿不应标连读")
+        XCTAssertFalse(paused.words[1].linkUnderline, "跨停顿不应标连读")
+        XCTAssertTrue(paused.words[0].pauseAfter, "应标出停顿断点")
+        XCTAssertEqual(paused.words[0].gapAfterMs, 160)
+        XCTAssertEqual(paused.pauseCount, 1)
+        XCTAssertTrue(paused.spans.allSatisfy { $0.kind != .linking }, "跨停顿不应生成连读 span")
+        XCTAssertTrue(paused.words[0].audioEvidence.contains("停顿"), "应记录语音停顿证据")
+
+        // 无 e 的旧语料：不采信时间、不得误抑制原有连读
+        let oldS = Sentence(text: "an hour", startMs: 0, endMs: 600, durMs: 600,
+                            words: [WordItem(w: "an", t: 0), WordItem(w: "hour", t: 300)], changes: [], chunks: [])
+        let legacy = SubtitleCoach.analyze(s: oldS, deck: Deck())
+        XCTAssertFalse(legacy.audioCalibrated, "无词尾时间不应声称语音校准")
+        XCTAssertTrue(legacy.words[0].linkUnderline && legacy.words[1].linkUnderline, "旧语料回退规则仍应标连读")
+        XCTAssertFalse(legacy.words[0].pauseAfter)
+    }
+
+    func testSpeechTimingDetectsShortWeakFunctionWord() {
+        // I / can / do / it：can 仅 45ms，明显短于本句语速预期 → 自动标语音弱读
+        let words = [
+            WordItem(w: "I", t: 0, e: 120),
+            WordItem(w: "can", t: 120, e: 165),
+            WordItem(w: "do", t: 165, e: 285),
+            WordItem(w: "it", t: 285, e: 405)
+        ]
+        let s = Sentence(text: "I can do it", startMs: 0, endMs: 500, durMs: 500, words: words, changes: [], chunks: [])
+        let a = SubtitleCoach.analyze(s: s, deck: Deck())
+        XCTAssertTrue(a.audioCalibrated)
+        XCTAssertTrue(a.words[1].weakUnderline, "超短虚词 can 应标语音弱读")
+        XCTAssertTrue(a.words[1].audioEvidence.contains("语音弱读：实际仅 45ms"), "应写明实际时长：\(a.words[1].audioEvidence)")
+        XCTAssertTrue(a.spans.contains { $0.kind == .weakForm && $0.startWord == 1 && $0.confidence >= 0.85 })
+        XCTAssertFalse(a.words[2].weakUnderline, "正常时长的 do 不应误标弱读")
+    }
+
     func testCmuPhonemeRulesFixSilentEComingAndYGlide() {
         let tokens = ["Going", "to", "like", "the", "apple", "and", "an", "hour", "this", "use", "did", "use", "this", "year", "large", "building", "climb", "up"]
         let words = tokens.enumerated().map { WordItem(w: $0.element, t: $0.offset * 300) }

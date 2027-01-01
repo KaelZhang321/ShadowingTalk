@@ -205,9 +205,35 @@ struct LiaisonSubtitleView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(isCollected
-              ? "「\(raw)」已在复习牌组中（奶油黄底标记）· 点击查看词卡"
-              : (st?.tip.isEmpty == false ? st!.tip : "点击「\(raw)」查看词卡"))
+        .overlay(alignment: .trailing) {
+            // 语音停顿标记：音频里该词与后词之间有明显停顿，提示此处断开读
+            if showLiaison && (st?.pauseAfter ?? false) {
+                RoundedRectangle(cornerRadius: 1.5)
+                    .fill(Color(hex: 0x94A3B8))
+                    .frame(width: 2.5, height: max(10, fontSize * 0.78))
+                    .offset(x: 3.2)
+                    .allowsHitTesting(false)
+            }
+        }
+        .help(helpText(raw: raw, st: st, isCollected: isCollected))
+    }
+
+    private func helpText(raw: String, st: WordLiaisonStyle?, isCollected: Bool) -> String {
+        var parts: [String] = []
+        if isCollected {
+            parts.append("「\(raw)」已在复习牌组中（奶油黄底标记）· 点击查看词卡")
+        } else if let t = st?.tip, !t.isEmpty {
+            parts.append(t)
+        } else {
+            parts.append("点击「\(raw)」查看词卡")
+        }
+        if let ev = st?.audioEvidence, !ev.isEmpty {
+            parts.append("语音证据：" + ev)
+        }
+        if let d = st?.speechDurMs, d > 0 {
+            parts.append("音频时长 \(d)ms")
+        }
+        return parts.joined(separator: "\n")
     }
 
     /// 短语整体对应条：优先固定搭配（如 Good morning ↔ 早上好），再补充不重叠的句内意群
@@ -304,6 +330,12 @@ struct LiaisonLegendBar: View {
             if showGloss {
                 legendItem(detail: SubtitleCoach.legend()[4].detail) {
                     Text("词下中文释义").font(.system(size: compact ? 9.5 : 11, weight: .semibold)).foregroundStyle(glossTeal)
+                }
+            }
+            legendItem(detail: SubtitleCoach.legend().last(where: { $0.lineStyle == "pause" })?.detail ?? "灰色竖线：音频中两词之间有明显停顿，跨停顿不连读。") {
+                HStack(spacing: 4) {
+                    RoundedRectangle(cornerRadius: 1).fill(Color(hex: 0x94A3B8)).frame(width: 2.5, height: 11)
+                    Text("语音停顿").font(.system(size: compact ? 9.5 : 11, weight: .semibold)).foregroundStyle(Color(hex: 0x64748B))
                 }
             }
             legendItem(detail: "已加入生词 / 短语复习牌组的单词，以奶油黄底色高亮；点击可查看词卡或取消星标") {
