@@ -9,8 +9,8 @@
 
 | 项目 | 说明 |
 |---|---|
-| 当前版本 | **2.3.3**（`CFBundleVersion = 28`），最新 Release [`mac-v2.3.3`](https://github.com/KaelZhang321/ShadowingTalk/releases/tag/mac-v2.3.3) |
-| 当前源码系统要求（非历史 v2.3.3 发布包） | **Apple Silicon（arm64）+ macOS 14.0 及以上**（不支持 Intel） |
+| 当前版本 | **2.3.4**（`CFBundleVersion = 29`），最新 Release [`mac-v2.3.4`](https://github.com/KaelZhang321/ShadowingTalk/releases/tag/mac-v2.3.4) |
+| 当前源码系统要求（非历史 v2.3.4 发布包） | **Apple Silicon（arm64）+ macOS 14.0 及以上**（不支持 Intel） |
 | 应用包 / Bundle ID | `ShadowingTalk.app`（可执行文件 `ShadowingTalk`）/ `com.fubao.shadow.mac`（保持不变） |
 | 默认数据来源 | **本机独立引擎**（仅监听 `127.0.0.1`，内嵌 Python 3.12 + yt-dlp + deno + 预置语料，无需另装 Python / ffmpeg / Node） |
 | 远程服务端 | 可选模式，可在「设置 → 数据来源」切换（如 Android TV 使用的 `http://152.136.109.23:8765`） |
@@ -28,10 +28,10 @@
 
 ## 下载与安装
 
-- **DMG（推荐）**：[ShadowingTalk-v2.3.3-macOS-arm64.dmg](https://github.com/KaelZhang321/ShadowingTalk/releases/download/mac-v2.3.3/ShadowingTalk-v2.3.3-macOS-arm64.dmg)（88,201,003 B）
-  - SHA-256：`470538b4369cdc65092f16a44c556d6e6c976e0cc8b512b08421da96a539114b`
-- **ZIP**：[ShadowingTalk-v2.3.3-macOS-arm64.zip](https://github.com/KaelZhang321/ShadowingTalk/releases/download/mac-v2.3.3/ShadowingTalk-v2.3.3-macOS-arm64.zip)（81,921,712 B）
-  - SHA-256：`f1bb49cb703e277624ad2bfc5a993f0a603d61fbd7bf89f25b90d110234ec09c`
+- **DMG（推荐）**：[ShadowingTalk-v2.3.4-macOS-arm64.dmg](https://github.com/KaelZhang321/ShadowingTalk/releases/download/mac-v2.3.4/ShadowingTalk-v2.3.4-macOS-arm64.dmg)（88,229,320 B）
+  - SHA-256：`faa4bbdeac98d3150c0f05f1b9ddc8c293f7b67fa324ede4672c8fc29106b7a5`
+- **ZIP**：[ShadowingTalk-v2.3.4-macOS-arm64.zip](https://github.com/KaelZhang321/ShadowingTalk/releases/download/mac-v2.3.4/ShadowingTalk-v2.3.4-macOS-arm64.zip)（81,931,761 B）
+  - SHA-256：`3d91022efe534316f78e5fa3fffc105885fc09d9be9e41e5357c65ca97101f59`
 
 打开 DMG 后把 `ShadowingTalk.app` 拖入 `Applications`（镜像内已带快捷方式）。所有历史版本永久保留在 [GitHub Releases](https://github.com/KaelZhang321/ShadowingTalk/releases)（`mac-v1.0.0`～`mac-v2.0.0` 等，不覆盖不删除）。
 
@@ -100,6 +100,11 @@ xattr -dr com.apple.quarantine /Applications/ShadowingTalk.app
 <td align="center" colspan="2"><a href="docs/screenshots-v2.2/48_phrase_selection_gloss.png"><img src="docs/screenshots-v2.2/48_phrase_selection_gloss.png" width="720" alt="多词选择与词下释义" /></a><br/><sub>多词选中高亮 · 逐词中文 + Good morning 整体对应「早上好」（v2.2）</sub></td>
 </tr>
 </table>
+
+## v2.3.4 更新摘要（句卡工具折叠 + 左右栏自适应）
+
+- 右侧逐句句卡工具分组折叠：默认只显示「更多工具」、一键收藏星标、已激活状态（循环中/复习中）与「···」菜单；点击「更多工具」展开词下释义 / 循环本句 / AI 深解，句卡更紧凑。
+- 左右栏按窗口宽度自适应：≥1400pt 左栏 66% / 右栏 34%，1100–1399pt 左栏 60%，<1100pt 左栏 55% 并同步收窄页边距与栏间距；右栏始终保留最小可读宽度。
 
 ## v2.3.3 更新摘要（字幕区手动拖拽调宽高 + 学习页 UX）
 

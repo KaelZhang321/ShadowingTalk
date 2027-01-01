@@ -25,6 +25,7 @@ struct PracticeView: View {
     @State private var showAllSections = false
     @State private var scoreExpanded = false
     @State private var onlyChangesFilter = false
+    @State private var expandedCardTools: Set<Int> = []
     @State private var popMode = false
     @State private var popSub = false
     @State private var popFont = false
@@ -90,21 +91,46 @@ struct PracticeView: View {
         )
     }
 
+    private struct PracticeColumnMetrics {
+        let left: CGFloat
+        let right: CGFloat
+        let hPad: CGFloat
+        let gap: CGFloat
+    }
+
+    private func practiceColumnMetrics(totalWidth: CGFloat) -> PracticeColumnMetrics {
+        let hPad: CGFloat = totalWidth >= 1400 ? 28 : (totalWidth >= 1100 ? 20 : 14)
+        let gap: CGFloat = totalWidth >= 1400 ? 22 : (totalWidth >= 1100 ? 16 : 12)
+        let avail = max(560, totalWidth - hPad * 2 - gap)
+        let ratio: CGFloat = totalWidth >= 1400 ? 0.66 : (totalWidth >= 1100 ? 0.60 : 0.55)
+        let minLeft: CGFloat = totalWidth >= 1100 ? 480 : 420
+        let minRight: CGFloat = totalWidth >= 1100 ? 320 : 280
+        var left = max(minLeft, avail * ratio)
+        var right = avail - left
+        if right < minRight {
+            right = minRight
+            left = max(320, avail - right)
+        }
+        if left < minLeft, avail >= minLeft + minRight {
+            left = minLeft
+            right = avail - left
+        }
+        return PracticeColumnMetrics(left: left, right: max(240, right), hPad: hPad, gap: gap)
+    }
+
     private var mainLayout: some View {
         GeometryReader { geo in
-            let availW = geo.size.width - 28 * 2 - 22
-            let leftW = max(480, availW * (2.0 / 3.0))
-
+            let m = practiceColumnMetrics(totalWidth: geo.size.width)
             VStack(spacing: 0) {
                 playerTopBar
 
-                HStack(alignment: .top, spacing: 22) {
+                HStack(alignment: .top, spacing: m.gap) {
                     leftColumn
-                        .frame(width: leftW)
+                        .frame(width: m.left)
                     rightPanel
-                        .frame(width: max(320, geo.size.width - leftW - 78))
+                        .frame(width: m.right)
                 }
-                .padding(.horizontal, 28)
+                .padding(.horizontal, m.hPad)
                 .padding(.top, 10)
                 .padding(.bottom, 20)
             }
@@ -1441,8 +1467,92 @@ struct PracticeView: View {
                 .help(isThisRecording ? "结束本次录音并立即评分" : "定位到这一句并录音评分；说完再点一次结束")
             }
 
-            // 次级工具行：文字标签清晰的胶囊按钮（词下释义 / 收藏 / AB循环 / AI深解 / 复习 / 更多）
-            HStack(spacing: 0) {
+            // 次级工具行：分组折叠——默认只展示「更多工具」与已激活状态，展开后显示常用胶囊按钮
+            let toolsExpanded = expandedCardTools.contains(idx)
+            HStack(spacing: 6) {
+                Button {
+                    if toolsExpanded { expandedCardTools.remove(idx) }
+                    else { expandedCardTools.insert(idx) }
+                } label: {
+                    Label(toolsExpanded ? "收起工具" : "更多工具",
+                          systemImage: toolsExpanded ? "chevron.up.circle.fill" : "slider.horizontal.3")
+                        .font(.system(size: 11, weight: .bold))
+                }
+                .buttonStyle(QueuePillButtonStyle(active: toolsExpanded, activeColor: Theme.primaryBlue,
+                                                   inactiveTint: Theme.textPrimary, inactiveBg: Theme.softGray))
+                .help(toolsExpanded ? "收起本句工具" : "展开词下释义 / 循环本句 / AI 深解")
+
+                Button { session.toggleQueueStar(idx) } label: {
+                    Image(systemName: saved ? "star.fill" : "star")
+                        .font(.system(size: 11.5, weight: .bold))
+                        .foregroundStyle(saved ? Theme.amber : Theme.orangeDeep)
+                        .frame(width: 26, height: 24)
+                        .background(RoundedRectangle(cornerRadius: 8).fill(saved ? Theme.yellow.opacity(0.18) : Theme.softGray))
+                }
+                .buttonStyle(.plain)
+                .help(saved ? "已在短语库中，点击取消收藏" : "收藏本句到短语库")
+
+                if !toolsExpanded {
+                    if abOnForRow {
+                        Text("循环中")
+                            .font(.system(size: 9.5, weight: .bold)).foregroundStyle(Theme.primaryBlueDark)
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(Capsule().fill(Theme.skyLight))
+                    }
+                    if inReview {
+                        Text("复习中")
+                            .font(.system(size: 9.5, weight: .bold)).foregroundStyle(Theme.orangeDeep)
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(Capsule().fill(Color(hex: 0xFEF3C7)))
+                    }
+                }
+
+                Spacer(minLength: 2)
+
+                Menu {
+                    Button("循环播放本句 AB（保留句间停顿）") {
+                        session.loopSentenceAB(idx)
+                        session.flashCardNotice(idx, icon: "repeat.circle.fill", text: "已开启本句区间循环播放", tone: "green", duration: 5)
+                    }
+                    Button("单句循环开关（当前：\(session.loopCurrentSentence ? "开" : "关")）") {
+                        session.setSingleLoop(!session.loopCurrentSentence)
+                        session.flashCardNotice(idx, icon: "repeat", text: session.loopCurrentSentence ? "已开启单句循环（播放本句时不断重复）" : "已关闭单句循环", tone: "blue", duration: 4)
+                    }
+                    Button(inReview ? "移出明日复习清单" : "加入明日复习清单") { session.toggleQueueReview(idx) }
+                    Button("导出本句原声片段 (.m4a)") {
+                        session.exportLocalAudioClip(startMs: s.startMs + session.subtitleDelayMs,
+                                                     endMs: s.endMs + session.subtitleDelayMs,
+                                                     defaultName: "句子\(idx + 1)_\(s.startMs)ms")
+                        session.flashCardNotice(idx, icon: "square.and.arrow.up", text: "已发起原声导出（若提示未缓存请先播放一次本课）", tone: "blue", duration: 5)
+                    }
+                    Button("生成这句三卡精讲") {
+                        if !recorder.isRecording { session.P.s = idx }
+                        session.openLessonForSentence(idx)
+                        session.rightTab = 2
+                    }
+                    Button("传统整句模板讲解") {
+                        if !recorder.isRecording { session.P.s = idx }
+                        session.aiExplainSentence()
+                    }
+                    Divider()
+                    Button("定位到列表中央并高亮") {
+                        if !recorder.isRecording { session.P.s = idx }
+                        locateNonce += 1
+                        highlightRow(idx)
+                    }
+                } label: {
+                    Text("···")
+                        .font(.system(size: 14, weight: .heavy))
+                        .foregroundStyle(Theme.textSecondary)
+                        .frame(width: 30, height: 26)
+                        .background(RoundedRectangle(cornerRadius: 8).fill(Theme.softGray))
+                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.borderGray, lineWidth: 1))
+                }
+                .menuStyle(.borderlessButton).fixedSize()
+                .help("更多：导出原声 / 单句循环 / 三卡精讲")
+            }
+
+            if toolsExpanded {
                 FlowLayout(spacing: 6, rowSpacing: 6) {
                     if (session.subMode == .english || session.subMode == .gloss),
                        session.mode != .ls100 || session.ls100Progress.lsStage.needsEnglishSubsAllowed {
@@ -1454,13 +1564,6 @@ struct PracticeView: View {
                         .buttonStyle(QueuePillButtonStyle(active: glossOn, activeColor: Theme.brandGreen, inactiveTint: Theme.brandGreenDark))
                         .help("切换所有句子的单词下方中文短释义")
                     }
-
-                    Button { session.toggleQueueStar(idx) } label: {
-                        Label(saved ? "已收藏" : "收藏", systemImage: saved ? "star.fill" : "star")
-                            .font(.system(size: 11, weight: .bold))
-                    }
-                    .buttonStyle(QueuePillButtonStyle(active: saved, activeColor: Theme.amber, inactiveTint: Theme.orangeDeep, inactiveBg: Color(hex: 0xFFFDF5)))
-                    .help(saved ? "已在短语库中，点击取消收藏" : "收藏本句到短语库")
 
                     Button { session.toggleQueueAB(idx) } label: {
                         Label(abOnForRow ? "循环中" : "循环本句", systemImage: "repeat.1")
@@ -1479,48 +1582,6 @@ struct PracticeView: View {
                     }
                     .buttonStyle(QueuePillButtonStyle(active: false, activeColor: Theme.brandGreen, inactiveTint: Theme.primaryBlueDark, inactiveBg: Color(hex: 0xF0F6FC)))
                     .help("解析本句语法结构、连读弱读与被吞掉的词")
-
-                    Menu {
-                        Button("循环播放本句 AB（保留句间停顿）") {
-                            session.loopSentenceAB(idx)
-                            session.flashCardNotice(idx, icon: "repeat.circle.fill", text: "已开启本句区间循环播放", tone: "green", duration: 5)
-                        }
-                        Button("单句循环开关（当前：\(session.loopCurrentSentence ? "开" : "关")）") {
-                            session.setSingleLoop(!session.loopCurrentSentence)
-                            session.flashCardNotice(idx, icon: "repeat", text: session.loopCurrentSentence ? "已开启单句循环（播放本句时不断重复）" : "已关闭单句循环", tone: "blue", duration: 4)
-                        }
-                        Button(inReview ? "移出明日复习清单" : "加入明日复习清单") { session.toggleQueueReview(idx) }
-                        Button("导出本句原声片段 (.m4a)") {
-                            session.exportLocalAudioClip(startMs: s.startMs + session.subtitleDelayMs,
-                                                         endMs: s.endMs + session.subtitleDelayMs,
-                                                         defaultName: "句子\(idx + 1)_\(s.startMs)ms")
-                            session.flashCardNotice(idx, icon: "square.and.arrow.up", text: "已发起原声导出（若提示未缓存请先播放一次本课）", tone: "blue", duration: 5)
-                        }
-                        Button("生成这句三卡精讲") {
-                            if !recorder.isRecording { session.P.s = idx }
-                            session.openLessonForSentence(idx)
-                            session.rightTab = 2
-                        }
-                        Button("传统整句模板讲解") {
-                            if !recorder.isRecording { session.P.s = idx }
-                            session.aiExplainSentence()
-                        }
-                        Divider()
-                        Button("定位到列表中央并高亮") {
-                            if !recorder.isRecording { session.P.s = idx }
-                            locateNonce += 1
-                            highlightRow(idx)
-                        }
-                    } label: {
-                        Text("···")
-                            .font(.system(size: 14, weight: .heavy))
-                            .foregroundStyle(Theme.textSecondary)
-                            .frame(width: 30, height: 26)
-                            .background(RoundedRectangle(cornerRadius: 8).fill(Theme.softGray))
-                            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.borderGray, lineWidth: 1))
-                    }
-                    .menuStyle(.borderlessButton).fixedSize()
-                    .help("更多：导出原声 / 单句循环 / 三卡精讲")
                 }
             }
 
