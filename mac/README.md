@@ -9,8 +9,8 @@
 
 | 项目 | 说明 |
 |---|---|
-| 当前版本 | **2.3.0**（`CFBundleVersion = 25`），最新 Release [`mac-v2.3.0`](https://github.com/KaelZhang321/ShadowingTalk/releases/tag/mac-v2.3.0) |
-| 当前源码系统要求（非历史 v2.3.0 发布包） | **Apple Silicon（arm64）+ macOS 14.0 及以上**（不支持 Intel） |
+| 当前版本 | **2.3.1**（`CFBundleVersion = 26`），最新 Release [`mac-v2.3.1`](https://github.com/KaelZhang321/ShadowingTalk/releases/tag/mac-v2.3.1) |
+| 当前源码系统要求（非历史 v2.3.1 发布包） | **Apple Silicon（arm64）+ macOS 14.0 及以上**（不支持 Intel） |
 | 应用包 / Bundle ID | `ShadowingTalk.app`（可执行文件 `ShadowingTalk`）/ `com.fubao.shadow.mac`（保持不变） |
 | 默认数据来源 | **本机独立引擎**（仅监听 `127.0.0.1`，内嵌 Python 3.12 + yt-dlp + deno + 预置语料，无需另装 Python / ffmpeg / Node） |
 | 远程服务端 | 可选模式，可在「设置 → 数据来源」切换（如 Android TV 使用的 `http://152.136.109.23:8765`） |
@@ -28,10 +28,10 @@
 
 ## 下载与安装
 
-- **DMG（推荐）**：[ShadowingTalk-v2.3.0-macOS-arm64.dmg](https://github.com/KaelZhang321/ShadowingTalk/releases/download/mac-v2.3.0/ShadowingTalk-v2.3.0-macOS-arm64.dmg)（88,106,829 B）
-  - SHA-256：`830bae40b3e7c232d6e5dffea957c91e0ca398d571fbc477f622fa7b63aa0ad4`
-- **ZIP**：[ShadowingTalk-v2.3.0-macOS-arm64.zip](https://github.com/KaelZhang321/ShadowingTalk/releases/download/mac-v2.3.0/ShadowingTalk-v2.3.0-macOS-arm64.zip)（81,851,243 B）
-  - SHA-256：`dbb06edf7986d473c87d46c18030e4762b8d01b0b0368582df5aae0c961c3f2b`
+- **DMG（推荐）**：[ShadowingTalk-v2.3.1-macOS-arm64.dmg](https://github.com/KaelZhang321/ShadowingTalk/releases/download/mac-v2.3.1/ShadowingTalk-v2.3.1-macOS-arm64.dmg)（88,104,040 B）
+  - SHA-256：`3eaaaed0d132ab477cd578ce588332895c6c115808cf79bb33363af04b8cbe7c`
+- **ZIP**：[ShadowingTalk-v2.3.1-macOS-arm64.zip](https://github.com/KaelZhang321/ShadowingTalk/releases/download/mac-v2.3.1/ShadowingTalk-v2.3.1-macOS-arm64.zip)（81,853,166 B）
+  - SHA-256：`f5be3a5efa4c271adb61bcae95572e79797795878787336c7ddf8ceefaff7ea9`
 
 打开 DMG 后把 `ShadowingTalk.app` 拖入 `Applications`（镜像内已带快捷方式）。所有历史版本永久保留在 [GitHub Releases](https://github.com/KaelZhang321/ShadowingTalk/releases)（`mac-v1.0.0`～`mac-v2.0.0` 等，不覆盖不删除）。
 
@@ -100,6 +100,12 @@ xattr -dr com.apple.quarantine /Applications/ShadowingTalk.app
 <td align="center" colspan="2"><a href="docs/screenshots-v2.2/48_phrase_selection_gloss.png"><img src="docs/screenshots-v2.2/48_phrase_selection_gloss.png" width="720" alt="多词选择与词下释义" /></a><br/><sub>多词选中高亮 · 逐词中文 + Good morning 整体对应「早上好」（v2.2）</sub></td>
 </tr>
 </table>
+
+## v2.3.1 更新摘要（100LS 97 遍暂停/切句）
+
+- 97 遍整节播放中按空格：暂停并保持当前句与音频位置，不再跳回第一句；再次按空格从暂停处继续。
+- 97 遍（及第 1/2/3/4 阶段）按 ←/→ 切句后自动开始播放当前句，无需再按空格才会出声；单句暂停/结束后按空格重听当前句，不再掉回整节第一句。
+- 切句时清理旧整节播放与暂停状态，避免旧音频恢复导致位置错乱；单句播放不增加整节 97 遍计数。
 
 ## v2.3.0 更新摘要（翻译详情 / 划词 / 本地语音 / SOE / 连读）
 

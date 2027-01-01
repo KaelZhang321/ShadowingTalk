@@ -77,6 +77,8 @@ final class PracticeSession: ObservableObject {
 
     // 腾讯云口语评测（SOE）与字幕重校状态
     @Published var soeResultsByStart: [Int: SOEEvaluation] = [:]
+    /// 最近一次起播是否为单句播放（←/→ 切句或第3/4步）；用于暂停后按空格恢复当前句而不是跳回整节开头
+    private var lastPlaybackWasSingleSentence = false
     @Published var soeLoading = false
     @Published var soeErr: String = ""
     private var soeToken = 0
@@ -1688,6 +1690,7 @@ extension PracticeSession {
 
     func playFreeCurrent() {
         if holdPlaybackForOriginalVideo({ [weak self] in self?.playFreeCurrent() }) { return }
+        lastPlaybackWasSingleSentence = true
         stopRangeFollow()
         // 第2遍中文字幕单句播放入口同样遵守「本节字幕未就绪不先放」
         if mode == .ls100, ls100Progress.lsStage == .zhSubtitle, shouldHoldZhPlayback, streamReady {
@@ -1731,7 +1734,14 @@ extension PracticeSession {
         prefetchSentenceClip(at: P.s + 1)
         let prefixLabel: String = {
             switch mode {
-            case .ls100: return ls100Progress.lsStage == .zhSubtitle ? "中文字幕核对" : "英文字幕精学"
+            case .ls100:
+                switch ls100Progress.lsStage {
+                case .blindPass: return "第1遍无字幕盲听"
+                case .zhSubtitle: return "中文字幕核对"
+                case .enSubtitle: return "英文字幕精学"
+                case .segmentDrill: return "片段循环"
+                case .blindHundred: return "第5步盲跟复诵"
+                }
             case .sevenStep: return "七步 · 单句试听"
             case .freeListen: return "自由精听"
             }
@@ -2427,6 +2437,7 @@ extension PracticeSession {
             stageAllowsLoop: ModePolicy.ls100AllowsLoopTools(ls100Progress.lsStage)
         )
         lsPhase = .idle
+        lastPlaybackWasSingleSentence = false
         lsSpeakRemaining = 0
         applyAutomaticSubMode(ls100Progress.lsStage.defaultSubtitleMode)
         persistLS100()
@@ -2461,6 +2472,7 @@ extension PracticeSession {
 
     func playLS100Range() {
         if holdPlaybackForOriginalVideo({ [weak self] in self?.playLS100Range() }) { return }
+        lastPlaybackWasSingleSentence = false
         guard streamReady, let url = effectiveAudioURL() else { retryStream(); return }
         // 100LS 第2遍中文字幕阶段：字幕未全部就绪前绝不先放视频/声音，等就绪后自动开始
         if ls100Progress.lsStage == .zhSubtitle {
@@ -2634,8 +2646,16 @@ extension PracticeSession {
                 beginZhWaitForCurrentSection()
                 return
             }
-            if player.isPlaying { pausePlayback() }
-            else if P.paused, !player.isSeeking, !player.isPreparing, currentExactClip == nil {
+            if player.isPlaying {
+                pausePlayback()
+                return
+            }
+            if P.paused, !player.isSeeking, !player.isPreparing {
+                // 单句播放（←/→ 切句后自动起播）暂停：按原句断点恢复，绝不要掉回整节开头
+                if currentExactClip != nil || lastPlaybackWasSingleSentence {
+                    toggleFreePlay()
+                    return
+                }
                 if holdPlaybackForOriginalVideo({ [weak self] in self?.playLS100Range() }) { return }
                 if player.resume() {
                     P.paused = false; P.playing = true; lsPhase = .listen
@@ -2645,10 +2665,10 @@ extension PracticeSession {
                     } else {
                         lapLabel = "继续播放 · \(ls100Progress.lsStage.title)"
                     }
-                } else {
-                    playLS100Range()
+                    return
                 }
-            } else { playLS100Range() }
+            }
+            playLS100Range()
         case .enSubtitle:
             toggleFreePlay()
         case .segmentDrill:
@@ -2663,8 +2683,14 @@ extension PracticeSession {
     }
 
     private func onLS100SentenceChanged(wasActive: Bool) {
+        _ = wasActive
         lsSpeakTimer?.invalidate(); lsSpeakTimer = nil
+        // 先彻底停掉旧句/旧整节音频与暂停状态，避免按空格时恢复旧位置或跳回第一句
         stopRangeFollow()
+        player.pause()
+        P.playing = false
+        P.paused = false
+        currentExactClip = nil
         ls100Progress.sentenceIndex = P.s
         lsPhase = .idle
         persistLS100()
@@ -2672,10 +2698,11 @@ extension PracticeSession {
         applyAutomaticSubMode(ModePolicy.ls100Subtitle(afterStageOrSentenceChangeIn: ls100Progress.lsStage, current: subMode))
         switch ls100Progress.lsStage {
         case .segmentDrill:
-            if wasActive { playLS100ListenPass() }
+            if streamReady { playLS100ListenPass() }
             else { lapLabel = "片段循环 · 第 \(P.s + 1)/\(sentences.count) 句 · 已练 \(ls100Progress.drillPasses(si: P.s))/\(ls100Progress.segmentTarget) 遍（空格开始）" }
         case .enSubtitle:
-            if wasActive { playFreeCurrent() } else { lapLabel = "英文字幕精学 · 第 \(P.s + 1) 句，空格播放 · 点「AI 深解」拆解" }
+            if streamReady { playFreeCurrent() }
+            else { lapLabel = "英文字幕精学 · 第 \(P.s + 1) 句，空格播放 · 点「AI 深解」拆解" }
         case .zhSubtitle:
             cancelZhWait()
             if streamReady && !shouldHoldZhPlayback { playFreeCurrent(); applyAutomaticSubMode(.chinese) }
@@ -2683,6 +2710,17 @@ extension PracticeSession {
             else { lapLabel = "中文字幕核对 · 第 \(P.s + 1) 句" }
         case .blindPass, .blindHundred:
             applyAutomaticSubMode(.hidden)
+            if streamReady {
+                // 与前面几遍一致：←/→ 切到下一句后自动开始播放当前句（暂停用空格，不重新从整节第一句开始）
+                playFreeCurrent()
+                if ls100Progress.lsStage == .blindHundred {
+                    lapLabel = "第5步盲跟 · 第 \(P.s + 1)/\(sentences.count) 句（单句播放不增加整节遍数）"
+                } else {
+                    lapLabel = "第1遍无字幕盲听 · 第 \(P.s + 1)/\(sentences.count) 句"
+                }
+            } else {
+                lapLabel = "\(ls100Progress.lsStage.shortTitle) · 第 \(P.s + 1)/\(sentences.count) 句"
+            }
         }
     }
 
