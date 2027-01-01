@@ -969,46 +969,57 @@ struct VideoStageView: View {
                                 let baseFs: CGFloat = showWordGloss
                                     ? min(isFullscreen ? 21 : 17.5, max(14, (s.words.count > 18 ? 13.5 : session.fontSize * (isFullscreen ? 0.72 : 0.60))))
                                     : min(isFullscreen ? 23 : 18.5, max(14, (s.words.count > 22 ? 14 : session.fontSize * (isFullscreen ? 0.76 : 0.62))))
+                                let zhExtra: CGFloat = (session.showChineseUnderEnglish && !s.zh.isEmpty) ? (isFullscreen ? 32 : 27) : 0
                                 ScrollView(.vertical, showsIndicators: false) {
-                                    if subtitleTextSelectionMode {
-                                        Text(s.text)
-                                            .font(.system(size: baseFs, weight: .semibold))
-                                            .foregroundStyle(Theme.heading)
-                                            .textSelection(.enabled)
-                                            .fixedSize(horizontal: false, vertical: true)
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        if subtitleTextSelectionMode {
+                                            Text(s.text)
+                                                .font(.system(size: baseFs, weight: .semibold))
+                                                .foregroundStyle(Theme.heading)
+                                                .textSelection(.enabled)
+                                                .fixedSize(horizontal: false, vertical: true)
+                                                .frame(maxWidth: .infinity, alignment: .leading)
+                                                .padding(.vertical, 2)
+                                        } else {
+                                            LiaisonSubtitleView(
+                                                sentence: s,
+                                                deck: app.deck,
+                                                showGloss: showWordGloss,
+                                                showLiaison: liaisonMarksOn,
+                                                fontSize: baseFs,
+                                                activeWord: activeWord,
+                                                collectedForms: app.srsDeck.collectedSurfaceForms,
+                                                selectedIndices: session.phraseSelection.sentenceIndex == session.displaySentenceIndex ? session.phraseSelection.indices : [],
+                                                onTapWord: { raw, idx in
+                                                    session.handleWordTap(raw, wordIdx: idx, sentIdx: session.displaySentenceIndex, sentence: s)
+                                                },
+                                                onTapPhrase: { phrase in
+                                                    session.selectedWord = WordCardContext(raw: phrase, ctxS: s, ctxSi: session.displaySentenceIndex, ctxWi: 0)
+                                                }
+                                            )
                                             .frame(maxWidth: .infinity, alignment: .leading)
-                                            .padding(.vertical, 2)
-                                            .background(GeometryReader { contentGeo in
-                                                Color.clear.preference(key: SubtitleContentHeightKey.self, value: contentGeo.size.height)
-                                            })
-                                    } else {
-                                        LiaisonSubtitleView(
-                                            sentence: s,
-                                            deck: app.deck,
-                                            showGloss: showWordGloss,
-                                            showLiaison: liaisonMarksOn,
-                                            fontSize: baseFs,
-                                            activeWord: activeWord,
-                                            collectedForms: app.srsDeck.collectedSurfaceForms,
-                                            selectedIndices: session.phraseSelection.sentenceIndex == session.displaySentenceIndex ? session.phraseSelection.indices : [],
-                                            onTapWord: { raw, idx in
-                                                session.handleWordTap(raw, wordIdx: idx, sentIdx: session.displaySentenceIndex, sentence: s)
-                                            },
-                                            onTapPhrase: { phrase in
-                                                session.selectedWord = WordCardContext(raw: phrase, ctxS: s, ctxSi: session.displaySentenceIndex, ctxWi: 0)
-                                            }
-                                        )
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .background(GeometryReader { contentGeo in
-                                            Color.clear.preference(key: SubtitleContentHeightKey.self, value: contentGeo.size.height)
-                                        })
+                                        }
+                                        if session.showChineseUnderEnglish && !s.zh.isEmpty {
+                                            Text(s.zh)
+                                                .font(.system(size: min(isFullscreen ? 17 : 14, max(11.5, baseFs * 0.74)), weight: .semibold))
+                                                .foregroundStyle(Theme.textSecondary)
+                                                .lineLimit(manualHeight != nil ? 8 : 2)
+                                                .fixedSize(horizontal: false, vertical: true)
+                                                .frame(maxWidth: .infinity, alignment: .leading)
+                                                .textSelection(.enabled)
+                                                .padding(.top, 1)
+                                        }
                                     }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(GeometryReader { contentGeo in
+                                        Color.clear.preference(key: SubtitleContentHeightKey.self, value: contentGeo.size.height)
+                                    })
                                 }
                                 .onPreferenceChange(SubtitleContentHeightKey.self) { height in
                                     if abs(subtitleContentHeight - height) > 0.5 { subtitleContentHeight = height }
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .frame(height: manualHeight == nil ? min(max(32, subtitleContentHeight), showWordGloss ? (isFullscreen ? 124 : 94) : (isFullscreen ? 88 : 64)) : nil)
+                                .frame(height: manualHeight == nil ? min(max(32, subtitleContentHeight), (showWordGloss ? (isFullscreen ? 124 : 94) : (isFullscreen ? 88 : 64)) + zhExtra) : nil)
                                 .frame(maxHeight: manualHeight != nil ? .infinity : nil, alignment: .topLeading)
                             }
                         } else if session.shadowPoseActive {
@@ -1078,6 +1089,15 @@ struct VideoStageView: View {
                             .buttonStyle(.plain)
                             .help("第4步片段循环：切换是否在英文单词正下方显示中文短释义")
                         }
+                        Button { session.toggleChineseUnderEnglish() } label: {
+                            Text(session.showChineseUnderEnglish ? "中文翻译：开" : "中文翻译：关")
+                                .font(.system(size: 9.5, weight: .bold))
+                                .foregroundStyle(session.showChineseUnderEnglish ? Theme.primaryBlueDark : Theme.textSecondary)
+                                .padding(.horizontal, 7).padding(.vertical, 2.5)
+                                .background(Capsule().fill(session.showChineseUnderEnglish ? Theme.skyLight : Theme.softGray))
+                        }
+                        .buttonStyle(.plain)
+                        .help("在英文字幕下方显示中文字幕翻译（默认关闭）")
                         Button { liaisonMarksOn.toggle() } label: {
                             Text(liaisonMarksOn ? "连读标注：开" : "连读标注：关")
                                 .font(.system(size: 9.5, weight: .bold))
@@ -1302,6 +1322,10 @@ struct VideoStageView: View {
                         Button("词下释义") { session.setSubMode(.gloss) }
                         Button("中文字幕") { session.setSubMode(.chinese) }
                         Button("隐藏字幕") { session.setSubMode(.hidden) }
+                        Divider()
+                        Button(session.showChineseUnderEnglish ? "关闭英文下中文翻译" : "显示英文下中文翻译") {
+                            session.toggleChineseUnderEnglish()
+                        }
                     } label: {
                         Text(session.subMode == .chinese ? "中文" : (session.subMode == .gloss ? "词下" : (session.subMode == .hidden ? "字幕关" : "英文")))
                             .font(.system(size: 11, weight: .bold)).foregroundStyle(.white)

@@ -663,6 +663,9 @@ struct PracticeView: View {
                         popItem(session.autoAdvanceSentence ? "连续通读已开（播完接下一句）" : "开启连续通读（逐句停关闭）", icon: "forward.frame", checked: session.autoAdvanceSentence) {
                             session.setAutoAdvanceSentence(!session.autoAdvanceSentence)
                         }
+                        popItem(session.showChineseUnderEnglish ? "英文字幕下中文：开" : "英文字幕下中文：关", icon: "character.book.closed", checked: session.showChineseUnderEnglish) {
+                            session.toggleChineseUnderEnglish()
+                        }
                     }
                 }
 
@@ -1752,6 +1755,16 @@ struct PracticeView: View {
                     collectedForms: app.srsDeck.collectedSurfaceForms,
                     onTapWord: { raw, wi in session.tapWord(raw, wordIdx: wi, sentIdx: idx, sentence: s) }
                 )
+
+                if session.showChineseUnderEnglish && !s.zh.isEmpty {
+                    Text(s.zh)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Theme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .textSelection(.enabled)
+                        .padding(.top, 2)
+                }
 
                 if session.subMode != .gloss {
                     glossReferenceCard(for: s)

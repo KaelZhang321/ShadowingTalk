@@ -24,6 +24,8 @@ final class PracticeSession: ObservableObject {
 
     // 自由精听工作台状态（参考 shadowing-english）
     @Published var subMode: SubtitleDisplayMode = .english
+    /// 英文（或词下释义）字幕下方是否附带中文字幕译文；默认关闭，用户手动开启后持久化
+    @Published var showChineseUnderEnglish: Bool = AppSettings.bool("shadow.showChineseUnderEnglish", default: false)
     /// 用户在本学习页手动修改过字幕显示后锁定：后续点播放、切句、录音或自动推进绝不再偷偷覆盖字幕
     @Published private(set) var userCustomizedSubMode: Bool = false
     /// 用户在本学习页手动开关过单句循环后保持粘性（仅在允许单句循环的阶段不自动关闭）
@@ -3433,6 +3435,15 @@ extension PracticeSession {
             loopSentenceAB(idx)
             flashCardNotice(idx, icon: "repeat.circle.fill", text: "已开启第 \(idx + 1) 句循环播放（AB 循环中，再点可停止）", tone: "green", duration: 6)
         }
+    }
+
+    func toggleChineseUnderEnglish() {
+        showChineseUnderEnglish.toggle()
+        AppSettings.set(showChineseUnderEnglish, forKey: "shadow.showChineseUnderEnglish")
+        flashCardNotice(P.s,
+                        icon: "character.book.closed.fill",
+                        text: showChineseUnderEnglish ? "已开启英文字幕下方中文字幕翻译" : "已关闭英文字幕下方中文字幕翻译",
+                        tone: showChineseUnderEnglish ? "green" : "gray", duration: 4)
     }
 
     func toggleQueueGloss() {
