@@ -9,8 +9,8 @@
 
 | 项目 | 说明 |
 |---|---|
-| 当前版本 | **2.3.5**（`CFBundleVersion = 30`），最新 Release [`mac-v2.3.5`](https://github.com/KaelZhang321/ShadowingTalk/releases/tag/mac-v2.3.5) |
-| 当前源码系统要求（非历史 v2.3.5 发布包） | **Apple Silicon（arm64）+ macOS 14.0 及以上**（不支持 Intel） |
+| 当前版本 | **2.4.0**（`CFBundleVersion = 32`），最新 Release [`mac-v2.4.0`](https://github.com/KaelZhang321/ShadowingTalk/releases/tag/mac-v2.4.0) |
+| 当前源码系统要求（非历史 v2.4.0 发布包） | **Apple Silicon（arm64）+ macOS 14.0 及以上**（不支持 Intel） |
 | 应用包 / Bundle ID | `ShadowingTalk.app`（可执行文件 `ShadowingTalk`）/ `com.fubao.shadow.mac`（保持不变） |
 | 默认数据来源 | **本机独立引擎**（仅监听 `127.0.0.1`，内嵌 Python 3.12 + yt-dlp + deno + 预置语料，无需另装 Python / ffmpeg / Node） |
 | 远程服务端 | 可选模式，可在「设置 → 数据来源」切换（如 Android TV 使用的 `http://152.136.109.23:8765`） |
@@ -28,10 +28,10 @@
 
 ## 下载与安装
 
-- **DMG（推荐）**：[ShadowingTalk-v2.3.5-macOS-arm64.dmg](https://github.com/KaelZhang321/ShadowingTalk/releases/download/mac-v2.3.5/ShadowingTalk-v2.3.5-macOS-arm64.dmg)（88,233,314 B）
-  - SHA-256：`5948b16014097bb650e9287f843f51e3bbadf9d2ed7f3de00dd00d82f56db286`
-- **ZIP**：[ShadowingTalk-v2.3.5-macOS-arm64.zip](https://github.com/KaelZhang321/ShadowingTalk/releases/download/mac-v2.3.5/ShadowingTalk-v2.3.5-macOS-arm64.zip)（81,945,111 B）
-  - SHA-256：`139f51de6817a74e904744624cacce3479851d6b878128549722aa6009997f56`
+- **DMG（推荐）**：[ShadowingTalk-v2.4.0-macOS-arm64.dmg](https://github.com/KaelZhang321/ShadowingTalk/releases/download/mac-v2.4.0/ShadowingTalk-v2.4.0-macOS-arm64.dmg)（88,374,074 B）
+  - SHA-256：`1482b7cebc6ae247300325969131c3f447f4f2ce357c4136d3400e05b95a0851`
+- **ZIP**：[ShadowingTalk-v2.4.0-macOS-arm64.zip](https://github.com/KaelZhang321/ShadowingTalk/releases/download/mac-v2.4.0/ShadowingTalk-v2.4.0-macOS-arm64.zip)（82,065,673 B）
+  - SHA-256：`e20f51dfe20aad44d4366f59a79727c5ac09f3356e9592bbbb63d9cda056b3c2`
 
 打开 DMG 后把 `ShadowingTalk.app` 拖入 `Applications`（镜像内已带快捷方式）。所有历史版本永久保留在 [GitHub Releases](https://github.com/KaelZhang321/ShadowingTalk/releases)（`mac-v1.0.0`～`mac-v2.0.0` 等，不覆盖不删除）。
 
@@ -100,6 +100,15 @@ xattr -dr com.apple.quarantine /Applications/ShadowingTalk.app
 <td align="center" colspan="2"><a href="docs/screenshots-v2.2/48_phrase_selection_gloss.png"><img src="docs/screenshots-v2.2/48_phrase_selection_gloss.png" width="720" alt="多词选择与词下释义" /></a><br/><sub>多词选中高亮 · 逐词中文 + Good morning 整体对应「早上好」（v2.2）</sub></td>
 </tr>
 </table>
+
+## v2.4.0 更新摘要（账号云同步 / 词卡语音 / 界面精简 / 中文字幕修复）
+
+- **账号体系与学习进度云同步**：左侧栏新增「登录 / 注册账号」入口，设置页新增「账号与云同步」分组，支持邮箱注册/登录、立即同步、从云端恢复与退出登录；登录后本地学习数据变化会自动上传（12 秒防抖），同步范围包含学习进度、完成小节、专注时长、评分记录、课程收藏/在学章节、成长账本、100LS 档案、生词、短语库、旧复习队列、FSRS 卡片、录音成绩历史与精讲库。
+- **服务端账号接口**：云端新增 `/api/auth/register`、`/api/auth/login`、`/api/auth/logout`、`/api/auth/me`、`GET/POST /api/sync/progress`；密码使用 PBKDF2-HMAC-SHA256 加盐哈希，令牌服务端仅存 SHA-256 摘要，账号库 `accounts.sqlite` 权限 `0600`；Mac 端登录令牌保存在 macOS 钥匙串。接口与快照 schema 已写入 `docs/ACCOUNT_SYNC_API.md`，供后续 iOS 同步复用。
+- **词卡发音升级**：美音/英音音标与每个例句都补齐喇叭按钮；底部按钮默认「播放发音（美音）」。系统语音回退改为优先现代声线（美音 Samantha/Ava 等、英音 Daniel 等），排除 Albert / Bad News / Bubbles 等老式趣味声线；Kokoro 仅用于美音，英音直接走系统英式声线；划词浮窗与查词弹窗打开时默认自动朗读一次英文。
+- **学习页界面精简**：评分统一只保留右侧顶部评分卡（全屏模式仅字幕栏保留精简徽章），移除字幕栏黄徽章、句卡头部分数、句卡内「本句成绩」重复分数、状态栏与提示条中的重复分数文案；移除字幕栏和全文阅读器里冗余的「划词」「选短语」按钮，拖拽划词与 Shift+连点选多词仍然可用。
+- **中文字幕修复**：英文字幕下方中文字幕默认开启；对有 `zh` 缺失的语料会先合并服务端已有译文，仍缺失时自动触发本机中文字幕生成并回填；加载前显示补齐提示，不再显示一行空白占位。
+- **验证**：`swift test` **170/170 PASS**；服务端 `unittest` **32/32 PASS**；公网账号接口注册/登录/上传/拉取/旧版本拒绝/登出联调通过；Release arm64 构建并与 `/Applications/ShadowingTalk.app` 同步。
 
 ## v2.3.5 更新摘要（英文字幕下可选中文翻译）
 

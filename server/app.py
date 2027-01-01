@@ -971,6 +971,24 @@ def _get_srs_store():
         return _SRS_STORE
 
 
+_ACCOUNT_STORE = None
+_ACCOUNT_STORE_LOCK = threading.Lock()
+
+
+def _get_account_store():
+    """账号与学习进度云同步存储：云端使用服务账号 HOME/.parrot_shadowing，本机模式落在本地数据目录。"""
+    global _ACCOUNT_STORE
+    with _ACCOUNT_STORE_LOCK:
+        if _ACCOUNT_STORE is None:
+            import account_store
+            base_dir = os.environ.get('SHADOW_ACCOUNT_DATA_DIR', '').strip()
+            if not base_dir:
+                base_dir = LOCAL_DATA_DIR if (LOCAL_MAC and LOCAL_DATA_DIR) else os.path.join(os.path.expanduser('~'), '.parrot_shadowing')
+            os.makedirs(base_dir, exist_ok=True)
+            _ACCOUNT_STORE = account_store.AccountStore(os.path.join(base_dir, 'accounts.sqlite'))
+        return _ACCOUNT_STORE
+
+
 _VIDEO_SYNC_STORE = None
 _VIDEO_SYNC_LOCK = threading.Lock()
 
@@ -1263,7 +1281,11 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path == '/':
                 self._send(200, {'service': 'shadowing-online', 'version': SERVER_VERSION,
-                                 'endpoints': ['/api/health', '/api/catalog', '/api/video/<id>', '/api/stream/<id>', '/api/audio/<id>', 'POST /api/ai']})
+                                 'endpoints': ['/api/health', '/api/catalog', '/api/video/<id>', '/api/stream/<id>', '/api/audio/<id>', 'POST /api/ai',
+                                               'POST /api/auth/register', 'POST /api/auth/login', 'GET /api/sync/progress', 'POST /api/sync/progress']})
+            elif path.startswith('/api/auth/') or path.startswith('/api/sync/'):
+                import account_routes
+                code = account_routes.handle_get(self, path, u.query, _get_account_store())
             elif path == '/api/search':
                 q = urllib.parse.parse_qs(u.query or '')
                 query = ((q.get('q') or [''])[0]).strip()[:120]
@@ -1548,7 +1570,10 @@ class Handler(BaseHTTPRequestHandler):
         path = u.path.rstrip('/') or '/'
         code = 200
         try:
-            if path.startswith('/api/material/'):
+            if path.startswith('/api/auth/') or path.startswith('/api/sync/'):
+                import account_routes
+                code = account_routes.handle_post(self, path, _get_account_store())
+            elif path.startswith('/api/material/'):
                 app_mod = sys.modules[__name__]
                 try:
                     if path == '/api/material/regenerate':

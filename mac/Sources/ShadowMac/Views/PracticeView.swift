@@ -82,6 +82,9 @@ struct PracticeView: View {
                     .environmentObject(app)
             }
             .onChange(of: session.P.s) { _, _ in session.revealedStartMs = nil }
+            .task(id: "\(session.course.id)|\(session.section.n)|\(session.showChineseUnderEnglish)") {
+                session.ensureChineseUnderEnglishSubtitles()
+            }
     }
 
     private var wordCardSheetBinding: Binding<WordCardContext?> {
@@ -1383,7 +1386,6 @@ struct PracticeView: View {
 
         let history = app.attemptLog.forSentence(vid: session.course.id, startMs: s.startMs)
         let lastRec = history.max { $0.ts < $1.ts }
-        let bestRec = history.filter { $0.valid }.max { $0.total < $1.total }
         let soeEv = session.soeResultsByStart[s.startMs]
         let refPreviewingThis = urlPreview.isPlaying && session.previewSentenceStartMs == s.startMs
         let recPreviewingThis = lastRec.map { previewPlayer.playingPath == $0.path && !$0.path.isEmpty } ?? false
@@ -1448,10 +1450,6 @@ struct PracticeView: View {
                     }
                     .feedbackButton()
                     .help("已在明日复习清单，点击移出")
-                }
-                if let b = bestRec {
-                    Text("\(b.total)分")
-                        .font(.system(size: 10.5, weight: .heavy)).foregroundStyle(Theme.scoreColor(b.total))
                 }
             }
 
@@ -1689,21 +1687,10 @@ struct PracticeView: View {
                 .transition(.opacity)
             }
 
-            // 本句练习成果内联卡：历史得分 + SOE 分 + 原声试听 / 我的录音回听（按钮状态实时切换）
+            // 本句回听入口（分数统一在右侧顶部评分卡展示，避免重复）
             if !history.isEmpty || soeEv != nil {
                 VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 6) {
-                        Text("本句成绩").font(.system(size: 10.5, weight: .heavy)).foregroundStyle(Theme.brandGreenDark)
-                        if let b = bestRec {
-                            Text("最佳 \(b.total) 分").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.scoreColor(b.total))
-                        } else if let lr = lastRec, !lr.valid {
-                            Text("未检测到人声").font(.system(size: 10.5)).foregroundStyle(Theme.textSecondary)
-                        }
-                        if let ev = soeEv {
-                            Text("SOE \(ev.overallInt) 分（\(ev.grade)）").font(.system(size: 11, weight: .heavy)).foregroundStyle(Theme.scoreColor(ev.overallInt))
-                        }
-                        Spacer(minLength: 0)
-                    }
+                    Text("本句回听").font(.system(size: 10.5, weight: .heavy)).foregroundStyle(Theme.brandGreenDark)
                     FlowLayout(spacing: 6, rowSpacing: 6) {
                         Button { session.previewQueueReference(idx) } label: {
                             Label(refPreviewingThis ? "停止原声" : "听标准原声",
@@ -1756,14 +1743,23 @@ struct PracticeView: View {
                     onTapWord: { raw, wi in session.tapWord(raw, wordIdx: wi, sentIdx: idx, sentence: s) }
                 )
 
-                if session.showChineseUnderEnglish && !s.zh.isEmpty {
-                    Text(s.zh)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(Theme.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .textSelection(.enabled)
-                        .padding(.top, 2)
+                if session.showChineseUnderEnglish {
+                    let zhText = s.zh.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !zhText.isEmpty {
+                        Text(zhText)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Theme.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .textSelection(.enabled)
+                            .padding(.top, 2)
+                    } else {
+                        Text("中文字幕补齐中…")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(Theme.textSecondary.opacity(0.85))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.top, 2)
+                    }
                 }
 
                 if session.subMode != .gloss {

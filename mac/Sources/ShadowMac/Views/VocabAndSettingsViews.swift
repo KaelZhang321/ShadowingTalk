@@ -531,6 +531,13 @@ struct SettingsView: View {
     @State private var languageToolEnabled = SelectionPreferences.languageToolEnabled
     @State private var confirmRemoveSpeechModel = false
     @State private var speechPreviewOwner = UUID()
+    @State private var accountEmail = ""
+    @State private var accountUsername = ""
+    @State private var accountPassword = ""
+    @State private var accountAuthMode = false // false=登录 true=注册
+    @State private var accountBusy = false
+    @State private var accountMsg = ""
+    @State private var confirmAccountRestore = false
 
     var body: some View {
         ScrollView {
@@ -546,6 +553,8 @@ struct SettingsView: View {
                     Spacer()
                     StreakTimerPill()
                 }
+
+                accountSyncGroup
 
                 settingGroup(title: "播放", icon: "play.circle.fill") {
                     settingRow("默认字幕模式", sub: "七步跟读默认字幕（英文/词下/隐藏）；100LS 字幕由当前阶段理论自动决定。") {
@@ -1208,6 +1217,7 @@ struct SettingsView: View {
             clipboardFallback = SelectionPreferences.clipboardFallbackEnabled
             languageToolEnabled = SelectionPreferences.languageToolEnabled
             Task { await refreshLLMState() }
+            Task { await app.refreshAccountSession() }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             accessibilityTrusted = AccessibilityPermission.isTrusted
@@ -1236,6 +1246,21 @@ struct SettingsView: View {
             if let target = pendingNewVideoDir {
                 Text("目标目录：\(target.path)\n\n选择「迁移」会先原子复制到新目录并校验大小，更新课程路径后再清理旧副本；单文件失败会自动保留原文件。")
             }
+        }
+        .confirmationDialog("从云端恢复学习进度？", isPresented: $confirmAccountRestore, titleVisibility: .visible) {
+            Button("覆盖本机并恢复", role: .destructive) {
+                Task {
+                    if let err = await app.accountRestoreFromCloud() {
+                        accountMsg = err
+                        app.showToast(err)
+                    } else {
+                        accountMsg = ""
+                    }
+                }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("将用云端最新快照覆盖本机进度、生词、短语、复习卡、100LS、精讲与评分记录。建议先点「立即同步」备份本机。")
         }
         .confirmationDialog("移除本地语音模型？", isPresented: $confirmRemoveSpeechModel, titleVisibility: .visible) {
             Button("移除模型", role: .destructive) { speechModels.uninstall() }
@@ -1270,6 +1295,99 @@ struct SettingsView: View {
     private var prefReaderGloss: Binding<Bool> {
         Binding<Bool>(get: { self.app.prefs.readerShowGloss },
                       set: { self.app.prefs.readerShowGloss = $0; self.app.savePrefs() })
+    }
+
+    @ViewBuilder
+    private var accountSyncGroup: some View {
+        settingGroup(title: "账号与云同步", icon: "person.crop.circle.fill") {
+            if let user = app.accountUser {
+                settingRow("当前账号", sub: "\(user.username) · \(user.email)\n学习进度会自动同步到云端；后续 iOS 使用同一账号登录即可继续学习。") {
+                    BrandBadge(text: "已登录", color: Theme.brandGreen)
+                }
+                dividerLine()
+                settingRow("云同步状态", sub: app.accountLastSyncStatus.isEmpty ? "尚未同步" : app.accountLastSyncStatus) {
+                    Button(app.accountSyncing ? "同步中…" : "立即同步") {
+                        Task { await app.accountSyncNow(showToast: true) }
+                    }
+                    .toyPrimary(Theme.brandGreen, fontSize: 12)
+                    .disabled(app.accountSyncing)
+                }
+                dividerLine()
+                settingRow("从云端恢复", sub: "用云端最新进度覆盖本机（换机 / 重装后恢复）；建议先点「立即同步」备份本机。") {
+                    Button("从云端恢复") { confirmAccountRestore = true }
+                        .toyOutline(Theme.primaryBlueDark, fontSize: 12)
+                }
+                dividerLine()
+                settingRow("退出登录", sub: "退出后本机学习进度保留，但不再自动同步到云端。") {
+                    Button("退出登录") {
+                        Task {
+                            await app.accountLogout()
+                            accountMsg = ""
+                        }
+                    }
+                    .toyOutline(Theme.red, fontSize: 12)
+                }
+            } else {
+                settingRow("登录 / 注册", sub: "登录后自动把 Mac 学习进度（学习进度、生词、短语、复习卡、100LS、精讲、评分记录）同步到云端；后续 iOS 登录同一账号即可同步。") {
+                    Picker("", selection: $accountAuthMode) {
+                        Text("登录").tag(false)
+                        Text("注册").tag(true)
+                    }
+                    .pickerStyle(.segmented).labelsHidden().frame(width: 130)
+                }
+                dividerLine()
+                VStack(alignment: .leading, spacing: 10) {
+                    TextField("邮箱", text: $accountEmail)
+                        .textFieldStyle(.roundedBorder).frame(maxWidth: 320)
+                    if accountAuthMode {
+                        TextField("用户名（可选）", text: $accountUsername)
+                            .textFieldStyle(.roundedBorder).frame(maxWidth: 320)
+                    }
+                    SecureField("密码（至少 6 位）", text: $accountPassword)
+                        .textFieldStyle(.roundedBorder).frame(maxWidth: 320)
+                    HStack(spacing: 10) {
+                        Button(accountBusy ? "处理中…" : (accountAuthMode ? "注册并登录" : "登录")) {
+                            submitAccountForm()
+                        }
+                        .toyPrimary(Theme.brandGreen, fontSize: 12)
+                        .disabled(accountBusy || accountEmail.trimmingCharacters(in: .whitespaces).isEmpty || accountPassword.isEmpty)
+                        if !accountMsg.isEmpty {
+                            Text(accountMsg).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Theme.red)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+                .padding(.horizontal, 20).padding(.vertical, 14)
+            }
+        }
+    }
+
+    private func submitAccountForm() {
+        guard !accountBusy else { return }
+        let email = accountEmail.trimmingCharacters(in: .whitespacesAndNewlines)
+        if email.isEmpty || accountPassword.isEmpty { accountMsg = "请输入邮箱和密码"; return }
+        if accountAuthMode && accountPassword.count < 6 { accountMsg = "密码至少 6 位"; return }
+        accountBusy = true
+        accountMsg = ""
+        let register = accountAuthMode
+        let name = accountUsername
+        let password = accountPassword
+        Task {
+            let err: String?
+            if register {
+                err = await app.accountRegister(email: email, password: password, username: name)
+            } else {
+                err = await app.accountLogin(email: email, password: password)
+            }
+            accountBusy = false
+            if let err {
+                accountMsg = err
+            } else {
+                accountMsg = ""
+                accountPassword = ""
+                app.showToast(register ? "注册成功，已登录并开始云同步" : "登录成功，已开始云同步")
+            }
+        }
     }
 
     private func settingGroup<Content: View>(title: String, icon: String, @ViewBuilder content: () -> Content) -> some View {

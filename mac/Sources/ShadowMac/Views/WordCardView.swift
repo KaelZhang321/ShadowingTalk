@@ -17,6 +17,15 @@ struct WordCardContext: Identifiable {
     let ctxS: Sentence?
     let ctxSi: Int
     let ctxWi: Int
+    let autoSpeak: Bool
+
+    init(raw: String, ctxS: Sentence?, ctxSi: Int, ctxWi: Int, autoSpeak: Bool = false) {
+        self.raw = raw
+        self.ctxS = ctxS
+        self.ctxSi = ctxSi
+        self.ctxWi = ctxWi
+        self.autoSpeak = autoSpeak
+    }
 }
 
 /// 点击关联词后再开一张词典卡（嵌套 sheet），不打断当前学习流程。
@@ -69,7 +78,9 @@ struct WordCardSheet: View {
     let ctxS: Sentence?
     let ctxSi: Int
     let ctxWi: Int
+    let autoSpeak: Bool
     var session: PracticeSession? = nil
+    @State private var didAutoSpeak = false
 
     @State private var overrideSections: [AISection]? = nil
     @State private var aiTag: String = ""
@@ -85,11 +96,13 @@ struct WordCardSheet: View {
 
     init(ctx: WordCardContext, session: PracticeSession? = nil) {
         self.raw = ctx.raw; self.ctxS = ctx.ctxS; self.ctxSi = ctx.ctxSi; self.ctxWi = ctx.ctxWi
+        self.autoSpeak = ctx.autoSpeak
         self.session = session
     }
 
     init(raw: String, sentence: Sentence? = nil) {
         self.raw = raw; self.ctxS = sentence; self.ctxSi = 0; self.ctxWi = 0
+        self.autoSpeak = false
         self.session = nil
     }
 
@@ -179,6 +192,12 @@ struct WordCardSheet: View {
         .frame(width: 680, height: 700)
         .background(Color.white)
         .textSelection(.enabled)
+        .onAppear {
+            if autoSpeak && !didAutoSpeak {
+                didAutoSpeak = true
+                speaker.speak(raw, language: "en-US")
+            }
+        }
         .onDisappear { speaker.synth.stopSpeaking() }
         .sheet(item: $relatedRequest) { req in
             WordCardSheet(raw: req.raw)
@@ -201,19 +220,38 @@ struct WordCardSheet: View {
                     if let yd = youdaoDetail {
                         if let us = yd.phoneticUS, !us.isEmpty {
                             Button { speaker.speak(info.raw.isEmpty ? raw : info.raw, language: "en-US") } label: {
-                                Text("美 /\(us)/").font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.textSecondary)
-                            }.buttonStyle(.plain).help("美式发音")
+                                HStack(spacing: 4) {
+                                    Image(systemName: "speaker.wave.2.fill").font(.system(size: 10, weight: .bold))
+                                    Text("美 /\(us)/").font(.system(size: 12.5, weight: .semibold))
+                                }
+                                .foregroundStyle(Theme.primaryBlueDark)
+                                .padding(.horizontal, 8).padding(.vertical, 4)
+                                .background(Capsule().fill(Theme.skyLight.opacity(0.85)))
+                            }.buttonStyle(.plain).help("播放美式发音")
                         }
                         if let uk = yd.phoneticUK, !uk.isEmpty {
                             Button { speaker.speak(info.raw.isEmpty ? raw : info.raw, language: "en-GB") } label: {
-                                Text("英 /\(uk)/").font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.textSecondary)
-                            }.buttonStyle(.plain).help("英式发音")
+                                HStack(spacing: 4) {
+                                    Image(systemName: "speaker.wave.2.fill").font(.system(size: 10, weight: .bold))
+                                    Text("英 /\(uk)/").font(.system(size: 12.5, weight: .semibold))
+                                }
+                                .foregroundStyle(Theme.textPrimary)
+                                .padding(.horizontal, 8).padding(.vertical, 4)
+                                .background(Capsule().fill(Theme.softGray))
+                            }.buttonStyle(.plain).help("播放英式发音")
                         }
                     } else if !insight.ipa.isEmpty {
-                        Text(insight.ipa.contains("BrE") ? insight.ipa : "/\(insight.ipa)/")
-                            .font(.system(size: insight.ipa.contains("BrE") ? 11 : 14))
-                            .foregroundStyle(Theme.textSecondary)
-                            .fixedSize(horizontal: false, vertical: true)
+                        Button { speaker.speak(raw, language: "en-US") } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "speaker.wave.2.fill").font(.system(size: 10, weight: .bold))
+                                Text(insight.ipa.contains("BrE") ? insight.ipa : "/\(insight.ipa)/")
+                                    .font(.system(size: insight.ipa.contains("BrE") ? 11 : 13))
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .foregroundStyle(Theme.primaryBlueDark)
+                            .padding(.horizontal, 8).padding(.vertical, 4)
+                            .background(Capsule().fill(Theme.skyLight.opacity(0.85)))
+                        }.buttonStyle(.plain).help("播放美式发音")
                     }
                 }
                 if !info.note.isEmpty {
@@ -517,14 +555,23 @@ struct WordCardSheet: View {
                 if !ydExamples.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
                         ForEach(Array(ydExamples.enumerated()), id: \.offset) { index, ex in
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("\(index + 1). \(ex.en)")
-                                    .font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.heading)
-                                    .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                                if !ex.zh.isEmpty {
-                                    Text(ex.zh).font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
+                            HStack(alignment: .top, spacing: 8) {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text("\(index + 1). \(ex.en)")
+                                        .font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.heading)
                                         .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                                    if !ex.zh.isEmpty {
+                                        Text(ex.zh).font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
+                                            .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                                    }
                                 }
+                                Button { speaker.speak(ex.en, language: "en-US") } label: {
+                                    Image(systemName: "speaker.wave.2.fill")
+                                        .font(.system(size: 11, weight: .bold))
+                                        .foregroundStyle(Theme.primaryBlueDark)
+                                        .frame(width: 24, height: 24)
+                                        .background(Circle().fill(Theme.skyLight.opacity(0.85)))
+                                }.buttonStyle(.plain).help("朗读例句（美音）")
                             }
                             if index < ydExamples.count - 1 { Divider() }
                         }
@@ -537,13 +584,22 @@ struct WordCardSheet: View {
                     }
                     VStack(alignment: .leading, spacing: 8) {
                         ForEach(Array(localExamples.enumerated()), id: \.offset) { _, ex in
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("▸ \(ex.en)").font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.heading)
-                                    .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                                if !ex.zh.isEmpty {
-                                    Text(ex.zh).font(.system(size: 11.5)).foregroundStyle(Theme.textSecondary)
+                            HStack(alignment: .top, spacing: 8) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("▸ \(ex.en)").font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.heading)
                                         .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                                    if !ex.zh.isEmpty {
+                                        Text(ex.zh).font(.system(size: 11.5)).foregroundStyle(Theme.textSecondary)
+                                            .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                                    }
                                 }
+                                Button { speaker.speak(ex.en, language: "en-US") } label: {
+                                    Image(systemName: "speaker.wave.2.fill")
+                                        .font(.system(size: 11, weight: .bold))
+                                        .foregroundStyle(Theme.primaryBlueDark)
+                                        .frame(width: 24, height: 24)
+                                        .background(Circle().fill(Theme.skyLight.opacity(0.85)))
+                                }.buttonStyle(.plain).help("朗读例句（美音）")
                             }
                         }
                     }
@@ -872,9 +928,9 @@ struct WordCardSheet: View {
                 .toyPrimary(collectionSaved ? Theme.brandGreenDark : Theme.brandGreen, fontSize: 14)
 
                 Button {
-                    speaker.speak(key)
+                    speaker.speak(key, language: "en-US")
                 } label: {
-                    Text("播放发音")
+                    Label("播放发音（美音）", systemImage: "speaker.wave.2.fill")
                 }
                 .toyOutline(Theme.primaryBlueDark, fontSize: 14)
             }

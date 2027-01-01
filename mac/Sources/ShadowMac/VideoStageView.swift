@@ -622,7 +622,6 @@ struct VideoStageView: View {
     @State private var dragStartPanelHeight: CGFloat? = nil
     @State private var dragStartPanelWidth: CGFloat? = nil
     @State private var showSubtitleLegend = false
-    @State private var subtitleTextSelectionMode = false
     @State private var showHeightPreset = false
     @State private var spinDeg: Double = 0
 
@@ -892,7 +891,7 @@ struct VideoStageView: View {
                     .foregroundStyle(Color.white.opacity(0.9))
                     .lineLimit(1)
                 Spacer(minLength: 4)
-                scoreBadgeView
+                if isFullscreen { scoreBadgeView }
                 Button { session.toggleCc() } label: {
                     Image(systemName: "eye.slash.fill")
                         .font(.system(size: 12, weight: .bold))
@@ -914,37 +913,19 @@ struct VideoStageView: View {
             .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8))
         } else {
             VStack(alignment: .leading, spacing: 5) {
-                // 顶行：句号 + 选短语 + 状态文案 + 评分徽章
+                // 顶行：句号 + 状态文案（评分详情统一在右侧评分卡展示）
                 HStack(spacing: 7) {
                     Text(sentencesLabel)
                         .font(.system(size: isFullscreen ? 11 : 10, weight: .heavy, design: .rounded))
                         .foregroundStyle(Theme.brandGreenDark)
                         .padding(.horizontal, 7).padding(.vertical, 2.5)
                         .background(Capsule().fill(Theme.greenTint))
-                    Button { session.togglePhraseSelectionMode() } label: {
-                        Label(session.phraseSelection.modeEnabled ? "退出选短语" : "选短语", systemImage: "text.badge.plus")
-                            .font(.system(size: isFullscreen ? 10.5 : 9.5, weight: .bold))
-                            .foregroundStyle(session.phraseSelection.modeEnabled ? Color.white : Theme.primaryBlueDark)
-                            .padding(.horizontal, 7).padding(.vertical, 2.5)
-                            .background(Capsule().fill(session.phraseSelection.modeEnabled ? Theme.primaryBlue : Color(hex: 0xEFF6FF)))
-                    }
-                    .buttonStyle(.plain)
-                    .help("开启后点句首与句尾两个词框出连续多词短语；单点仍查单词（也可按住 Shift 连点）")
-                    Button { subtitleTextSelectionMode.toggle() } label: {
-                        Label(subtitleTextSelectionMode ? "退出划选" : "划选", systemImage: "text.cursor")
-                            .font(.system(size: isFullscreen ? 10.5 : 9.5, weight: .bold))
-                            .foregroundStyle(subtitleTextSelectionMode ? Color.white : Theme.brandGreenDark)
-                            .padding(.horizontal, 7).padding(.vertical, 2.5)
-                            .background(Capsule().fill(subtitleTextSelectionMode ? Theme.brandGreen : Theme.greenTint.opacity(0.85)))
-                    }
-                    .buttonStyle(.plain)
-                    .help("开启后字幕变为可拖拽选择的文本；选中后按 ⌥D 划词翻译/查词，或 ⌘C 复制")
                     Text(session.lapLabel)
                         .font(.system(size: isFullscreen ? 11 : 10, weight: .medium))
                         .foregroundStyle(Theme.textSecondary)
                         .lineLimit(1)
                     Spacer(minLength: 4)
-                    scoreBadgeView
+                    if isFullscreen { scoreBadgeView }
                 }
 
                 // 主字幕区 + 右侧显隐与跟读麦克风按钮
@@ -969,45 +950,47 @@ struct VideoStageView: View {
                                 let baseFs: CGFloat = showWordGloss
                                     ? min(isFullscreen ? 21 : 17.5, max(14, (s.words.count > 18 ? 13.5 : session.fontSize * (isFullscreen ? 0.72 : 0.60))))
                                     : min(isFullscreen ? 23 : 18.5, max(14, (s.words.count > 22 ? 14 : session.fontSize * (isFullscreen ? 0.76 : 0.62))))
-                                let zhExtra: CGFloat = (session.showChineseUnderEnglish && !s.zh.isEmpty) ? (isFullscreen ? 32 : 27) : 0
+                                let zhText = s.zh.trimmingCharacters(in: .whitespacesAndNewlines)
+                                let zhExtra: CGFloat = session.showChineseUnderEnglish ? (isFullscreen ? 32 : 27) : 0
                                 ScrollView(.vertical, showsIndicators: false) {
                                     VStack(alignment: .leading, spacing: 4) {
-                                        if subtitleTextSelectionMode {
-                                            Text(s.text)
-                                                .font(.system(size: baseFs, weight: .semibold))
-                                                .foregroundStyle(Theme.heading)
-                                                .textSelection(.enabled)
-                                                .fixedSize(horizontal: false, vertical: true)
-                                                .frame(maxWidth: .infinity, alignment: .leading)
-                                                .padding(.vertical, 2)
-                                        } else {
-                                            LiaisonSubtitleView(
-                                                sentence: s,
-                                                deck: app.deck,
-                                                showGloss: showWordGloss,
-                                                showLiaison: liaisonMarksOn,
-                                                fontSize: baseFs,
-                                                activeWord: activeWord,
-                                                collectedForms: app.srsDeck.collectedSurfaceForms,
-                                                selectedIndices: session.phraseSelection.sentenceIndex == session.displaySentenceIndex ? session.phraseSelection.indices : [],
-                                                onTapWord: { raw, idx in
-                                                    session.handleWordTap(raw, wordIdx: idx, sentIdx: session.displaySentenceIndex, sentence: s)
-                                                },
-                                                onTapPhrase: { phrase in
-                                                    session.selectedWord = WordCardContext(raw: phrase, ctxS: s, ctxSi: session.displaySentenceIndex, ctxWi: 0)
-                                                }
-                                            )
-                                            .frame(maxWidth: .infinity, alignment: .leading)
-                                        }
-                                        if session.showChineseUnderEnglish && !s.zh.isEmpty {
-                                            Text(s.zh)
-                                                .font(.system(size: min(isFullscreen ? 17 : 14, max(11.5, baseFs * 0.74)), weight: .semibold))
-                                                .foregroundStyle(Theme.textSecondary)
-                                                .lineLimit(manualHeight != nil ? 8 : 2)
-                                                .fixedSize(horizontal: false, vertical: true)
-                                                .frame(maxWidth: .infinity, alignment: .leading)
-                                                .textSelection(.enabled)
-                                                .padding(.top, 1)
+                                        LiaisonSubtitleView(
+                                            sentence: s,
+                                            deck: app.deck,
+                                            showGloss: showWordGloss,
+                                            showLiaison: liaisonMarksOn,
+                                            fontSize: baseFs,
+                                            activeWord: activeWord,
+                                            collectedForms: app.srsDeck.collectedSurfaceForms,
+                                            selectedIndices: session.phraseSelection.sentenceIndex == session.displaySentenceIndex ? session.phraseSelection.indices : [],
+                                            onTapWord: { raw, idx in
+                                                session.handleWordTap(raw, wordIdx: idx, sentIdx: session.displaySentenceIndex, sentence: s)
+                                            },
+                                            onTapPhrase: { phrase in
+                                                session.selectedWord = WordCardContext(raw: phrase, ctxS: s, ctxSi: session.displaySentenceIndex, ctxWi: 0, autoSpeak: true)
+                                            }
+                                        )
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        if session.showChineseUnderEnglish {
+                                            if !zhText.isEmpty {
+                                                Text(zhText)
+                                                    .font(.system(size: min(isFullscreen ? 17 : 14, max(11.5, baseFs * 0.74)), weight: .semibold))
+                                                    .foregroundStyle(Theme.textSecondary)
+                                                    .lineLimit(manualHeight != nil ? 8 : 2)
+                                                    .fixedSize(horizontal: false, vertical: true)
+                                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                                    .textSelection(.enabled)
+                                                    .padding(.top, 1)
+                                            } else {
+                                                Text(session.zhProgressText.isEmpty || session.zhProgressText.contains("就绪")
+                                                     ? "本句中文字幕暂缺，正在尝试补齐…"
+                                                     : "中文字幕补齐中…")
+                                                    .font(.system(size: min(isFullscreen ? 14 : 12, max(10.5, baseFs * 0.64)), weight: .medium))
+                                                    .foregroundStyle(Theme.textSecondary.opacity(0.85))
+                                                    .lineLimit(1)
+                                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                                    .padding(.top, 1)
+                                            }
                                         }
                                     }
                                     .frame(maxWidth: .infinity, alignment: .leading)

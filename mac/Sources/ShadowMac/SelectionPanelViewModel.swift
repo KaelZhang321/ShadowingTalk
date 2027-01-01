@@ -81,6 +81,7 @@ final class SelectionPanelViewModel: ObservableObject {
             errorMessage = "没有读到选中文本，请手动输入"
             return
         }
+        autoSpeakIfEnglish(text)
         startLookup()
     }
 
@@ -125,6 +126,7 @@ final class SelectionPanelViewModel: ObservableObject {
             errorMessage = "没有读到选中文本"
             return
         }
+        autoSpeakIfEnglish(text)
         runInPlaceRevision(text)
     }
 
@@ -340,6 +342,19 @@ final class SelectionPanelViewModel: ObservableObject {
         _ = AppState.current?.toggleVocab(wordKey: key, atLabel: "划词翻译")
     }
 
+    func speakSource() {
+        let text = query.trimmed
+        guard !text.isEmpty else { return }
+        let chineseSource = LanguagePair.detect(for: text) == .zhToEn
+        NaturalSpeechService.shared.speak(text, language: chineseSource ? "zh-CN" : "en-US", owner: speechOwner)
+    }
+
+    /// 划词浮窗出现时默认朗读一次英文原文（每个新选区只自动读一次；手动输入/中文不自动读）。
+    private func autoSpeakIfEnglish(_ text: String) {
+        guard LanguagePair.detect(for: text) == .enToZh else { return }
+        NaturalSpeechService.shared.speak(text, language: "en-US", owner: speechOwner)
+    }
+
     func speakTranslation() {
         guard let translation, !translation.isEmpty else { return }
         let isChineseTarget = LanguagePair.detect(for: query) == .enToZh
@@ -354,6 +369,7 @@ final class SelectionPanelViewModel: ObservableObject {
     }
 
     private func resetState(preserveTarget: Bool = false) {
+        NaturalSpeechService.shared.stop(owner: speechOwner)
         generation += 1
         lookupTask?.cancel()
         revisionTask?.cancel()

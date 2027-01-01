@@ -159,10 +159,13 @@ final class NaturalSpeechService {
         self.owner = owner; cancelled = onCancel
         let voice = NeuralVoicePreferences.preferred
         let token = identity.current
+        let lower = language.lowercased()
+        let usEnglish = lower.hasPrefix("en-us") || lower == "en"
         task = Task { [weak self] in
             let systemLanguage = SpeechPolicy.systemLanguage(text: text, language: language)
             var data: Data?
-            if systemLanguage == nil {
+            // Kokoro 只有美式英文声线：仅 en-US 使用神经语音；en-GB 直接走系统英式声线，避免英音读成美音。
+            if systemLanguage == nil && usEnglish {
                 // 若 Kokoro 尚在冷启动预热中，最多等待 1.8s；超时立即回退系统语音，保证每次点击发声按钮都有即时声音响应
                 let ready = await NaturalSpeechRenderer.shared.isReady()
                 let timeoutNs: UInt64 = ready ? 4_500_000_000 : 1_800_000_000
@@ -175,7 +178,7 @@ final class NaturalSpeechService {
                 completion()
             }
             self.playback = session
-            session.start(text: text, language: systemLanguage ?? "en-US", rate: rate, data: data)
+            session.start(text: text, language: systemLanguage ?? language, rate: rate, data: data)
         }
     }
 
@@ -233,19 +236,52 @@ private final class SpeechPlayback: NSObject, AVAudioPlayerDelegate, NSSpeechSyn
         audio?.delegate = nil; audio?.stop(); audio = nil
         let speech = NSSpeechSynthesizer()
         synth = speech; speech.delegate = self
-        let prefix = language.replacingOccurrences(of: "-", with: "_").lowercased()
-        if let voice = NSSpeechSynthesizer.availableVoices.first(where: { voice in
-            let locale = NSSpeechSynthesizer.attributes(forVoice: voice)[.localeIdentifier] as? String ?? ""
-            return locale.replacingOccurrences(of: "-", with: "_").lowercased().hasPrefix(prefix)
-        }) { speech.setVoice(voice) }
+        if let voice = Self.preferredSystemVoice(for: language) { speech.setVoice(voice) }
         speech.rate = Float(rate)
         if !speech.startSpeaking(text) {
             // 指定语音失败时退回系统默认语音重试一次，防止静默吞掉
             let fallback = NSSpeechSynthesizer()
             synth = fallback; fallback.delegate = self
             fallback.rate = Float(rate)
+            if let voice = Self.preferredSystemVoice(for: language) { fallback.setVoice(voice) }
             if !fallback.startSpeaking(text) { finish() }
         }
+    }
+
+    /// 从系统语音中挑选现代可懂度高的声线，排除 macOS 老式 Eloquence / 趣味音效声线（如 Albert、Bad News、Bubbles）。
+    private static func preferredSystemVoice(for language: String) -> NSSpeechSynthesizer.VoiceName? {
+        let normalized = language.replacingOccurrences(of: "-", with: "_").lowercased()
+        let localePrefix = (normalized == "en" || normalized.isEmpty) ? "en_us" : normalized
+        let preferredNames: [String: Set<String>] = [
+            "en_us": ["samantha", "ava", "zoe", "allison", "evan", "nathan", "tom", "susan", "alex", "joanna", "matthew"],
+            "en_gb": ["daniel", "serena", "kate", "oliver", "arthur", "martha", "tessa", "moira"],
+        ]
+        let noveltyTokens = ["albert", "badnews", "bad news", "bahh", "bells", "boing", "bubbles", "cellos", "deranged", "fred", "goodnews", "good news", "hysterical", "jester", "junior", "kathy", "organ", "princess", "ralph", "trinoids", "whisper", "wobble", "zarvox", "superstar"]
+        let preferred = preferredNames[localePrefix] ?? []
+        var best: (score: Int, voice: NSSpeechSynthesizer.VoiceName)?
+        var firstNormal: NSSpeechSynthesizer.VoiceName?
+        for voice in NSSpeechSynthesizer.availableVoices {
+            let attrs = NSSpeechSynthesizer.attributes(forVoice: voice)
+            let locale = ((attrs[.localeIdentifier] as? String) ?? "").replacingOccurrences(of: "-", with: "_").lowercased()
+            guard locale.hasPrefix(localePrefix) else { continue }
+            let id = voice.rawValue.lowercased()
+            let name = ((attrs[.name] as? String) ?? "").lowercased()
+            let baseName = name.split(separator: " ").first.map(String.init) ?? name
+            let isNovelty = id.contains("speech.synthesis.voice") || noveltyTokens.contains(where: { name.contains($0) || id.contains($0) })
+            let isEloquence = id.contains("eloquence")
+            if isNovelty { continue }
+            if firstNormal == nil { firstNormal = voice }
+            var score = 0
+            if id.contains("com.apple.voice.") { score += 50 }
+            if id.contains("premium") { score += 30 }
+            else if id.contains("enhanced") { score += 22 }
+            else if id.contains("compact") { score += 16 }
+            if isEloquence { score -= 25 } else { score += 15 }
+            if preferred.contains(baseName) || preferred.contains(where: { name.hasPrefix($0) }) { score += 40 }
+            if locale == localePrefix { score += 5 }
+            if best == nil || score > best!.score { best = (score, voice) }
+        }
+        return best?.voice ?? firstNormal
     }
 
     func stop() {

@@ -25,7 +25,7 @@ final class PracticeSession: ObservableObject {
     // 自由精听工作台状态（参考 shadowing-english）
     @Published var subMode: SubtitleDisplayMode = .english
     /// 英文（或词下释义）字幕下方是否附带中文字幕译文；默认关闭，用户手动开启后持久化
-    @Published var showChineseUnderEnglish: Bool = AppSettings.bool("shadow.showChineseUnderEnglish", default: false)
+    @Published var showChineseUnderEnglish: Bool = AppSettings.bool("shadow.showChineseUnderEnglish", default: true)
     /// 用户在本学习页手动修改过字幕显示后锁定：后续点播放、切句、录音或自动推进绝不再偷偷覆盖字幕
     @Published private(set) var userCustomizedSubMode: Bool = false
     /// 用户在本学习页手动开关过单句循环后保持粘性（仅在允许单句循环的阶段不自动关闭）
@@ -1263,10 +1263,10 @@ final class PracticeSession: ObservableObject {
         lastScore = sc
         lastScoreStartMs = s.startMs
         app.recordAttempt(vid: course.id, sec: section.n, si: targetIdx, s: s, path: r.path, durMs: r.durMs, sc: sc)
-        lapLabel = sc.valid ? "跟读评分完成：\(sc.total) 分 · \(sc.grade)" : "未检测到人声 · 可重新录音"
+        lapLabel = sc.valid ? "跟读评分完成 · 详情见右侧评分卡" : "未检测到人声 · 可重新录音"
         flashCardNotice(targetIdx,
                         icon: sc.valid ? "checkmark.circle.fill" : "exclamationmark.triangle.fill",
-                        text: sc.valid ? "本地节奏评分 \(sc.total) 分（\(sc.grade)）· 录音已保存在下方，可直接回听" : "未检测到人声（麦克风音量过低？）· 可点下方「听录音」检查或重录",
+                        text: sc.valid ? "跟读评分完成 · 详情见顶部评分卡与波形对照" : "未检测到人声（麦克风音量过低？）· 可点「听我的录音」检查或重录",
                         tone: sc.valid ? "green" : "amber", duration: 8)
         if mode == .ls100 { creditLS100FromRecording(sc: sc) }
         saveProgressSnapshot()
@@ -1289,9 +1289,9 @@ final class PracticeSession: ObservableObject {
                     guard let self, self.soeToken == myTok else { return }
                     self.soeResultsByStart[sStart] = res
                     self.soeLoading = false
-                    self.lapLabel = "腾讯云口语评分：\(String(format: "%.1f", res.overall)) 分（\(res.grade)）· 精准 \(String(format: "%.0f", res.accuracy)) / 流利 \(String(format: "%.0f", res.fluency)) / 完整 \(String(format: "%.0f", res.completion))"
+                    self.lapLabel = "腾讯云 SOE 评测完成 · 详情见右侧评分卡"
                     if let rowIdx = self.sentences.firstIndex(where: { $0.startMs == sStart }) {
-                        self.flashCardNotice(rowIdx, icon: "star.circle.fill", text: "腾讯云 SOE 口语评分：\(res.overallInt) 分（\(res.grade.isEmpty ? "已出分" : res.grade)）· 点下方逐词色块可听示范", tone: "green", duration: 9)
+                        self.flashCardNotice(rowIdx, icon: "star.circle.fill", text: "腾讯云 SOE 评测完成 · 详情见顶部评分卡与逐词色块", tone: "green", duration: 9)
                     }
                 }
             } catch {
@@ -1377,7 +1377,7 @@ final class PracticeSession: ObservableObject {
         let phrase = selectedPhraseText(in: s)
         guard !phrase.isEmpty else { return }
         selectedWord = WordCardContext(raw: phrase, ctxS: s, ctxSi: phraseSelection.sentenceIndex ?? P.s,
-                                       ctxWi: phraseSelection.sorted.first ?? 0)
+                                       ctxWi: phraseSelection.sorted.first ?? 0, autoSpeak: true)
     }
 
     func playSelectedPhraseAudio() {
@@ -1409,7 +1409,7 @@ final class PracticeSession: ObservableObject {
         guard let s else { return }
         // 设置中可关闭「查词自动暂停」（默认开启，避免弹卡时原声继续走）
         if app.prefs.pauseOnWordLookup && player.isPlaying { pausePlayback() }
-        selectedWord = WordCardContext(raw: wordText, ctxS: s, ctxSi: sentIdx, ctxWi: wordIdx)
+        selectedWord = WordCardContext(raw: wordText, ctxS: s, ctxSi: sentIdx, ctxWi: wordIdx, autoSpeak: true)
     }
 
     func aiExplainSentence() {
@@ -2771,7 +2771,7 @@ extension PracticeSession {
         jumpToSentence(idx)
     }
 
-    private func creditLS100FromRecording(sc: ShadowScore.Result) {
+    private func creditLS100FromRecording(sc _: ShadowScore.Result) {
         lsSpeakTimer?.invalidate(); lsSpeakTimer = nil
         ls100Progress.recordSpeak(si: P.s)
         if ls100Progress.lsStage == .segmentDrill {
@@ -2783,9 +2783,9 @@ extension PracticeSession {
             } else {
                 lsPhase = .idle
             }
-            lapLabel = "开口已计遍 · 本句循环 \(done)/\(ls100Progress.segmentTarget) 遍（\(sc.valid ? "\(sc.total)分" : sc.grade)）"
+            lapLabel = "开口已计遍 · 本句循环 \(done)/\(ls100Progress.segmentTarget) 遍"
         } else {
-            lapLabel = "录音已计开口练习（\(sc.valid ? "\(sc.total)分" : sc.grade)）"
+            lapLabel = "录音已计开口练习"
         }
         persistLS100()
     }
@@ -3019,8 +3019,8 @@ extension PracticeSession {
         app.courseCache[fresh.id] = fresh
         if app.detailCourse?.id == fresh.id { app.detailCourse = fresh }
         var byStart: [Int: String] = [:]
-        for s in fresh.sections.flatMap(\.sentences) where !s.zh.isEmpty {
-            byStart[s.startMs] = s.zh
+        for s in fresh.sections.flatMap(\.sentences) where !s.zh.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            byStart[s.startMs] = s.zh.trimmingCharacters(in: .whitespacesAndNewlines)
         }
         let cur = section.sentences
         var updated = cur
@@ -3444,6 +3444,32 @@ extension PracticeSession {
                         icon: "character.book.closed.fill",
                         text: showChineseUnderEnglish ? "已开启英文字幕下方中文字幕翻译" : "已关闭英文字幕下方中文字幕翻译",
                         tone: showChineseUnderEnglish ? "green" : "gray", duration: 4)
+        if showChineseUnderEnglish {
+            ensureChineseUnderEnglishSubtitles()
+        }
+    }
+
+    /// 开启英文字幕下方中文时：先从服务端合并已有译文；当前小节有缺句则在后台触发本机中文字幕补齐。
+    func ensureChineseUnderEnglishSubtitles() {
+        guard showChineseUnderEnglish else { return }
+        let missing = section.sentences.contains { $0.zh.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        guard missing else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            await self.mergeFreshZhFromServer()
+            await MainActor.run {
+                guard self.showChineseUnderEnglish else { return }
+                let stillMissing = self.section.sentences.contains { $0.zh.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                guard stillMissing else { return }
+                if self.app.engineMode == "local" {
+                    if self.zhPollTask == nil {
+                        self.startZhTranslationAndPolling()
+                    }
+                } else {
+                    self.zhProgressText = "远程模式暂无中文字幕：切回本机独立引擎可自动生成"
+                }
+            }
+        }
     }
 
     func toggleQueueGloss() {

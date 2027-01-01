@@ -136,12 +136,16 @@ struct SelectionCardView: View {
 
     private var sourceBlock: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(viewModel.query)
-                .font(.system(size: viewModel.isRevisionMode ? 14 : 15, weight: .bold))
-                .foregroundStyle(Theme.heading)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-                .lineLimit(viewModel.isRevisionMode ? 5 : 4)
+            HStack(alignment: .top, spacing: 8) {
+                Text(viewModel.query)
+                    .font(.system(size: viewModel.isRevisionMode ? 14 : 15, weight: .bold))
+                    .foregroundStyle(Theme.heading)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(viewModel.isRevisionMode ? 5 : 4)
+                Spacer(minLength: 4)
+                iconButton("speaker.wave.2.fill", help: "朗读原文") { viewModel.speakSource() }
+            }
             if let context = viewModel.contextSentence, !context.isEmpty, context != viewModel.query {
                 Text("原句：\(context)")
                     .font(.system(size: 11))

@@ -22,7 +22,7 @@ struct PhraseSelectionBar: View {
                     Button("查看该单词") {
                         session.selectedWord = WordCardContext(raw: phrase, ctxS: sentence,
                                                                ctxSi: sel.sentenceIndex ?? session.P.s,
-                                                               ctxWi: sel.sorted.first ?? 0)
+                                                               ctxWi: sel.sorted.first ?? 0, autoSpeak: true)
                     }
                     .toyOutline(Theme.primaryBlueDark, fontSize: 10.5)
                     Button("取消") { session.clearPhraseSelection() }

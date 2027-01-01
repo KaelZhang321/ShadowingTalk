@@ -101,6 +101,34 @@ struct RootView: View {
 
                 Spacer(minLength: 8)
 
+                // 账号入口：登录 / 已登录状态，点击进入设置页账号与云同步
+                Button {
+                    app.selection = .settings
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: app.accountUser == nil ? "person.crop.circle.badge.plus" : "person.crop.circle.fill")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(app.accountUser == nil ? Theme.primaryBlueDark : Theme.brandGreenDark)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(app.accountUser == nil ? "登录 / 注册账号" : (app.accountUser?.username ?? "已登录"))
+                                .font(.system(size: 11.5, weight: .heavy)).foregroundStyle(Theme.textPrimary).lineLimit(1)
+                            Text(app.accountUser == nil ? "云同步 Mac 学习进度" : (app.accountUser?.email ?? "云同步已开启"))
+                                .font(.system(size: 9.5, weight: .medium)).foregroundStyle(Theme.textSecondary).lineLimit(1)
+                        }
+                        Spacer(minLength: 2)
+                        Image(systemName: app.accountSyncing ? "arrow.triangle.2.circlepath.circle" : "chevron.right")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(Theme.textSecondary)
+                    }
+                    .padding(.horizontal, 10).padding(.vertical, 8)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.surface2))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.borderGray.opacity(0.7), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 14)
+                .padding(.bottom, 8)
+                .help("账号登录 / 注册与学习进度云同步")
+
                 // 底部等级卡：吉祥物 + Lv / 连续天数 XP + 小星星
                 Button {
                     app.selection = .stats

@@ -87,6 +87,16 @@ final class AppState: ObservableObject {
     @Published var srsSyncing = false
     @Published var lastSrsSyncStatus = ""
     @Published var srsSyncBase: String = AppDefaults.defaultBase
+    // 账号体系与学习进度云同步（Mac / 后续 iOS 共用）
+    @Published var accountUser: AccountUser?
+    @Published var accountSyncing = false
+    @Published var accountLastSyncStatus = ""
+    @Published var accountLastSyncAt: Double = 0
+    @Published var accountServerBase: String = AppDefaults.defaultBase
+    var accountToken: String = ""
+    var accountSyncTask: Task<Void, Never>?
+    var accountAutoSyncReady = false
+    var accountRestoreInProgress = false
     @Published var showMindMapSheet = false
     @Published var showReportCardSheet = false
     @Published var showPromptLibrarySheet = false
@@ -103,7 +113,7 @@ final class AppState: ObservableObject {
     @Published var growthLedger = GrowthLedger()
     @Published var learningTrack: LearningTrack
     @Published var soeConfig = SOEPublicConfig()
-    private var ls100Archive = LS100Archive()
+    var ls100Archive = LS100Archive()
     private var studyStamp = 0
 
     @Published var selection: SidebarItem = .home {
@@ -217,6 +227,8 @@ final class AppState: ObservableObject {
             self?.objectWillChange.send()
         }
         saveStudyNow()
+        loadStoredAccountSession()
+        accountAutoSyncReady = true
         Self.current = self
     }
 
@@ -224,7 +236,8 @@ final class AppState: ObservableObject {
     func openWordLookup(with text: String) {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
-        globalWordLookup = WordCardContext(raw: clean, ctxS: nil, ctxSi: 0, ctxWi: 0)
+        globalWordLookup = WordCardContext(raw: clean, ctxS: nil, ctxSi: 0, ctxWi: 0,
+                                            autoSpeak: LanguagePair.detect(for: clean) == .enToZh)
         NSApp.activate(ignoringOtherApps: true)
         if let window = NSApp.windows.first(where: { $0.title == "ShadowingTalk" && $0.canBecomeMain }) {
             window.makeKeyAndOrderFront(nil)
@@ -322,10 +335,16 @@ final class AppState: ObservableObject {
         db.saveState("prefs", prefs)
         db.saveState("growth", growthLedger)
         saveCourseLibraryNow()
+        if accountAutoSyncReady && !accountToken.isEmpty && !accountRestoreInProgress {
+            scheduleAccountSync()
+        }
     }
 
     func saveCourseLibraryNow() {
         db.saveState("course_library", courseLibrary)
+        if accountAutoSyncReady && !accountToken.isEmpty && !accountRestoreInProgress {
+            scheduleAccountSync()
+        }
     }
 
     // MARK: - 课程收藏、正在学章节标记与最近学习记录
@@ -403,6 +422,9 @@ final class AppState: ObservableObject {
     func saveLS100Progress(_ p: LS100SectionProgress, vid: String, sec: Int) {
         ls100Archive.sections[LS100Archive.key(vid: vid, sec: sec)] = p
         db.saveState("ls100", ls100Archive)
+        if accountAutoSyncReady && !accountToken.isEmpty && !accountRestoreInProgress {
+            scheduleAccountSync()
+        }
     }
 
     func savePrefs() {
