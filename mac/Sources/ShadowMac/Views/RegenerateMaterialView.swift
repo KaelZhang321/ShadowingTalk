@@ -594,6 +594,14 @@ struct AILessonCardsSheet: View {
                                 if !c.grammar.isEmpty { Text("语法：" + c.grammar).font(.caption).foregroundStyle(Theme.textPrimary) }
                                 if !c.sound.isEmpty { Text("发音：" + c.sound).font(.caption).foregroundStyle(Theme.textPrimary) }
                                 if !c.tip.isEmpty { Text("技巧：" + c.tip).font(.caption).foregroundStyle(Theme.textSecondary) }
+                                if !c.keyPhrases.isEmpty {
+                                    HStack(spacing: 6) {
+                                        Text("核心短语：").font(.caption.weight(.semibold)).foregroundStyle(Theme.violet)
+                                        ForEach(c.keyPhrases, id: \.self) { kp in
+                                            BrandBadge(text: kp, color: Theme.violet)
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

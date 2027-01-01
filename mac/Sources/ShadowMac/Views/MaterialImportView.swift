@@ -94,8 +94,16 @@ struct MaterialImportView: View {
                                     Slider(value: $rate, in: 100...200, step: 5).frame(width: 140)
                                 }
                             } else {
-                                Text("说明：音视频课程保留原始人声；本地 mp4 若为 H.264 编码还会自动开启原视频画面。")
-                                    .font(.system(size: 11.5)).foregroundStyle(Theme.textSecondary)
+                                HStack(spacing: 10) {
+                                    Text("导入 MP4 / MOV / M4V 本地视频（支持大文件、HEVC 画面与自动生成全课语法精讲）：")
+                                        .font(.system(size: 11.5)).foregroundStyle(Theme.textSecondary)
+                                    Spacer(minLength: 0)
+                                    Button("使用新版「上传本地视频」") {
+                                        dismiss()
+                                        app.showLocalVideoUploadSheet = true
+                                    }
+                                    .toyOutline(Theme.brandGreenDark, fontSize: 11.5)
+                                }
                             }
                         }
                     }

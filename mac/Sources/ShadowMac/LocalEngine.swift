@@ -42,14 +42,21 @@ final class LocalEngine: ObservableObject {
         NotificationCenter.default.removeObserver(self)
     }
 
+    nonisolated static let nativeBaseURL = "native://local"
+
     nonisolated static func isLocalhostURL(_ urlString: String) -> Bool {
+        if urlString == nativeBaseURL || urlString.hasPrefix("native://") { return true }
         guard let u = URL(string: urlString), let h = u.host?.lowercased() else { return false }
         return h == "127.0.0.1" || h == "localhost"
     }
 
-    /// 幂等启动（并发调用合并到同一个 Task）。
+    nonisolated static func isNativeMode(_ urlString: String) -> Bool {
+        urlString == nativeBaseURL || urlString.hasPrefix("native://")
+    }
+
+    /// 幂等启动（原生 Swift 引擎零子进程秒启；仅在用户操作 YouTube 时按需调用 yt_bridge.py）。
     func ensureStarted(proxyOverride: String? = nil) async -> String {
-        if isReady, !baseURL.isEmpty, let p = process, p.isRunning {
+        if isReady, !baseURL.isEmpty {
             return baseURL
         }
         if let t = startTask {
@@ -69,145 +76,39 @@ final class LocalEngine: ObservableObject {
     func restartWithProxy(_ proxy: String) async -> String {
         AppSettings.set(proxy, forKey: "shadow.localProxy")
         stopSync()
-        try? await Task.sleep(nanoseconds: 300_000_000)
         return await ensureStarted(proxyOverride: proxy)
     }
 
     private func performStart(proxySetting: String) async -> String {
+        _ = proxySetting
         isReady = false
         errorMessage = ""
-        statusText = "正在启动本机引擎…"
+        statusText = "正在加载原生本机语料与服务…"
         intentionalStop = false
 
         let fm = FileManager.default
-        guard let resURL = Bundle.main.resourceURL else {
-            return fail("找不到 App 资源目录")
-        }
-        let cand = resURL.appendingPathComponent("local-engine", isDirectory: true)
-        var engRoot = cand
-        if !fm.fileExists(atPath: cand.appendingPathComponent("app.py").path) {
-            // 兼容开发期 swift build / swift run 直接调用
-            let devFallback = URL(fileURLWithPath: fm.currentDirectoryPath)
-                .appendingPathComponent(".cache/local-engine/engine_out", isDirectory: true)
-            if fm.fileExists(atPath: devFallback.appendingPathComponent("app.py").path) {
-                engRoot = devFallback
-            } else {
-                return fail("安装包内缺少本机引擎组件（local-engine），请使用完整安装包")
+        if let resURL = Bundle.main.resourceURL {
+            let cand = resURL.appendingPathComponent("local-engine", isDirectory: true)
+            if fm.fileExists(atPath: cand.path) {
+                engineRootURL = cand
+                clearQuarantineRecursively(at: cand)
             }
         }
-        engineRootURL = engRoot
-
-        // 去掉从 DMG/zip 带过来的 com.apple.quarantine，避免子进程 Mach-O/.so 被 Gatekeeper 拦截
-        clearQuarantineRecursively(at: engRoot)
-        cleanupStalePidFile()
         try? fm.createDirectory(at: dataDir, withIntermediateDirectories: true)
 
-        let chosenPort = pickLoopbackPort(preferredStart: 18765, range: 40)
-        guard chosenPort > 0 else { return fail("本机回环端口分配失败") }
-
-        let pythonBin = engRoot.appendingPathComponent("python/bin/python3").path
-        let scriptPath = engRoot.appendingPathComponent("app.py").path
-        let pydepsPath = engRoot.appendingPathComponent("pydeps").path
-        let binDir = engRoot.appendingPathComponent("bin").path
-
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: pythonBin)
-        proc.arguments = [
-            scriptPath,
-            "--host", "127.0.0.1",
-            "--port", String(chosenPort),
-            "--cache", dataDir.appendingPathComponent("cache").path,
-            "--local-mac",
-            "--local-data-dir", dataDir.path,
-            "--no-discovery",
-            "--parent-pid", String(ProcessInfo.processInfo.processIdentifier),
-        ]
-
-        var env = ProcessInfo.processInfo.environment
-        env["PATH"] = "\(binDir):/usr/bin:/bin:/usr/sbin:/sbin"
-        env["PYTHONPATH"] = pydepsPath
-        env["PYTHONDONTWRITEBYTECODE"] = "1"
-        env.removeValue(forKey: "PYTHONHOME")
-        env.removeValue(forKey: "VIRTUAL_ENV")
-        env["DENO_DIR"] = dataDir.appendingPathComponent("deno_cache").path
-        env["DENO_NO_UPDATE_CHECK"] = "1"
-        env["NO_PROXY"] = "127.0.0.1,localhost"
-        env["no_proxy"] = "127.0.0.1,localhost"
-
-        // 代理：优先用户在设置里填写的代理，其次自动读取 macOS 系统代理（Clash / Surge 等本地 HTTP 端口）
-        let proxyURL = resolveProxy(setting: proxySetting)
-        for k in ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "ALL_PROXY", "all_proxy"] {
-            env.removeValue(forKey: k)
-        }
-        if !proxyURL.isEmpty {
-            env["HTTPS_PROXY"] = proxyURL
-            env["HTTP_PROXY"] = proxyURL
-            env["https_proxy"] = proxyURL
-            env["http_proxy"] = proxyURL
+        // 零常驻 Python 进程：直接在进程内加载原生语料库并恢复未完成的本地视频后台补齐
+        await NativeCorpusStore.shared.ensureLoaded()
+        await NativeLLMService.shared.ensureConfigLoaded()
+        await NativeCorpusStore.shared.saveKnownVideoDir(LocalVideoManager.currentDirectoryURL.path)
+        Task.detached(priority: .utility) {
+            await NativeLocalVideoService.shared.resumePendingOnStartup()
         }
 
-        let llmBase = AppSettings.string("shadow.llmBase")
-        let llmKey = AppSettings.string("shadow.llmKey")
-        let llmModel = AppSettings.string("shadow.llmModel")
-        if !llmBase.isEmpty {
-            env["LLM_BASE_URL"] = llmBase
-            env["LLM_API_KEY"] = llmKey.isEmpty ? "ollama-local-no-key" : llmKey
-            env["LLM_MODEL"] = llmModel.isEmpty ? "qwen2.5:14b" : llmModel
-        }
-        proc.environment = env
-
-        let logURL = dataDir.appendingPathComponent("engine.log")
-        if !fm.fileExists(atPath: logURL.path) {
-            fm.createFile(atPath: logURL.path, contents: nil)
-        }
-        if let fh = try? FileHandle(forWritingTo: logURL) {
-            try? fh.truncate(atOffset: 0)
-            fh.seekToEndOfFile()
-            proc.standardOutput = fh
-            proc.standardError = fh
-        } else {
-            proc.standardOutput = FileHandle.nullDevice
-            proc.standardError = FileHandle.nullDevice
-        }
-
-        do {
-            try proc.run()
-        } catch {
-            return fail("本机引擎子进程启动失败：\(error.localizedDescription)")
-        }
-        process = proc
-        port = chosenPort
-        let localBase = "http://127.0.0.1:\(chosenPort)"
-        try? "\(proc.processIdentifier)\n".write(to: dataDir.appendingPathComponent("engine.pid"),
-                                                  atomically: true, encoding: .utf8)
-
-        let sessionCfg = URLSessionConfiguration.ephemeral
-        sessionCfg.connectionProxyDictionary = [:]
-        sessionCfg.timeoutIntervalForRequest = 4
-        let session = URLSession(configuration: sessionCfg)
-
-        let deadline = Date().addingTimeInterval(45)
-        while Date() < deadline {
-            if Task.isCancelled || intentionalStop { break }
-            if !proc.isRunning {
-                let tail = readLogTail(logURL, lines: 6).joined(separator: " | ")
-                return fail("本机引擎进程提前退出。\(tail.isEmpty ? "" : "日志：" + String(tail.suffix(300)))")
-            }
-            if let (data, resp) = try? await session.data(from: URL(string: localBase + "/api/health")!),
-               (resp as? HTTPURLResponse)?.statusCode == 200,
-               let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-               (obj["ready"] as? Bool) == true {
-                baseURL = localBase
-                isReady = true
-                statusText = "运行中（仅本机 127.0.0.1:\(chosenPort)）"
-                return localBase
-            }
-            try? await Task.sleep(nanoseconds: 300_000_000)
-        }
-        if intentionalStop {
-            return ""
-        }
-        return fail("本机引擎启动超时（45 秒内未就绪），请查看引擎日志 \(logURL.path)")
+        baseURL = Self.nativeBaseURL
+        port = 0
+        isReady = true
+        statusText = "原生 Swift 本机引擎（零常驻 Python · 仅 YouTube 按需桥接）"
+        return Self.nativeBaseURL
     }
 
     private func fail(_ msg: String) -> String {
@@ -330,7 +231,7 @@ final class LocalEngine: ObservableObject {
     }
 
     /// 从设置或 macOS 系统代理配置解析 HTTP/HTTPS 代理地址（仅取 http/https 代理，忽略 PAC 自动脚本）。
-    nonisolated func systemProxyString() -> String {
+    nonisolated static func systemProxyURLString() -> String {
         guard let settings = CFNetworkCopySystemProxySettings()?.takeRetainedValue() as? [String: Any] else { return "" }
         if let en = settings[kCFNetworkProxiesHTTPSEnable as String] as? NSNumber, en.intValue == 1,
            let host = settings[kCFNetworkProxiesHTTPSProxy as String] as? String {
@@ -345,11 +246,19 @@ final class LocalEngine: ObservableObject {
         return ""
     }
 
-    private nonisolated func resolveProxy(setting: String) -> String {
+    nonisolated static func resolveProxyURL(setting: String) -> String {
         let t = setting.trimmingCharacters(in: .whitespacesAndNewlines)
         if t.lowercased() == "none" { return "" }
         if !t.isEmpty { return t.hasPrefix("http://") || t.hasPrefix("https://") ? t : "http://" + t }
-        return systemProxyString()
+        return systemProxyURLString()
+    }
+
+    nonisolated func systemProxyString() -> String {
+        Self.systemProxyURLString()
+    }
+
+    private nonisolated func resolveProxy(setting: String) -> String {
+        Self.resolveProxyURL(setting: setting)
     }
 
     private nonisolated func clearQuarantineRecursively(at url: URL) {

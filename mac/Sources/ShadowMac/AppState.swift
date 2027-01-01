@@ -52,6 +52,9 @@ enum SidebarItem: String, CaseIterable, Identifiable {
 
 @MainActor
 final class AppState: ObservableObject {
+    /// 供全局划词浮窗 / AppDelegate 打开现有查词弹窗时取得当前窗口的 AppState。
+    static weak var current: AppState?
+
     let deck: Deck
     private let fileDir: URL
     let db: AppDatabase
@@ -89,6 +92,11 @@ final class AppState: ObservableObject {
     @Published var showPromptLibrarySheet = false
     @Published var showExampleSearchSheet = false
     @Published var showMaterialImportSheet = false
+    @Published var showLocalVideoUploadSheet = false
+    @Published var localVideoDirPath: String = LocalVideoManager.currentDirectoryURL.path
+    @Published var enrichmentStatuses: [String: EnrichmentStatus] = [:]
+    @Published var cloudSyncStates: [String: CloudSyncStatus] = [:]
+    var enrichmentPollTask: Task<Void, Never>?
     @Published var mindMapTargetCourse: Video? = nil
     @Published var prefs = StudyPrefs()
     @Published var courseLibrary = CourseLibraryData()
@@ -113,6 +121,7 @@ final class AppState: ObservableObject {
     @Published var detailOrigin: SidebarItem = .shelf // 从首页还是语料册点进详情，返回时回到哪里
 
     @Published var activePractice: PracticeSession?
+    @Published var globalWordLookup: WordCardContext?
     @Published var courseCache: [String: Video] = [:] // id -> 全文 Video
     @Published var toast: String?
 
@@ -208,6 +217,18 @@ final class AppState: ObservableObject {
             self?.objectWillChange.send()
         }
         saveStudyNow()
+        Self.current = self
+    }
+
+    /// 从划词浮窗 / 菜单打开现有查词弹窗（显示翻译详情内容）。
+    func openWordLookup(with text: String) {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        globalWordLookup = WordCardContext(raw: clean, ctxS: nil, ctxSi: 0, ctxWi: 0)
+        NSApp.activate(ignoringOtherApps: true)
+        if let window = NSApp.windows.first(where: { $0.title == "ShadowingTalk" && $0.canBecomeMain }) {
+            window.makeKeyAndOrderFront(nil)
+        }
     }
 
     var soeUsable: Bool { soeConfig.configured && (soeConfig.enabled && AppSettings.bool("shadow.soeEnabled", default: true)) }
@@ -253,7 +274,6 @@ final class AppState: ObservableObject {
     }
 
     func refreshSOEConfig() async {
-        guard engineMode == "local" else { return }
         if let cfg = try? await APIClient.shared.fetchSOEConfig(baseURL) {
             soeConfig = cfg
         }
@@ -564,6 +584,8 @@ final class AppState: ObservableObject {
             if let scfg = try? await APIClient.shared.fetchSOEConfig(localBase) {
                 soeConfig = scfg
             }
+            try? await APIClient.shared.syncLocalVideoDir(localBase, videoDir: LocalVideoManager.currentDirectoryURL.path)
+            await refreshEnrichmentStatuses()
             catalogLoading = false
             return
         }
@@ -586,6 +608,9 @@ final class AppState: ObservableObject {
             meta = c.meta
         } catch {
             catalogError = error.localizedDescription
+        }
+        if let scfg = try? await APIClient.shared.fetchSOEConfig(b) {
+            soeConfig = scfg
         }
         catalogLoading = false
     }
@@ -693,6 +718,12 @@ final class AppState: ObservableObject {
     }
 
     func audioProxyURL(_ proxyPath: String) -> URL? {
+        if proxyPath.hasPrefix("file://") || proxyPath.hasPrefix("http://") || proxyPath.hasPrefix("https://") {
+            return URL(string: proxyPath)
+        }
+        if proxyPath.hasPrefix("/") && FileManager.default.fileExists(atPath: proxyPath) {
+            return URL(fileURLWithPath: proxyPath)
+        }
         let base = APIClient.shared.normalizeBase(baseURL)
         let path = proxyPath.hasPrefix("/") ? proxyPath : "/" + proxyPath
         return URL(string: base + path)

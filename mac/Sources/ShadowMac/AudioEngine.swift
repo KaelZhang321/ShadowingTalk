@@ -31,6 +31,7 @@ final class SegmentPlayer: ObservableObject {
     private var lapToken = 0
     private var repeatRange = false
     private var loopGap = false
+    private var itemReady = false
     private var onEnd: (() -> Void)?
     private(set) var preparedUrlString: String?
 
@@ -45,8 +46,9 @@ final class SegmentPlayer: ObservableObject {
         loopGap = false
         loopIteration = 0
 
-        if player == nil || preparedUrlString != key {
+        if player == nil || preparedUrlString != key || !itemReady {
             isPreparing = true
+            itemReady = false
             preparedUrlString = key
             let asset = AVURLAsset(url: url)
             let item = AVPlayerItem(asset: asset)
@@ -62,10 +64,12 @@ final class SegmentPlayer: ObservableObject {
                     guard let self, token == self.lapToken else { return }
                     if !sec.isFinite || sec <= 0 {
                         self.isPreparing = false
+                        self.itemReady = false
                         self.loadError = "音频流无法解析（服务端可能正在拉流或上游不可用），请稍后重试"
                         return
                     }
                     self.durationSec = sec
+                    self.itemReady = true
                     self.isPreparing = false
                     let origin = Double(startMs) / 1000.0
                     self.seekAndPlay(p, startMs: startMs, endMs: endMs, speed: speed,
@@ -73,10 +77,12 @@ final class SegmentPlayer: ObservableObject {
                 } catch {
                     guard let self, token == self.lapToken else { return }
                     self.isPreparing = false
+                    self.itemReady = false
                     self.loadError = "音频加载失败：\(error.localizedDescription)"
                 }
             }
         } else if let p = player {
+            isPreparing = false
             let origin = Double(startMs) / 1000.0
             seekAndPlay(p, startMs: startMs, endMs: endMs, speed: speed,
                         absOriginSec: origin, mediaStartSec: origin, autoplay: autoplay, onEnd: completion)
@@ -98,8 +104,9 @@ final class SegmentPlayer: ObservableObject {
         let durSec = Double(cutEndMs - cutStartMs) / 1000.0
         let origin = Double(cutStartMs) / 1000.0 // 媒体 0 秒对应的绝对时间轴秒数
 
-        if player == nil || preparedUrlString != key {
+        if player == nil || preparedUrlString != key || !itemReady {
             isPreparing = true
+            itemReady = false
             preparedUrlString = key
             let asset = AVURLAsset(url: url)
             let item = AVPlayerItem(asset: asset)
@@ -112,6 +119,7 @@ final class SegmentPlayer: ObservableObject {
                 let sec = (try? await asset.load(.duration)).flatMap { CMTimeGetSeconds($0) } ?? durSec
                 guard let self, token == self.lapToken else { return }
                 self.durationSec = sec > 0 && sec.isFinite ? sec : durSec
+                self.itemReady = true
                 self.isPreparing = false
                 let realDurMs = (self.durationSec > 0 ? min(durSec, self.durationSec + 0.005) : durSec) * 1000.0
                 let off = min(max(0, fromOffsetMs), max(0, Int(realDurMs.rounded()) - 60))
@@ -121,6 +129,7 @@ final class SegmentPlayer: ObservableObject {
                                  absOriginSec: origin + mediaStartSec, mediaStartSec: mediaStartSec, onEnd: completion)
             }
         } else if let p = player {
+            isPreparing = false
             let off = min(max(0, fromOffsetMs), max(0, Int((durSec * 1000.0).rounded()) - 60))
             let mediaStartSec = Double(off) / 1000.0
             seekAndPlay(p, startMs: off, endMs: max(off + 50, Int((durSec * 1000.0).rounded())), speed: speed,
@@ -232,17 +241,25 @@ final class SegmentPlayer: ObservableObject {
         }
     }
 
-    func resume() {
-        guard let p = player, !isSeeking else { return }
+    @discardableResult
+    func resume() -> Bool {
+        guard let p = player, itemReady, !isSeeking else { return false }
+        let nowSec = CMTimeGetSeconds(p.currentTime())
+        // 若播放器已经停在当前区间末尾（forwardPlaybackEndTime 附近），直接 p.play() 不会发声，返回 false 让调用方重新起播
+        if nowSec.isFinite && segEndSec > segStartSec && nowSec >= segEndSec - 0.05 {
+            return false
+        }
         isPlaying = true
         applyEndControls(to: p)
         p.defaultRate = rate
         p.play()
+        return true
     }
 
     func pause() {
         lapToken += 1
         loopGap = false
+        isPreparing = false
         isSeeking = false
         player?.pause()
         isPlaying = false
@@ -276,6 +293,7 @@ final class SegmentPlayer: ObservableObject {
         player?.replaceCurrentItem(with: nil)
         player = nil
         preparedUrlString = nil
+        itemReady = false
         positionMs = 0
     }
 
@@ -300,17 +318,22 @@ final class SegmentPlayer: ObservableObject {
                 self.handleRangeReachedEnd()
             }
         }
-        let interval = CMTime(seconds: 0.02, preferredTimescale: 600)
+        // 20Hz（50ms）周期刷新 UI 进度；仅在播放中且变化 >= 25ms 时触发 SwiftUI 重绘（降低主线程开销 ~75%）；
+        // 精确停点仍由 forwardPlaybackEndTime + boundaryObserver 毫秒级保证。
+        let interval = CMTime(seconds: 0.05, preferredTimescale: 600)
         timeObserver = p.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
             let now = CMTimeGetSeconds(time)
             guard now.isFinite else { return }
             Task { @MainActor [weak self] in
                 guard let self, !self.isSeeking, !self.loopGap else { return }
-                let rel = (now - self.segStartSec) * 1000.0
-                self.positionMs = max(0, rel)
-                self.currentAbsMs = (self.absOriginSec + (now - self.segStartSec)) * 1000.0
+                let rel = max(0, (now - self.segStartSec) * 1000.0)
+                let nextAbs = (self.absOriginSec + (now - self.segStartSec)) * 1000.0
+                if abs(rel - self.positionMs) >= 25.0 || abs(nextAbs - self.currentAbsMs) >= 25.0 {
+                    self.positionMs = rel
+                    self.currentAbsMs = nextAbs
+                }
                 // 兜底检查：forwardPlaybackEndTime 与边界观察者正常时不会走到这里
-                if self.isPlaying && self.segEndSec > self.segStartSec && now >= self.segEndSec - 0.003 {
+                if self.isPlaying && self.segEndSec > self.segStartSec && now >= self.segEndSec - 0.005 {
                     self.handleRangeReachedEnd()
                 }
             }
@@ -515,7 +538,7 @@ final class MicRecorder: ObservableObject {
         }
         let durMs = Int(round(Double(sampleCount) * 1000.0 / sampleRate))
         let rms = (sumSq / Double(sampleCount)).squareRoot()
-        let avgDb = Float(20 * log10(max(rms, 1.0) / 32768.0))
+        let rawAvgDb = Float(20 * log10(max(rms, 1.0) / 32768.0))
         let peakDb = Float(20 * log10(max(Double(peak), 1e-5)))
 
         // 2) 50ms 能量包络（与 TV Recorder 相同的 rmsToLevel 公式）
@@ -530,10 +553,13 @@ final class MicRecorder: ObservableObject {
             i += perFrame
         }
 
+        // 自适应人声门限：小音量/远场麦克风也能正确检测起音、停顿与有效人声平均音量
+        let peakEnv = env.max() ?? 0
+        let activeLevel = max(3, min(14, Int(Float(peakEnv) * 0.45)))
         var onset = -1, lastLoud = -1
-        for idx in 0..<env.count where env[idx] >= 14 {
+        for idx in 0..<env.count where env[idx] >= activeLevel {
             if onset < 0 {
-                let near = (idx + 1 < env.count && env[idx + 1] >= 14) || (idx > 0 && env[idx - 1] >= 14)
+                let near = (idx + 1 < env.count && env[idx + 1] >= activeLevel) || (idx > 0 && env[idx - 1] >= activeLevel)
                 if near || idx == 0 { onset = idx }
             }
             lastLoud = idx
@@ -542,8 +568,17 @@ final class MicRecorder: ObservableObject {
         var pauseRatio: Float = 0
         if onset >= 0 && lastLoud > onset {
             var quiet = 0
-            for k in onset...lastLoud where env[k] < 14 { quiet += 1 }
+            for k in onset...lastLoud where env[k] < activeLevel { quiet += 1 }
             pauseRatio = Float(quiet) / Float(lastLoud - onset + 1)
+        }
+        // 仅统计发声帧的平均 dB，避免开头/结尾长时间静音把平均音量拉到“未检测到人声”
+        let activeLevels = env.filter { $0 >= activeLevel }
+        let avgDb: Float
+        if activeLevels.isEmpty {
+            avgDb = rawAvgDb
+        } else {
+            let sum = activeLevels.reduce(0.0) { $0 + Double($1) / 100.0 * 38.0 - 42.0 }
+            avgDb = Float(sum / Double(activeLevels.count))
         }
 
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -575,28 +610,66 @@ final class MicRecorder: ObservableObject {
     }
 }
 
-/// 录音回放器（试听自己的跟读录音）。
+/// 录音回放器（试听自己的跟读录音或精确原声片段；带播放结束回调，避免按钮卡死在「停止」态）。
 @MainActor
-final class AudioPreviewPlayer: ObservableObject {
+final class AudioPreviewPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published var playingPath: String = ""
     private var player: AVAudioPlayer?
 
     func toggle(path: String) {
         if playingPath == path, player?.isPlaying == true {
-            player?.stop(); playingPath = ""; return
+            stop()
+            return
         }
-        guard !path.isEmpty, let p = try? AVAudioPlayer(contentsOf: URL(fileURLWithPath: path)) else { return }
-        p.play()
-        player = p; playingPath = path
+        play(path: path)
     }
 
     func play(path: String) {
-        guard !path.isEmpty, let p = try? AVAudioPlayer(contentsOf: URL(fileURLWithPath: path)) else { return }
+        guard !path.isEmpty, FileManager.default.fileExists(atPath: path) else {
+            stop()
+            return
+        }
+        player?.delegate = nil
         player?.stop()
-        p.currentTime = 0
-        p.play()
-        player = p; playingPath = path
+        do {
+            let p = try AVAudioPlayer(contentsOf: URL(fileURLWithPath: path))
+            p.delegate = self
+            p.currentTime = 0
+            p.prepareToPlay()
+            if p.play() {
+                player = p
+                playingPath = path
+            } else {
+                player = nil
+                playingPath = ""
+            }
+        } catch {
+            NSLog("[AudioPreviewPlayer] 播放失败 %@: %@", path, error.localizedDescription)
+            player = nil
+            playingPath = ""
+        }
     }
 
-    func stop() { player?.stop(); playingPath = "" }
+    func stop() {
+        player?.delegate = nil
+        player?.stop()
+        player = nil
+        playingPath = ""
+    }
+
+    nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        Task { @MainActor [weak self] in
+            guard let self, self.player === player else { return }
+            self.playingPath = ""
+            self.player = nil
+        }
+    }
+
+    nonisolated func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) {
+        Task { @MainActor [weak self] in
+            guard let self, self.player === player else { return }
+            self.playingPath = ""
+            self.player = nil
+        }
+    }
 }

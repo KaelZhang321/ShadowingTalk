@@ -665,8 +665,12 @@ def _run_asr_build(job_id, tokens):
             v = _fallback_build_from_words(F, pend['vid'], pend['slim'], items)
         v['coverRemoteUrl'] = pend['slim'].get('coverRemoteUrl') or ''
         v['captionVersion'] = 2
-        _finalize(job_id, v, audio_path, pend['is_bili'], pend['url'])
-        _trigger_zh_bg(v)
+        if pend.get('local_video') and CFG.get('on_local_video_asr_ready'):
+            v['captionsKind'] = '本地视频 · macOS 语音识别'
+            CFG['on_local_video_asr_ready'](job_id, v, pend['local_video'])
+        else:
+            _finalize(job_id, v, audio_path, pend['is_bili'], pend['url'])
+            _trigger_zh_bg(v)
         subs_job_dir = os.path.join(CFG['subs_dir'], job_id)
         shutil.rmtree(subs_job_dir, ignore_errors=True)
     except Exception as e:  # noqa

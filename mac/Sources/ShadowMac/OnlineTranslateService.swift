@@ -93,7 +93,7 @@ public enum OnlineTranslateService {
         }
     }
 
-    public static func translate(_ text: String, provider: OnlineTranslationProvider) async throws -> OnlineTranslation {
+    public static func translate(_ text: String, provider: OnlineTranslationProvider, pair: LanguagePair = .enToZh) async throws -> OnlineTranslation {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard provider != .off else { throw TranslateError.disabled }
         let request: URLRequest
@@ -101,12 +101,12 @@ public enum OnlineTranslateService {
         case .off:
             throw TranslateError.disabled
         case .google:
-            request = try GoogleTranslator.makeRequest(text: trimmed)
+            request = try GoogleTranslator.makeRequest(text: trimmed, sourceLanguage: pair.googleSource, targetLanguage: pair.googleTarget)
         case .deepl:
             guard let key = DeepLKeyStore.load(), !key.trimmingCharacters(in: .whitespaces).isEmpty else {
                 throw TranslateError.missingDeepLKey
             }
-            request = try DeepLTranslator.makeRequest(text: trimmed, apiKey: key)
+            request = try DeepLTranslator.makeRequest(text: trimmed, apiKey: key, sourceLang: pair.deepLSource, targetLang: pair.deepLTarget)
         }
         let (data, response) = try await URLSession.shared.data(for: request)
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {

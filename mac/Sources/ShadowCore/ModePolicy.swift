@@ -67,6 +67,26 @@ public enum ModePolicy {
         }
     }
 
+    /// 学习页自动流程（点击播放、切句、切步骤/阶段、录音结束）决定字幕模式时的护栏：
+    /// 只要用户在本页手动改动过字幕设置（`userCustomized == true`），一律保持用户当前选择，绝不自动重置。
+    public static func resolveAutomaticSubtitleMode(
+        suggested: SubtitleDisplayMode,
+        current: SubtitleDisplayMode,
+        userCustomized: Bool
+    ) -> SubtitleDisplayMode {
+        userCustomized ? current : suggested
+    }
+
+    /// 学习页自动切阶段/切模式时是否保留单句循环开关：
+    /// 若用户手动开启了单句循环且目标阶段允许单句循环工具，则保持开启不自动关闭。
+    public static func resolveAutomaticSingleLoop(
+        currentLoop: Bool,
+        userCustomized: Bool,
+        stageAllowsLoop: Bool
+    ) -> Bool {
+        (userCustomized && stageAllowsLoop) ? currentLoop : false
+    }
+
     /// 键盘 `,` / `.` 快进快退仅在自由精听或已开启 AB 循环时有意义（七步用 R 重听、←/→ 切句，避免跨句跳出步骤机区间）。
     public static func fineSeekAllowed(mode: PracticeMode, abLoopOn: Bool) -> Bool {
         mode == .freeListen || abLoopOn

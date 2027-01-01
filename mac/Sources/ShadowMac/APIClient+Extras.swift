@@ -50,6 +50,9 @@ extension APIClient {
     // MARK: - 全库例句搜索
 
     func searchExamples(_ base: String, query: String, scope: String = "all", limit: Int = 80) async throws -> (total: Int, items: [ExampleSearchHit]) {
+        if LocalEngine.isNativeMode(base) {
+            return await NativeCorpusStore.shared.searchExamples(query: query, scope: scope, limit: limit)
+        }
         guard let q = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else { return (0, []) }
         let (code, data) = try await extraGet(base, pathAndQuery: "/api/search?q=\(q)&scope=\(scope)&limit=\(limit)", timeout: 25)
         guard code == 200 else { throw APIError.http(code, "搜索请求失败（HTTP \(code)）") }
@@ -65,6 +68,109 @@ extension APIClient {
         let (code, obj) = try await extraPost(base, path: "/api/local/import_material", body: payload, timeout: 90)
         if code == 200, let jid = obj["jobId"] as? String, !jid.isEmpty { return jid }
         throw APIError.http(code, (obj["detail"] as? String) ?? "材料导入任务创建失败")
+    }
+
+    // MARK: - 本地视频上传与一站式学习内容生成
+
+    func importLocalVideoJob(_ base: String, payload: [String: Any]) async throws -> String {
+        let (code, obj) = try await extraPost(base, path: "/api/local/import_video", body: payload, timeout: 60)
+        if code == 200, let jid = obj["jobId"] as? String, !jid.isEmpty { return jid }
+        throw APIError.http(code, (obj["detail"] as? String) ?? "本地视频导入任务创建失败")
+    }
+
+    func fetchEnrichmentStatuses(_ base: String, videoId: String? = nil) async throws -> [String: EnrichmentStatus] {
+        if LocalEngine.isNativeMode(base) {
+            return await NativeLocalVideoService.shared.statuses(videoId: videoId)
+        }
+        var path = "/api/local/enrichment/status"
+        if let vid = videoId, !vid.isEmpty,
+           let enc = vid.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
+            path += "?id=\(enc)"
+        }
+        let (code, data) = try await extraGet(base, pathAndQuery: path, timeout: 15)
+        guard code == 200,
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let itemsObj = obj["items"] as? [String: Any] else {
+            return [:]
+        }
+        let itemsData = try JSONSerialization.data(withJSONObject: itemsObj)
+        return (try? JSONDecoder().decode([String: EnrichmentStatus].self, from: itemsData)) ?? [:]
+    }
+
+    func controlEnrichment(_ base: String, videoId: String, action: String, sectionN: Int = 0,
+                           startSection: Int = 0, endSection: Int = 0) async throws -> EnrichmentStatus {
+        if LocalEngine.isNativeMode(base) {
+            return try await NativeLocalVideoService.shared.control(
+                vid: videoId, action: action, sectionN: sectionN,
+                startSection: startSection, endSection: endSection
+            )
+        }
+        let (code, obj) = try await extraPost(base, path: "/api/local/enrichment/control",
+                                             body: [
+                                                "videoId": videoId, "action": action,
+                                                "sectionN": sectionN,
+                                                "startSection": startSection, "endSection": endSection
+                                             ],
+                                             timeout: 20)
+        guard code == 200 else {
+            throw APIError.http(code, (obj["detail"] as? String) ?? "补齐任务控制失败")
+        }
+        if let stObj = obj["status"],
+           let stData = try? JSONSerialization.data(withJSONObject: stObj),
+           let st = try? JSONDecoder().decode(EnrichmentStatus.self, from: stData) {
+            return st
+        }
+        return EnrichmentStatus()
+    }
+
+    func syncLocalVideoDir(_ base: String, videoDir: String) async throws {
+        if LocalEngine.isNativeMode(base) {
+            await NativeCorpusStore.shared.saveKnownVideoDir(videoDir)
+            return
+        }
+        let (code, obj) = try await extraPost(base, path: "/api/local/video_config",
+                                             body: ["videoDir": videoDir], timeout: 15)
+        guard code == 200 else {
+            throw APIError.http(code, (obj["detail"] as? String) ?? "同步本地视频目录配置失败")
+        }
+    }
+
+    func renameCustomCourse(_ base: String, videoId: String, title: String) async throws -> Video {
+        if LocalEngine.isNativeMode(base) {
+            return try await NativeCorpusStore.shared.renameCustomCourse(vid: videoId, newTitle: title)
+        }
+        let (code, obj) = try await extraPost(base, path: "/api/local/course/rename",
+                                              body: ["videoId": videoId, "title": title], timeout: 20)
+        guard code == 200 else {
+            throw APIError.http(code, (obj["detail"] as? String) ?? "修改课程名称失败")
+        }
+        return try await video(base, videoId, useDiskCache: false)
+    }
+
+    func updateLocalVideoPath(_ base: String, videoId: String, videoPath: String) async throws {
+        if LocalEngine.isNativeMode(base) {
+            try await NativeCorpusStore.shared.updateLocalVideoPath(vid: videoId, newPath: videoPath)
+            return
+        }
+        let (code, obj) = try await extraPost(base, path: "/api/local/video_path",
+                                             body: ["videoId": videoId, "videoPath": videoPath], timeout: 20)
+        guard code == 200 else {
+            throw APIError.http(code, (obj["detail"] as? String) ?? "更新视频文件路径失败")
+        }
+    }
+
+    func deleteLocalCourse(_ base: String, videoId: String, deleteVideoFile: Bool) async throws -> Bool {
+        if LocalEngine.isNativeMode(base) {
+            await NativeLocalVideoService.shared.cancelForDeletion(vid: videoId)
+            return try await NativeCorpusStore.shared.deleteLocalCourse(vid: videoId, deleteVideoFile: deleteVideoFile)
+        }
+        let (code, obj) = try await extraPost(base, path: "/api/local/course/delete",
+                                             body: ["videoId": videoId, "deleteVideoFile": deleteVideoFile],
+                                             timeout: 25)
+        guard code == 200 else {
+            throw APIError.http(code, (obj["detail"] as? String) ?? "删除本地课程失败")
+        }
+        return (obj["deletedVideoFile"] as? Bool) ?? false
     }
 
     // MARK: - 跨端 SRS 同步（Mac ↔ 服务端 ↔ TV）
@@ -95,6 +201,24 @@ extension APIClient {
     // MARK: - 跟读留白练习包导出
 
     func exportDrill(_ base: String, vid: String, items: [[String: Any]], gapRatio: Double = 1.3, minGapMs: Int = 1600) async throws -> (m4a: String, srt: String) {
+        if LocalEngine.isNativeMode(base) {
+            guard let audioURL = await NativeCorpusStore.shared.localMediaFile(for: vid) else {
+                throw APIError.http(400, "课程本地音频尚未缓存，请先播放或缓存该课程音频后再导出")
+            }
+            let drillItems: [NativeDrillExporter.DrillItem] = items.map { it in
+                NativeDrillExporter.DrillItem(
+                    startMs: (it["startMs"] as? Int) ?? 0,
+                    endMs: (it["endMs"] as? Int) ?? 0,
+                    text: (it["text"] as? String) ?? "",
+                    zh: (it["zh"] as? String) ?? ""
+                )
+            }
+            let outDir = await NativeCorpusStore.shared.exportsDir
+            return try await NativeDrillExporter.export(
+                sourceAudioURL: audioURL, items: drillItems, outDir: outDir,
+                gapRatio: gapRatio, minGapMs: minGapMs
+            )
+        }
         let (code, obj) = try await extraPost(base, path: "/api/local/export_drill",
                                              body: ["vid": vid, "items": items, "gapRatio": gapRatio, "minGapMs": minGapMs],
                                              timeout: 180)

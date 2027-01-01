@@ -356,8 +356,9 @@ struct AsyncThumb: View {
     private var resolvedURL: URL? {
         let s = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
         if s.isEmpty { return nil }
-        if s.hasPrefix("http://") || s.hasPrefix("https://") { return URL(string: s) }
-        guard let baseURL, !baseURL.isEmpty else { return nil }
+        if s.hasPrefix("file://") || s.hasPrefix("http://") || s.hasPrefix("https://") { return URL(string: s) }
+        if s.hasPrefix("/") && FileManager.default.fileExists(atPath: s) { return URL(fileURLWithPath: s) }
+        guard let baseURL, !baseURL.isEmpty, !LocalEngine.isNativeMode(baseURL) else { return nil }
         let b = baseURL.hasSuffix("/") ? String(baseURL.dropLast()) : baseURL
         let path = s.hasPrefix("/") ? s : "/" + s
         return URL(string: b + path)
@@ -382,6 +383,15 @@ struct AsyncThumb: View {
         let key = u.absoluteString as NSString
         if let hit = ThumbImageCache.cache.object(forKey: key) {
             loaded = hit
+            return
+        }
+        if u.isFileURL {
+            if let img = NSImage(contentsOfFile: u.path) {
+                ThumbImageCache.cache.setObject(img, forKey: key)
+                loaded = img
+            } else {
+                loaded = nil
+            }
             return
         }
         let host = u.host?.lowercased() ?? ""

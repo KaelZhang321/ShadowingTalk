@@ -19,9 +19,12 @@ enum APIError: LocalizedError {
 
 actor APIClient {
     static let shared = APIClient()
+    /// 腾讯云 SOE 统一由云服务器代理（密钥仅存服务器端），本地引擎/远程引擎模式都走这里。
+    nonisolated static let soeServiceBase = AppDefaults.defaultBase
 
     nonisolated func normalizeBase(_ raw: String) -> String {
         var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if LocalEngine.isNativeMode(s) { return LocalEngine.nativeBaseURL }
         while s.hasSuffix("/") { s.removeLast() }
         if s.isEmpty { return AppDefaults.defaultBase }
         if !s.lowercased().hasPrefix("http://") && !s.lowercased().hasPrefix("https://") {
@@ -58,14 +61,51 @@ actor APIClient {
     }
 
     func health(_ base: String) async throws -> HealthInfo {
-        try await get(base, "/api/health", timeout: 8)
+        if LocalEngine.isNativeMode(base) {
+            let ytOk = await YouTubeBridge.shared.checkReachable()
+            let cat = await NativeCorpusStore.shared.catalog(youtubeReachable: ytOk)
+            let biliCount = await NativeCorpusStore.shared.biliMappedCount()
+            let llmSt = await NativeLLMService.shared.statusInfo()
+            let autoLLM = llmSt.configured ? nil : await NativeLLMService.shared.resolveAutoLLM(forZh: false)
+            let llmConfigured = llmSt.configured || (autoLLM != nil)
+            let llmModel = llmSt.configured ? llmSt.model : (autoLLM?.model ?? llmSt.model)
+            return HealthInfo(
+                ok: true,
+                version: "2.3.0-native",
+                ready: true,
+                videosReady: cat.meta.videoCount,
+                videosTotal: cat.meta.videoCount,
+                biliMapped: biliCount,
+                audioPlayableCount: cat.meta.audioPlayableCount,
+                youtubeReachable: ytOk,
+                llm: HealthInfo.LLM(configured: llmConfigured, model: llmModel)
+            )
+        }
+        return try await get(base, "/api/health", timeout: 8)
     }
 
     func catalog(_ base: String) async throws -> CatalogResponse {
-        try await get(base, "/api/catalog", timeout: 60)
+        if LocalEngine.isNativeMode(base) {
+            let ytOk = await YouTubeBridge.shared.checkReachable()
+            return await NativeCorpusStore.shared.catalog(youtubeReachable: ytOk)
+        }
+        return try await get(base, "/api/catalog", timeout: 60)
     }
 
     func video(_ base: String, _ id: String, useDiskCache: Bool = true) async throws -> Video {
+        if LocalEngine.isNativeMode(base) {
+            let ytOk = await YouTubeBridge.shared.checkReachable()
+            guard var v = await NativeCorpusStore.shared.fullVideo(id: id, youtubeReachable: ytOk) else {
+                throw APIError.http(404, "未知课程：\(id)")
+            }
+            if await NativeLLMService.shared.applyCachedZh(to: &v) > 0 {
+                await NativeCorpusStore.shared.updateVideo(v)
+            }
+            if let out = try? JSONEncoder().encode(v) {
+                AppDatabase.shared.saveVideoData(vid: id, data: out)
+            }
+            return v
+        }
         do {
             let v: Video = try await get(base, "/api/video/\(id)", timeout: 30)
             if let out = try? JSONEncoder().encode(v) {
@@ -83,6 +123,12 @@ actor APIClient {
     }
 
     func stream(_ base: String, _ id: String) async throws -> StreamInfo {
+        if LocalEngine.isNativeMode(base) {
+            let fileURL = try await NativeMaterialStudio.shared.ensureLocalAudioForCourse(vid: id)
+            let v = await NativeCorpusStore.shared.fullVideo(id: id, youtubeReachable: true)
+            let src = v?.audioSource ?? "local"
+            return StreamInfo(videoId: id, url: fileURL.absoluteString, proxy: fileURL.absoluteString, source: src, audioPlayable: true)
+        }
         let b = normalizeBase(base)
         guard let url = URL(string: b + "/api/stream/\(id)") else { throw APIError.badURL }
         var req = URLRequest(url: url, timeoutInterval: 12)
@@ -107,6 +153,13 @@ actor APIClient {
     }
 
     func ai(_ base: String, kind: String, prompt: String, systemPrompt: String? = nil, maxTokens: Int? = nil) async throws -> AIResponse {
+        if LocalEngine.isNativeMode(base) {
+            let r = try await NativeLLMService.shared.askAI(kind: kind, prompt: prompt, systemPrompt: systemPrompt, maxTokens: maxTokens)
+            if !r.ok {
+                throw APIError.http(503, r.detail ?? r.error ?? "LLM 不可用")
+            }
+            return r
+        }
         let b = normalizeBase(base)
         guard let url = URL(string: b + "/api/ai") else { throw APIError.badURL }
         // 本地 Ollama 14B 深解/结构化生成冷启动实测可达 50s+，超时放宽到 170s
@@ -186,6 +239,10 @@ actor APIClient {
     }
 
     func configureLocalLLM(_ base: String, llmBase: String, key: String, model: String) async throws {
+        if LocalEngine.isNativeMode(base) {
+            _ = await NativeLLMService.shared.updateConfig(base: llmBase, key: key, model: model)
+            return
+        }
         let (code, _, obj) = try await postJSONObject(base, path: "/api/local/llm_config",
                                                      body: ["base": llmBase, "key": key, "model": model], timeout: 15)
         guard code == 200, (obj["ok"] as? Bool) == true else {
@@ -194,6 +251,37 @@ actor APIClient {
     }
 
     func prepareLocalVideo(_ base: String, _ id: String) async throws -> String {
+        if LocalEngine.isNativeMode(base) {
+            if let existing = await NativeCorpusStore.shared.localVideoFile(for: id) {
+                return existing.absoluteString
+            }
+            guard let v = await NativeCorpusStore.shared.fullVideo(id: id, youtubeReachable: true) else {
+                throw APIError.http(404, "未知课程 ID：\(id)")
+            }
+            if v.isLocalVideo {
+                throw APIError.http(404, "LOCAL_VIDEO_MISSING:\(v.localVideoPath)")
+            }
+            if v.noOriginalVideo || v.audioSource == "tts" {
+                throw APIError.http(400, "该课程为纯音频 / TTS 材料，没有原视频画面")
+            }
+            let cacheDir = await NativeCorpusStore.shared.videoCacheDir
+            let dest = cacheDir.appendingPathComponent("\(id).mp4")
+            // 1) B 站课程走原生 BiliClient 下载 H.264 视频
+            if let bili = await NativeCorpusStore.shared.biliEntry(for: id) {
+                let streamURL = try await NativeBiliClient.shared.resolveVideoStreamURL(bvid: bili.bvid, cid: bili.cid)
+                try await NativeBiliClient.shared.downloadStream(from: streamURL, to: dest)
+                return dest.absoluteString
+            }
+            if let bvid = NativeBiliClient.extractBVID(from: v.customUrl) ?? NativeBiliClient.extractBVID(from: id) {
+                let info = try await NativeBiliClient.shared.fetchVideoInfo(bvid: bvid)
+                let streamURL = try await NativeBiliClient.shared.resolveVideoStreamURL(bvid: info.bvid, cid: info.cid)
+                try await NativeBiliClient.shared.downloadStream(from: streamURL, to: dest)
+                return dest.absoluteString
+            }
+            // 2) YouTube 课程按需调用 yt_bridge.py 下载原视频
+            try await YouTubeBridge.shared.downloadVideo(videoId: id, customURL: v.customUrl.isEmpty ? nil : v.customUrl, destURL: dest)
+            return dest.absoluteString
+        }
         let (code, _, obj) = try await postJSONObject(base, path: "/api/local/prepare_video",
                                                      body: ["id": id], timeout: 450)
         if code == 200, (obj["ok"] as? Bool) == true, let u = obj["url"] as? String, !u.isEmpty { return u }
@@ -222,6 +310,13 @@ actor APIClient {
     }
 
     func fetchCapabilities(_ base: String) async throws -> LocalCapabilities {
+        if LocalEngine.isNativeMode(base) {
+            let llm = await NativeLLMService.shared.statusInfo()
+            let ollama = await NativeLLMService.shared.listOllamaModels(base: llm.base.isEmpty ? "http://127.0.0.1:11434" : llm.base)
+            let fallbackOllama = ollama.isEmpty ? await NativeLLMService.shared.listOllamaModels() : ollama
+            let soe = await NativeSOEClient.shared.publicConfig()
+            return LocalCapabilities(version: "2.3.0-native", ollamaModels: fallbackOllama, llm: llm, soe: soe)
+        }
         let (code, data, obj) = try await getLocalJSON(base, path: "/api/local/capabilities", timeout: 20)
         struct Env: Decodable { var version: String?; var ollamaModels: [String]?; var llm: LLMStatusInfo?; var soe: SOEPublicConfig? }
         let env: Env = try decodeOrThrow(Env.self, code: code, data: data, obj: obj)
@@ -229,6 +324,9 @@ actor APIClient {
     }
 
     func fetchLLMStatus(_ base: String) async throws -> LLMStatusInfo {
+        if LocalEngine.isNativeMode(base) {
+            return await NativeLLMService.shared.statusInfo()
+        }
         let (code, _, obj) = try await getLocalJSON(base, path: "/api/local/llm_config")
         guard code == 200, let raw = obj["llm"] as? [String: Any],
               let d = try? JSONSerialization.data(withJSONObject: raw),
@@ -239,6 +337,10 @@ actor APIClient {
     }
 
     func testLLM(_ base: String, llmBase: String, key: String, model: String) async throws -> LLMTestResult {
+        if LocalEngine.isNativeMode(base) {
+            let r = try await NativeLLMService.shared.testConnection(baseOverride: llmBase, keyOverride: key, modelOverride: model)
+            return LLMTestResult(ok: r.ok, ms: r.ms, model: r.model, text: r.text)
+        }
         var body: [String: Any] = ["base": llmBase, "model": model]
         if !key.isEmpty && !key.contains("*") { body["key"] = key }
         let (code, data, obj) = try await postJSONObject(base, path: "/api/local/llm_test", body: body, timeout: 75)
@@ -246,31 +348,25 @@ actor APIClient {
     }
 
     func fetchSOEConfig(_ base: String) async throws -> SOEPublicConfig {
-        let (code, data, obj) = try await getLocalJSON(base, path: "/api/local/soe_config")
+        let (code, data, obj) = try await getLocalJSON(Self.soeServiceBase, path: "/api/soe/config", timeout: 12)
         struct Env: Decodable { var config: SOEPublicConfig }
         let env: Env = try decodeOrThrow(Env.self, code: code, data: data, obj: obj)
         return env.config
     }
 
-    func configureSOE(_ base: String, appId: String, secretId: String, secretKey: String, enabled: Bool) async throws -> SOEPublicConfig {
-        var body: [String: Any] = ["appId": appId.trimmingCharacters(in: .whitespacesAndNewlines), "enabled": enabled]
-        let sid = secretId.trimmingCharacters(in: .whitespacesAndNewlines)
-        let sk = secretKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !sid.isEmpty && !sid.contains("*") { body["secretId"] = sid }
-        if !sk.isEmpty && !sk.contains("*") { body["secretKey"] = sk }
-        let (code, data, obj) = try await postJSONObject(base, path: "/api/local/soe_config", body: body, timeout: 20)
-        struct Env: Decodable { var config: SOEPublicConfig }
-        let env: Env = try decodeOrThrow(Env.self, code: code, data: data, obj: obj)
-        return env.config
-    }
-
-    func evaluateSOE(_ base: String, refText: String, audioPath: String) async throws -> SOEEvaluation {
-        let (code, data, obj) = try await postJSONObject(base, path: "/api/local/soe_evaluate",
-                                                        body: ["refText": refText, "audioPath": audioPath], timeout: 65)
+    func evaluateSOE(refText: String, audioPath: String) async throws -> SOEEvaluation {
+        let wavBase64 = try await NativeSOEClient.shared.wavBase64(audioPath: audioPath)
+        let (code, data, obj) = try await postJSONObject(Self.soeServiceBase, path: "/api/soe/evaluate",
+                                                        body: ["refText": refText, "audioBase64": wavBase64], timeout: 70)
         return try decodeOrThrow(SOEEvaluation.self, code: code, data: data, obj: obj)
     }
 
     func repairCaptions(_ base: String, videoId: String) async throws -> String {
+        if LocalEngine.isNativeMode(base) {
+            return await NativeMaterialStudio.shared.startRegenerate(payload: [
+                "videoId": videoId, "tasks": ["subtitles"], "engine": "whisper"
+            ])
+        }
         let (code, _, obj) = try await postJSONObject(base, path: "/api/local/repair_captions",
                                                      body: ["id": videoId], timeout: 30)
         if code == 200, let jid = obj["jobId"] as? String, !jid.isEmpty { return jid }
@@ -279,6 +375,10 @@ actor APIClient {
 
     @discardableResult
     func translateZh(_ base: String, videoId: String, model: String = "", priorityTexts: [String] = []) async throws -> ZhProgress {
+        if LocalEngine.isNativeMode(base) {
+            let r = await NativeLLMService.shared.startTranslateCourse(vid: videoId, force: false, priorityTexts: priorityTexts)
+            return r.progress
+        }
         var body: [String: Any] = ["id": videoId]
         if !model.isEmpty { body["model"] = model }
         if !priorityTexts.isEmpty { body["priorityTexts"] = Array(priorityTexts.prefix(40)) }
@@ -290,6 +390,13 @@ actor APIClient {
     }
 
     func fetchZhProgress(_ base: String, videoId: String) async throws -> ZhProgress {
+        if LocalEngine.isNativeMode(base) {
+            guard var v = await NativeCorpusStore.shared.fullVideo(id: videoId, youtubeReachable: false) else {
+                throw APIError.http(404, "课程不存在")
+            }
+            _ = await NativeLLMService.shared.applyCachedZh(to: &v)
+            return await NativeLLMService.shared.zhProgress(for: v)
+        }
         let enc = videoId.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? videoId
         let (code, data, obj) = try await getLocalJSON(base, path: "/api/local/zh_status?id=\(enc)")
         struct Env: Decodable { var progress: ZhProgress }
@@ -312,6 +419,11 @@ struct LLMStatusInfo: Codable {
     var hasKey: Bool
     var keyMask: String
     var isLocal: Bool
+
+    init(configured: Bool, model: String, base: String, hasKey: Bool, keyMask: String, isLocal: Bool) {
+        self.configured = configured; self.model = model; self.base = base
+        self.hasKey = hasKey; self.keyMask = keyMask; self.isLocal = isLocal
+    }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -365,11 +477,17 @@ enum AppDefaults {
 
 extension APIClient {
     func fetchMaterialModels(_ base: String) async throws -> MaterialModelsInfo {
+        if LocalEngine.isNativeMode(base) {
+            return await NativeMaterialStudio.shared.modelsCatalog()
+        }
         let (code, data, obj) = try await getLocalJSON(base, path: "/api/material/models", timeout: 20)
         return try decodeOrThrow(MaterialModelsInfo.self, code: code, data: data, obj: obj)
     }
 
     func startMaterialRegenerate(_ base: String, body: [String: Any]) async throws -> String {
+        if LocalEngine.isNativeMode(base) {
+            return await NativeMaterialStudio.shared.startRegenerate(payload: body)
+        }
         let (code, _, obj) = try await postJSONObject(base, path: "/api/material/regenerate",
                                                       body: body, timeout: 30)
         if code == 200, let jid = obj["jobId"] as? String, !jid.isEmpty { return jid }
@@ -377,6 +495,10 @@ extension APIClient {
     }
 
     func fetchMaterialJob(_ base: String, jobId: String) async throws -> MaterialJob {
+        if LocalEngine.isNativeMode(base) {
+            if let j = await NativeMaterialStudio.shared.getJob(id: jobId) { return j }
+            throw APIError.http(404, "未找到素材生成任务：\(jobId)")
+        }
         let enc = jobId.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? jobId
         let (code, data, obj) = try await getLocalJSON(base, path: "/api/material/status?id=\(enc)", timeout: 30)
         struct Env: Decodable { var job: MaterialJob }
@@ -385,6 +507,9 @@ extension APIClient {
     }
 
     func startServerPrefetch(_ base: String, videoId: String, downloadAudio: Bool = true, zh: Bool = true) async throws -> String {
+        if LocalEngine.isNativeMode(base) {
+            return await NativeMaterialStudio.shared.startPrefetch(videoId: videoId, includeZh: zh)
+        }
         let (code, _, obj) = try await postJSONObject(base, path: "/api/material/prefetch",
                                                       body: ["id": videoId, "downloadAudio": downloadAudio, "zh": zh],
                                                       timeout: 20)
@@ -393,6 +518,9 @@ extension APIClient {
     }
 
     func fetchCourseCacheStatus(_ base: String, videoId: String) async throws -> CourseCacheStatus {
+        if LocalEngine.isNativeMode(base) {
+            return await NativeCorpusStore.shared.courseCacheStatus(for: videoId)
+        }
         let enc = videoId.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? videoId
         let (code, data, obj) = try await getLocalJSON(base, path: "/api/material/course_cache_status?id=\(enc)", timeout: 15)
         return try decodeOrThrow(CourseCacheStatus.self, code: code, data: data, obj: obj)
@@ -405,6 +533,9 @@ extension APIClient {
     }
 
     func fetchAILessons(_ base: String, videoId: String) async throws -> [AILessonCard] {
+        if LocalEngine.isNativeMode(base) {
+            return await NativeCorpusStore.shared.aiLessons(for: videoId)
+        }
         let (code, _, obj) = try await getLocalJSON(base, path: "/api/video/\(videoId)", timeout: 30)
         guard (200..<300).contains(code), let arr = obj["aiLessons"] as? [[String: Any]] else { return [] }
         guard let data = try? JSONSerialization.data(withJSONObject: arr) else { return [] }

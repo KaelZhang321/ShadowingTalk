@@ -53,11 +53,16 @@ final class CustomImportModel: ObservableObject {
     }
 
     func runMaterialAndWait(payload: [String: Any], app: AppState) async -> Bool {
-        await runMaterial(payload: payload, app: app)
+        _ = await runMaterial(payload: payload, app: app)
         return errorMessage.isEmpty && !lastDoneVideoId.isEmpty
     }
 
     private func runMaterial(payload: [String: Any], app: AppState) async -> Bool {
+        if app.engineMode == "local" {
+            return await runNativeImport(app: app, autoOpenCourse: true) { onProgress in
+                try await NativeMaterialImporter.importMaterial(payload: payload, onProgress: onProgress)
+            }
+        }
         return await executeImport(app: app, sheetAutoClose: true) { base in
             try await APIClient.shared.importMaterialJob(base, payload: payload)
         }
@@ -75,22 +80,332 @@ final class CustomImportModel: ObservableObject {
         if logLines.count > 80 { logLines.removeFirst(logLines.count - 80) }
     }
 
+    /// 本地视频一站式上传：Swift 流式复制到 ShadowingTalkVideo + 截封面 + 抽单音轨 → 本机引擎自动生成字幕/翻译/语法精讲/导图。
+    func startLocalVideoUpload(inspection: LocalVideoInspection, title: String, subtitleURL: URL?,
+                               selectedAudioTrackID: Int32? = nil,
+                               autoEnrich: Bool, autoOpen: Bool, app: AppState) {
+        task?.cancel()
+        task = Task { @MainActor in
+            _ = await runLocalVideoUpload(inspection: inspection, title: title, subtitleURL: subtitleURL,
+                                          selectedAudioTrackID: selectedAudioTrackID,
+                                          autoEnrich: autoEnrich, autoOpen: autoOpen, app: app)
+        }
+    }
+
+    /// 命中服务器相同视频 MD5 时：仅本地入库视频与指定单音轨，直接从服务器拉取全部字幕、中文译文、逐句精讲与思维导图（免重新识别与大模型等待）。
+    func startLocalVideoPullFromServer(inspection: LocalVideoInspection, title: String,
+                                       selectedAudioTrackID: Int32? = nil,
+                                       autoOpen: Bool, app: AppState) {
+        task?.cancel()
+        task = Task { @MainActor in
+            _ = await runLocalVideoPullFromServer(inspection: inspection, title: title,
+                                                  selectedAudioTrackID: selectedAudioTrackID,
+                                                  autoOpen: autoOpen, app: app)
+        }
+    }
+
+    private func runLocalVideoPullFromServer(inspection: LocalVideoInspection, title: String,
+                                             selectedAudioTrackID: Int32? = nil,
+                                             autoOpen: Bool, app: AppState) async -> Bool {
+        isRunning = true
+        errorMessage = ""
+        lastDoneVideoId = ""
+        lastDoneMessage = ""
+        progress = 0.04
+        stageTitle = "阶段 1/2 · 本地视频入库与音轨提取"
+        message = "正在复制视频到本地目录并提取跟读音轨…"
+        logLines = []
+
+        let vid = "imp_v" + UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(9).lowercased()
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? inspection.suggestedTitle
+            : title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let stagingDir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("parrot_video_stage_\(vid)", isDirectory: true)
+
+        do {
+            let destDir = LocalVideoManager.currentDirectoryURL
+            appendLog("目标存储目录：\(destDir.path)")
+            appendLog("匹配视频 MD5：\(inspection.videoMd5)")
+            let staged = try await LocalVideoManager.stageVideoForImport(
+                inspection: inspection, vid: vid, title: cleanTitle, destinationDir: destDir,
+                selectedAudioTrackID: selectedAudioTrackID, skipAnalysisWav: true
+            ) { [weak self] p, msg in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.progress = max(self.progress, p * 1.6)
+                    self.message = msg
+                }
+            }
+            if Task.isCancelled {
+                isRunning = false
+                try? FileManager.default.removeItem(at: stagingDir)
+                return false
+            }
+
+            stageTitle = "阶段 2/2 · 从服务器拉取课程与讲解"
+            progress = 0.48
+            message = "正在从同步服务器拉取字幕、中文译文与逐句语法精讲卡…"
+            appendLog("正在拉取云端课程包（MD5=\(inspection.videoMd5.prefix(12))…）")
+
+            let bundle = try await VideoCloudSyncService.shared.pullRemote(md5: inspection.videoMd5, baseURL: app.srsSyncBase)
+            await NativeCorpusStore.shared.saveKnownVideoDir(destDir.path)
+            if app.engineMode != "local" {
+                await app.setEngineMode("local")
+            }
+            if app.localEngine.baseURL.isEmpty {
+                _ = await app.localEngine.ensureStarted()
+            }
+
+            let built = try await NativeLocalVideoService.shared.importPulledFromServer(
+                vid: vid, title: cleanTitle, staged: staged, inspection: inspection, bundle: bundle
+            ) { [weak self] p, stg, msg in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.progress = max(self.progress, p)
+                    self.stageTitle = stg
+                    self.message = msg
+                    self.appendLog("\(stg)：\(msg)")
+                }
+            }
+            try? FileManager.default.removeItem(at: stagingDir)
+
+            progress = 1.0
+            stageTitle = "拉取完成"
+            lastDoneVideoId = built.id
+            lastDoneMessage = message
+            isRunning = false
+
+            app.courseCache.removeValue(forKey: built.id)
+            await app.refreshHealthAndCatalog()
+            Task { @MainActor in
+                if bundle.mindMap == nil {
+                    await app.generateAndSaveInitialMindMap(for: built.id)
+                }
+                await app.refreshEnrichmentStatuses()
+            }
+            if autoOpen, let lite = app.catalog.first(where: { $0.id == built.id }) {
+                if app.showLocalVideoUploadSheet {
+                    app.showLocalVideoUploadSheet = false
+                    try? await Task.sleep(nanoseconds: 200_000_000)
+                }
+                await app.openCourse(lite, origin: .shelf)
+            } else {
+                app.showToast("已从服务器拉取全部课程讲解，可在书架立即开始学习")
+            }
+            return true
+        } catch is CancellationError {
+            isRunning = false
+            try? FileManager.default.removeItem(at: stagingDir)
+            return false
+        } catch {
+            isRunning = false
+            errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            appendLog("拉取失败：" + errorMessage)
+            try? FileManager.default.removeItem(at: stagingDir)
+            return false
+        }
+    }
+
+    private func runLocalVideoUpload(inspection: LocalVideoInspection, title: String, subtitleURL: URL?,
+                                     selectedAudioTrackID: Int32? = nil,
+                                     autoEnrich: Bool, autoOpen: Bool, app: AppState) async -> Bool {
+        isRunning = true
+        errorMessage = ""
+        lastDoneVideoId = ""
+        lastDoneMessage = ""
+        progress = 0.02
+        stageTitle = "阶段 1/4 · 视频入库与媒体解析"
+        message = "正在准备本地视频目录…"
+        logLines = []
+
+        let vid = "imp_v" + UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(9).lowercased()
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? inspection.suggestedTitle
+            : title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let stagingDir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("parrot_video_stage_\(vid)", isDirectory: true)
+
+        do {
+            let destDir = LocalVideoManager.currentDirectoryURL
+            appendLog("目标存储目录：\(destDir.path)")
+            let staged = try await LocalVideoManager.stageVideoForImport(
+                inspection: inspection, vid: vid, title: cleanTitle, destinationDir: destDir,
+                selectedAudioTrackID: selectedAudioTrackID
+            ) { [weak self] p, msg in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.progress = max(self.progress, p)
+                    self.message = msg
+                }
+            }
+            if Task.isCancelled {
+                isRunning = false
+                try? FileManager.default.removeItem(at: stagingDir)
+                return false
+            }
+            appendLog("已复制视频到：\(staged.videoPath)")
+
+            var srtText = ""
+            if let subURL = subtitleURL {
+                srtText = (try? String(contentsOf: subURL, encoding: .utf8))
+                    ?? (try? String(contentsOf: subURL, encoding: .isoLatin1))
+                    ?? ""
+                if !srtText.isEmpty {
+                    appendLog("已挂载外挂字幕：\(subURL.lastPathComponent)")
+                }
+            }
+
+            // 同步当前存储目录给本机原生存储，再由纯 Swift 引擎执行 2/3/4 阶段内容生成（零 Python）
+            await NativeCorpusStore.shared.saveKnownVideoDir(destDir.path)
+            if app.engineMode != "local" {
+                await app.setEngineMode("local")
+            }
+            if app.localEngine.baseURL.isEmpty {
+                _ = await app.localEngine.ensureStarted()
+            }
+            let activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled],
+                                                                 reason: "ShadowingTalk native local video import")
+            defer { ProcessInfo.processInfo.endActivity(activity) }
+
+            let built = try await NativeLocalVideoService.shared.importStagedVideo(
+                vid: vid, title: cleanTitle, staged: staged, inspection: inspection,
+                subtitleText: srtText, autoEnrich: autoEnrich
+            ) { [weak self] p, stg, msg in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.progress = max(self.progress, p)
+                    self.stageTitle = stg
+                    self.message = msg
+                    self.appendLog("\(stg)：\(msg)")
+                }
+            }
+            try? FileManager.default.removeItem(at: stagingDir)
+
+            progress = 1.0
+            stageTitle = "导入完成"
+            lastDoneVideoId = built.id
+            lastDoneMessage = message
+            isRunning = false
+
+            app.courseCache.removeValue(forKey: built.id)
+            await app.refreshHealthAndCatalog()
+            Task { @MainActor in
+                await app.generateAndSaveInitialMindMap(for: built.id)
+                await app.refreshEnrichmentStatuses()
+            }
+            if autoOpen, let lite = app.catalog.first(where: { $0.id == built.id }) {
+                if app.showLocalVideoUploadSheet {
+                    app.showLocalVideoUploadSheet = false
+                    try? await Task.sleep(nanoseconds: 200_000_000)
+                }
+                await app.openCourse(lite, origin: .shelf)
+            } else {
+                app.showToast("本地视频课程已就绪，可在书架查看并开始学习")
+            }
+            return true
+        } catch is CancellationError {
+            isRunning = false
+            try? FileManager.default.removeItem(at: stagingDir)
+            return false
+        } catch {
+            isRunning = false
+            errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            appendLog("错误：" + errorMessage)
+            try? FileManager.default.removeItem(at: stagingDir)
+            return false
+        }
+    }
+
     private func run(rawURL: String, app: AppState) async {
         guard !rawURL.isEmpty else { return }
+        if app.engineMode == "local" {
+            _ = await runNativeImport(app: app, autoOpenCourse: true) { onProgress in
+                if NativeBiliClient.extractBVID(from: rawURL) != nil {
+                    return try await NativeMaterialImporter.importBilibiliLink(urlString: rawURL, onProgress: onProgress)
+                }
+                if YouTubeBridge.isYouTubeURL(rawURL) || YouTubeBridge.extractVideoId(from: rawURL) != nil {
+                    return try await YouTubeBridge.shared.importYouTubeLink(url: rawURL, onProgress: onProgress)
+                }
+                throw APIError.http(400, "暂仅支持粘贴 YouTube 或哔哩哔哩（BV 号）视频链接；本地视频请使用「上传本地视频」")
+            }
+            return
+        }
         _ = await executeImport(app: app, sheetAutoClose: true) { base in
             try await APIClient.shared.importCustomLink(base, url: rawURL)
         }
     }
 
-    private func executeImport(app: AppState, sheetAutoClose: Bool, starter: (String) async throws -> String) async -> Bool {
+    private func runNativeImport(app: AppState, autoOpenCourse: Bool,
+                                 work: @escaping (@escaping @Sendable (Double, String, String) -> Void) async throws -> Video) async -> Bool {
         isRunning = true
         errorMessage = ""
         lastDoneVideoId = ""
         lastDoneMessage = ""
-        progress = 0.01
-        stageTitle = "提交导入任务"
-        message = ""
+        progress = 0.02
+        stageTitle = "准备导入"
+        message = "正在初始化原生导入引擎…"
         logLines = []
+        defer { isRunning = false }
+
+        do {
+            if app.engineMode != "local" {
+                await app.setEngineMode("local")
+            }
+            if app.localEngine.baseURL.isEmpty {
+                _ = await app.localEngine.ensureStarted()
+            }
+            let activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled],
+                                                                 reason: "ShadowingTalk native import")
+            defer { ProcessInfo.processInfo.endActivity(activity) }
+
+            let built = try await work { [weak self] p, stg, msg in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.progress = max(self.progress, p)
+                    self.stageTitle = stg
+                    self.message = msg
+                    self.appendLog("\(stg)：\(msg)")
+                }
+            }
+            progress = 1.0
+            stageTitle = "导入完成"
+            lastDoneVideoId = built.id
+            lastDoneMessage = message
+            app.courseCache.removeValue(forKey: built.id)
+            await app.refreshHealthAndCatalog()
+            if autoOpenCourse, let lite = app.catalog.first(where: { $0.id == built.id }) {
+                if isPresented {
+                    isPresented = false
+                    try? await Task.sleep(nanoseconds: 200_000_000)
+                }
+                await app.openCourse(lite, origin: .shelf)
+            } else {
+                app.showToast("课程已导入，可在学习页查看")
+            }
+            return true
+        } catch is CancellationError {
+            return false
+        } catch {
+            errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            appendLog("错误：" + errorMessage)
+            return false
+        }
+    }
+
+    private func executeImport(app: AppState, sheetAutoClose: Bool, autoOpenCourse: Bool = true,
+                               initialProgress: Double = 0.01, keepLogs: Bool = false,
+                               starter: (String) async throws -> String) async -> Bool {
+        isRunning = true
+        errorMessage = ""
+        lastDoneVideoId = ""
+        lastDoneMessage = ""
+        progress = max(initialProgress, 0.01)
+        stageTitle = keepLogs ? "阶段 2/4 · 字幕与学习内容生成" : "提交导入任务"
+        if !keepLogs {
+            message = ""
+            logLines = []
+        }
         defer { isRunning = false }
 
         do {
@@ -164,14 +479,18 @@ final class CustomImportModel: ObservableObject {
                     lastDoneMessage = job.message
                     app.courseCache.removeValue(forKey: job.videoId)
                     await app.refreshHealthAndCatalog()
-                    if let lite = app.catalog.first(where: { $0.id == job.videoId }) {
+                    if autoOpenCourse, let lite = app.catalog.first(where: { $0.id == job.videoId }) {
                         if sheetAutoClose && isPresented {
                             isPresented = false
                             try? await Task.sleep(nanoseconds: 200_000_000)
                         }
+                        if sheetAutoClose && app.showLocalVideoUploadSheet {
+                            app.showLocalVideoUploadSheet = false
+                            try? await Task.sleep(nanoseconds: 200_000_000)
+                        }
                         await app.openCourse(lite, origin: .shelf)
                     } else {
-                        app.showToast("课程已导入，可在学习页查看")
+                        app.showToast("课程已就绪，可在书架查看并开始学习")
                     }
                     return true
                 }

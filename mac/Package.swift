@@ -3,20 +3,26 @@ import PackageDescription
 
 let package = Package(
     name: "ShadowingTalk",
-    platforms: [.macOS(.v13)],
+    platforms: [.macOS(.v14)],
     products: [
         .library(name: "ShadowCore", targets: ["ShadowCore"]),
         .executable(name: "ShadowMac", targets: ["ShadowMac"])
     ],
+    dependencies: [.package(path: "Vendor/FluidAudio")],
     targets: [
+        .binaryTarget(
+            name: "HarperFFI",
+            path: "Vendor/HarperFFI.xcframework"
+        ),
         .target(
             name: "ShadowCore",
-            resources: [.copy("Resources/anki_deck.json")],
+            dependencies: ["HarperFFI"],
+            resources: [.copy("Resources/anki_deck.json"), .copy("Resources/cmudict.dict")],
             linkerSettings: [.linkedLibrary("sqlite3")]
         ),
         .executableTarget(
             name: "ShadowMac",
-            dependencies: ["ShadowCore"],
+            dependencies: ["ShadowCore", .product(name: "FluidAudio", package: "FluidAudio")],
             resources: [.copy("Resources/BrandLogo.png")],
             linkerSettings: [.linkedLibrary("sqlite3")]
         ),

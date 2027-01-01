@@ -45,6 +45,8 @@ public struct WordLiaisonStyle: Equatable {
     public var cleanWord: String
     public var isKeyWord: Bool
     public var unreleasedSuffixLen: Int
+    /// 需标红的不完全爆破字母序号（仅统计单词内字母，跳过标点；如 like → 标红 k 而非哑音 e）
+    public var unreleasedLetterIndices: [Int] = []
     public var linkUnderline: Bool
     public var purpleUnderline: Bool
     public var weakUnderline: Bool
@@ -165,6 +167,164 @@ public enum SubtitleCoach {
         return last
     }
 
+    // MARK: - 基于 CMU 音素词典的连读/同化/失爆音系判断
+
+    private static let vowelPhones: Set<String> = [
+        "AA", "AE", "AH", "AO", "AW", "AY", "EH", "ER", "EY", "IH", "IY", "OW", "OY", "UH", "UW"
+    ]
+    private static let stopPhones: Set<String> = ["P", "B", "T", "D", "K", "G"]
+    private static let phoneDisplay: [String: String] = [
+        "P": "p", "B": "b", "T": "t", "D": "d", "K": "k", "G": "g",
+        "F": "f", "V": "v", "TH": "θ", "DH": "ð", "S": "s", "Z": "z",
+        "SH": "ʃ", "ZH": "ʒ", "CH": "tʃ", "JH": "dʒ", "M": "m", "N": "n", "NG": "ŋ",
+        "L": "l", "R": "r", "W": "w", "Y": "j", "HH": "h"
+    ]
+
+    private static func basePhone(_ phone: String) -> String {
+        EnglishPronunciationLexicon.basePhone(phone)
+    }
+
+    private static func isVowelPhone(_ phone: String) -> Bool {
+        vowelPhones.contains(basePhone(phone))
+    }
+
+    private static func startsVowelSound(_ raw: String, phones: [String]?) -> Bool {
+        if let first = phones?.first { return isVowelPhone(first) }
+        return startsVowelSoundFallback(raw)
+    }
+
+    private static func startsYGlideSound(_ raw: String, phones: [String]?) -> Bool {
+        if let first = phones?.first { return basePhone(first) == "Y" }
+        let c = cleanLetters(raw)
+        if c.hasPrefix("y") { return true }
+        if c.hasPrefix("eu") || c.hasPrefix("ew") { return true }
+        let yGlideWords: Set<String> = [
+            "use", "used", "useful", "useless", "user", "users", "using", "usual", "usually", "unusual",
+            "union", "unique", "unit", "united", "unite", "unity", "universe", "university", "uniform",
+            "utility", "utensil", "utopia", "europe", "european", "euro", "ewe", "ukulele"
+        ]
+        return yGlideWords.contains(c)
+    }
+
+    /// 可跨词连到后词元音的末尾辅音音素；美式 ER 自带卷舌 r，可像 /r/ 一样连读（predator~and）。
+    private static func finalLinkingConsonant(_ raw: String, phones: [String]?) -> String? {
+        if let last = phones?.last {
+            let b = basePhone(last)
+            if b == "ER" { return "R" }
+            return vowelPhones.contains(b) ? nil : b
+        }
+        if let c = endsConsonantSoundFallback(raw) { return String(c).uppercased() }
+        return nil
+    }
+
+    private static func finalStopPhone(phones: [String]?) -> String? {
+        guard let last = phones?.last else { return nil }
+        let b = basePhone(last)
+        return stopPhones.contains(b) ? b : nil
+    }
+
+    private static func startsVowelSoundFallback(_ raw: String) -> Bool {
+        let c = cleanLetters(raw)
+        guard let f = c.first else { return false }
+        if vowelStartExceptions.contains(c) { return true }
+        if startsYGlideSoundFallback(c) { return false }
+        return "aeiou".contains(f)
+    }
+
+    private static func startsYGlideSoundFallback(_ c: String) -> Bool {
+        if c.hasPrefix("y") || c.hasPrefix("eu") || c.hasPrefix("ew") { return true }
+        let words: Set<String> = ["use", "used", "useful", "useless", "user", "using", "usual", "usually",
+                                  "union", "unique", "unit", "united", "unite", "unity", "universe", "university",
+                                  "utility", "utensil", "europe", "european", "euro", "ewe", "ukulele"]
+        return words.contains(c)
+    }
+
+    private static func endsConsonantSoundFallback(_ raw: String) -> Character? {
+        let c = cleanLetters(raw)
+        guard !c.isEmpty else { return nil }
+        let vowelEndWords: Set<String> = ["the", "she", "he", "be", "me", "we", "recipe", "simile", "epitome",
+                                          "apostrophe", "catastrophe", "finale", "cafe", "resume"]
+        if vowelEndWords.contains(c) { return nil }
+        if c.hasSuffix("ng") { return "ŋ" }
+        if c.hasSuffix("ge") || c.hasSuffix("dge") { return "ʤ" }
+        if c.hasSuffix("ght") { return "t" }
+        if c.hasSuffix("gh") {
+            let fWords: Set<String> = ["laugh", "cough", "rough", "tough", "enough", "laughs", "coughs"]
+            return fWords.contains(c) ? "f" : nil
+        }
+        if c.hasSuffix("mb") { return "m" }
+        if c.hasSuffix("h") && ["high", "though", "through", "although", "dough", "weigh", "weighs", "sigh", "thigh", "neighbor"].contains(c) {
+            return nil
+        }
+        if c.last == "e" && c.count >= 3 {
+            let prev = Array(c)[c.count - 2]
+            if !"aeiouwy".contains(prev) { return prev }
+            return nil
+        }
+        guard let last = c.last, !"aeiouwy".contains(last) else { return nil }
+        return last
+    }
+
+    /// 词尾需要标红的不完全爆破字母（按单词字母序号，0 起，跳过标点）；如 like → 2（k），and → 2（d）
+    private static func unreleasedLetterOrdinal(raw: String, phone: String) -> Int? {
+        let letters = Array(cleanLetters(raw))
+        guard !letters.isEmpty else { return nil }
+        let phone = basePhone(phone)
+        let targets: [Character]
+        switch phone {
+        case "P": targets = ["p"]
+        case "B": targets = ["b"]
+        case "T": targets = ["t", "d"]
+        case "D": targets = ["d"]
+        case "K": targets = ["k", "c", "q"]
+        case "G": targets = ["g"]
+        default: return max(0, letters.count - 1)
+        }
+        var idx = letters.count - 1
+        while idx >= 0 {
+            if targets.contains(letters[idx]) { return idx }
+            idx -= 1
+        }
+        return max(0, letters.count - 1)
+    }
+
+    private static func defaultUnreleasedOrdinal(raw: String) -> Int {
+        max(0, cleanLetters(raw).count - 1)
+    }
+
+    private static func containsFlapT(_ raw: String, phones: [String]?) -> Bool {
+        if let phones, phoneCount(phones) > 0 {
+            let bases = phones.map { basePhone($0) }
+            guard bases.count >= 3 else { return false }
+            for i in 1..<(bases.count - 1) {
+                guard bases[i] == "T", vowelPhones.contains(bases[i - 1]), vowelPhones.contains(bases[i + 1]) else { continue }
+                // 美式闪音：T 前后均为元音，且后一元音非重读（CMU 重音 0）
+                let next = phones[i + 1]
+                if next.contains("0") { return true }
+            }
+            return false
+        }
+        return containsFlapTFallback(raw)
+    }
+
+    private static func phoneCount(_ phones: [String]) -> Int { phones.count }
+
+    /// 兼容旧拼写判断（仅用于 CMU 未收录的人名/生僻词）
+    private static func containsFlapTFallback(_ raw: String) -> Bool {
+        let arr = Array(cleanLetters(raw))
+        guard arr.count >= 3 else { return false }
+        var i = 1
+        while i < arr.count - 1 {
+            if arr[i] == "t" && "aeiou".contains(arr[i - 1]) {
+                var next = i + 1
+                if next < arr.count - 1 && arr[next] == "t" { next += 1 }
+                if next < arr.count && "aeiou".contains(arr[next]) { return true }
+            }
+            i += 1
+        }
+        return false
+    }
+
     public static func shortGloss(deck: Deck, token: String) -> String {
         WordGlossEngine.shortGloss(deck: deck, token: token)
     }
@@ -202,13 +362,14 @@ public enum SubtitleCoach {
             ? s.text.components(separatedBy: .whitespaces).filter { !$0.isEmpty }
             : s.words.map { $0.w }
         let norms = rawTokens.map { norm($0) }
+        let sounds: [[String]?] = rawTokens.map { EnglishPronunciationLexicon.phonemes(for: $0) }
         let n = rawTokens.count
 
         var linkSet = Set<Int>()
         var purpleSet = Set<Int>()
         var weakSet = Set<Int>()
         var chunkSet = Set<Int>()
-        var unreleased: [Int: Int] = [:]
+        var unreleased: [Int: [Int]] = [:]
         var tips: [Int: [String]] = [:]
         var spans: [LiaisonSpan] = []
         var coveredPair = Set<Int>() // startWord index of pair already given a primary mark
@@ -241,7 +402,7 @@ public enum SubtitleCoach {
                 addTip(r.lowerBound, r.upperBound, "连读变音：\(hint)")
             case "失去爆破", "不完全爆破":
                 let hiIdx = r.lowerBound
-                unreleased[hiIdx] = 1
+                unreleased[hiIdx] = [defaultUnreleasedOrdinal(raw: rawTokens[hiIdx])]
                 if r.count >= 2 { coveredPair.insert(hiIdx) }
                 spans.append(LiaisonSpan(kind: .unreleased, startWord: r.lowerBound, endWord: r.upperBound,
                                          fromText: fromText, tip: hint,
@@ -255,68 +416,100 @@ public enum SubtitleCoach {
             }
         }
 
-        // B. 纯规则补全（不受 changes 最多 5 条限制）：连读、变音、不完全爆破
+        // B. 基于 CMU 音素词典的规则补全：辅元连读、t/d/s/z + y 同化、不完全爆破、词内闪音
         if n >= 2 {
             for i in 0..<(n - 1) {
                 let a = rawTokens[i], b = rawTokens[i + 1]
                 let ca = cleanLetters(a), cb = cleanLetters(b)
                 guard !ca.isEmpty, !cb.isEmpty else { continue }
+                let aPhones = sounds[i]
+                let bPhones = sounds[i + 1]
+                let nextIsY = startsYGlideSound(b, phones: bPhones)
+                let nextStartsVowel = startsVowelSound(b, phones: bPhones)
+                let finalBase: String? = {
+                    if let last = aPhones?.last { return basePhone(last) }
+                    if let c = endsConsonantSoundFallback(a) { return String(c).uppercased() }
+                    return nil
+                }()
 
-                // 1) 不完全爆破：词尾 p/b/t/d/k/g + 后词首辅音音
-                if let last = ca.last, stopConsonants.contains(last), !startsVowelSound(b) {
-                    if unreleased[i] == nil { unreleased[i] = 1 }
+                // 1) 同化/融音：词尾 t/d/s/z + 后词开头 /j/（you/your/year/use...）优先于失去爆破
+                if let fb = finalBase, ["T", "D", "S", "Z"].contains(fb), nextIsY {
+                    let rule: String
+                    let desc: String
+                    switch fb {
+                    case "T": rule = "t + y → /tʃ/"; desc = "读成像 wan-chu 的 ch 音"
+                    case "D": rule = "d + y → /dʒ/"; desc = "读成像 did-ja 的 j 音"
+                    case "S": rule = "s + y → /ʃ/"; desc = "读成像 mi-shu 的 sh 音"
+                    default: rule = "z + y → /ʒ/"; desc = "读成像 a-zhu 的 zh 音"
+                    }
+                    if !purpleSet.contains(i) || !purpleSet.contains(i + 1) {
+                        purpleSet.insert(i); purpleSet.insert(i + 1)
+                    }
                     if !coveredPair.contains(i) {
                         coveredPair.insert(i)
-                        let span = LiaisonSpan(kind: .unreleased, startWord: i, endWord: i + 1,
-                                               fromText: "\(a) \(b)",
-                                               tip: "词尾 \(last.uppercased()) 只做口型不发音",
-                                               howTo: "「\(a)」词尾 \(last.uppercased()) 嘴型到位后憋住气，直接接「\(b)」，中间不要发出爆破声。")
-                        spans.append(span)
-                        addTip(i, i, "不完全爆破：\(ca.suffix(1).uppercased()) 只做口型不发音（后接辅音）")
-                    }
-                }
-
-                // 2) 连读变音：t/d/s/z + you/your（t+y→ch，d+y→j，s+y→sh，z+y→zh）
-                if ["you", "your"].contains(norms[i + 1]) {
-                    let la = ca.last
-                    var conv: (String, String)? = nil
-                    if la == "t" { conv = ("t + y → /tʃ/", "读成像 wan-chu 的 ch 音") }
-                    else if la == "d" { conv = ("d + y → /dʒ/", "读成像 did-ja 的 j 音") }
-                    else if la == "s" { conv = ("s + y → /ʃ/", "读成像 mi-shu 的 sh 音") }
-                    else if la == "z" { conv = ("z + y → /ʒ/", "读成像 a-zhu 的 zh 音") }
-                    if let (rule, desc) = conv, !purpleSet.contains(i) || !purpleSet.contains(i + 1) {
-                        purpleSet.insert(i); purpleSet.insert(i + 1)
-                        if !coveredPair.contains(i) { coveredPair.insert(i) }
                         spans.append(LiaisonSpan(kind: .assimilation, startWord: i, endWord: i + 1,
                                                  fromText: "\(a) \(b)", tip: rule,
                                                  howTo: "\(rule)：\(desc)，两个词粘成一个音节块。"))
                         addTip(i, i + 1, "连读变音：\(rule)，\(desc)")
                     }
-                }
-
-                // 3) 辅音 + 元音连读（未标过的边界）
-                if let endC = endsConsonantSound(a), startsVowelSound(b) {
-                    if !linkSet.contains(i) || !linkSet.contains(i + 1) {
-                        linkSet.insert(i); linkSet.insert(i + 1)
+                } else {
+                    // 2) 不完全爆破：词尾爆破音 p/b/t/d/k/g + 后词以辅音音开头
+                    if let stopPhone = finalStopPhone(phones: aPhones), !nextStartsVowel {
+                        if unreleased[i] == nil {
+                            unreleased[i] = [unreleasedLetterOrdinal(raw: a, phone: stopPhone) ?? defaultUnreleasedOrdinal(raw: a)]
+                        }
+                        if !coveredPair.contains(i) {
+                            coveredPair.insert(i)
+                            let ipa = phoneDisplay[stopPhone] ?? stopPhone.lowercased()
+                            spans.append(LiaisonSpan(kind: .unreleased, startWord: i, endWord: i + 1,
+                                                     fromText: "\(a) \(b)",
+                                                     tip: "词尾 /\(ipa)/ 只做口型不发音",
+                                                     howTo: "「\(a)」词尾 /\(ipa)/ 嘴型到位后憋住气，直接接「\(b)」，中间不要发出爆破声。"))
+                            addTip(i, i, "不完全爆破：词尾 /\(ipa)/ 只做口型不发音（后接辅音）")
+                        }
+                    } else if aPhones == nil,
+                              let last = ca.last, stopConsonants.contains(last), !nextStartsVowel {
+                        // 极少数未收录词回退拼写
+                        if unreleased[i] == nil {
+                            unreleased[i] = [defaultUnreleasedOrdinal(raw: a)]
+                        }
+                        if !coveredPair.contains(i) {
+                            coveredPair.insert(i)
+                            spans.append(LiaisonSpan(kind: .unreleased, startWord: i, endWord: i + 1,
+                                                     fromText: "\(a) \(b)",
+                                                     tip: "词尾 \(last.uppercased()) 只做口型不发音",
+                                                     howTo: "「\(a)」词尾 \(last.uppercased()) 嘴型到位后憋住气，直接接「\(b)」，中间不要发出爆破声。"))
+                            addTip(i, i, "不完全爆破：\(ca.suffix(1).uppercased()) 只做口型不发音（后接辅音）")
+                        }
                     }
-                    if !coveredPair.contains(i) {
-                        coveredPair.insert(i)
-                        let v = cleanLetters(b).first.map(String.init) ?? ""
-                        spans.append(LiaisonSpan(kind: .linking, startWord: i, endWord: i + 1,
-                                                 fromText: "\(a) \(b)", tip: "\(String(endC)) 滑向 \(v)",
-                                                 howTo: "把「\(a)」尾巴的 /\(endC)/ 直接连到「\(b)」开头的元音上，读成 \(ca)~\(cb.prefix(3))… 一气呵成。"))
-                        addTip(i, i + 1, "辅音连元音：\(a)~\(b)，中间不断开")
-                    }
-                }
 
-                // 4) 单词内部闪音 t（元音之间，tt 折叠判断，如 water / getting）：紫线标在该词本身
-                if containsFlapT(b), !purpleSet.contains(i + 1) {
-                    purpleSet.insert(i + 1)
-                    spans.append(LiaisonSpan(kind: .assimilation, startWord: i + 1, endWord: i + 1,
-                                             fromText: b, tip: "闪音 t → 轻快的 /d/",
-                                             howTo: "「\(b)」中 t 夹在元音之间变成轻快闪音（接近轻 d），不要读成重重的中文“特”。"))
+                    // 3) 辅音 + 元音连读（真实音素：前词尾辅音音素 + 后词首元音音素）
+                    if let endC = finalLinkingConsonant(a, phones: aPhones), nextStartsVowel {
+                        if !linkSet.contains(i) || !linkSet.contains(i + 1) {
+                            linkSet.insert(i); linkSet.insert(i + 1)
+                        }
+                        if !coveredPair.contains(i) {
+                            coveredPair.insert(i)
+                            let ipa = phoneDisplay[endC] ?? endC.lowercased()
+                            let v = bPhones?.first.map { phoneDisplay[basePhone($0)] ?? basePhone($0).lowercased() }
+                                ?? cleanLetters(b).first.map(String.init) ?? ""
+                            spans.append(LiaisonSpan(kind: .linking, startWord: i, endWord: i + 1,
+                                                     fromText: "\(a) \(b)", tip: "/\(ipa)/ 滑向 /\(v)/",
+                                                     howTo: "把「\(a)」尾巴的 /\(ipa)/ 直接连到「\(b)」开头的元音 /\(v)/ 上，读成 \(ca)~\(cb.prefix(3))… 一气呵成。"))
+                            addTip(i, i + 1, "辅音连元音：\(a)~\(b)，中间不断开")
+                        }
+                    }
                 }
             }
+        }
+
+        // 4) 单词内部闪音 t（元音之间且后一元音非重读，如 water / getting）：紫线标在该词本身
+        for i in 0..<n where containsFlapT(rawTokens[i], phones: sounds[i]) && !purpleSet.contains(i) {
+            purpleSet.insert(i)
+            let b = rawTokens[i]
+            spans.append(LiaisonSpan(kind: .assimilation, startWord: i, endWord: i,
+                                     fromText: b, tip: "闪音 t → 轻快的 /d/",
+                                     howTo: "「\(b)」中 t 夹在元音之间变成轻快闪音（接近轻 d），不要读成重重的中文“特”。"))
         }
 
         // C. 关键词（绿字）与意群细线
@@ -339,7 +532,12 @@ public enum SubtitleCoach {
                 wordIndex: i,
                 cleanWord: cleanLetters(rawTokens[i]),
                 isKeyWord: isKey[i],
-                unreleasedSuffixLen: max(0, min(unreleased[i] ?? 0, cleanLetters(rawTokens[i]).count - 1)),
+                unreleasedSuffixLen: {
+                    let letters = cleanLetters(rawTokens[i]).count
+                    guard let first = unreleased[i]?.min(), letters > 0 else { return 0 }
+                    return max(0, min(letters - 1, letters - first))
+                }(),
+                unreleasedLetterIndices: unreleased[i] ?? [],
                 linkUnderline: linkSet.contains(i),
                 purpleUnderline: purpleSet.contains(i),
                 weakUnderline: weakSet.contains(i),

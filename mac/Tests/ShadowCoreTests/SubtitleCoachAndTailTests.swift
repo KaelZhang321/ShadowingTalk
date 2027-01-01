@@ -150,4 +150,28 @@ final class SubtitleCoachAndTailTests: XCTestCase {
         XCTAssertFalse(ModePolicy.shouldHoldForZhSubtitles(sessionMode: .sevenStep, lsStage: .zhSubtitle, zhReadyCount: 0, zhTotalCount: 6, allowEarly: false))
         XCTAssertFalse(ModePolicy.shouldHoldForZhSubtitles(sessionMode: .ls100, lsStage: .zhSubtitle, zhReadyCount: 0, zhTotalCount: 0, allowEarly: false))
     }
+
+    func testCmuPhonemeRulesFixSilentEComingAndYGlide() {
+        let tokens = ["Going", "to", "like", "the", "apple", "and", "an", "hour", "this", "use", "did", "use", "this", "year", "large", "building", "climb", "up"]
+        let words = tokens.enumerated().map { WordItem(w: $0.element, t: $0.offset * 300) }
+        let s = Sentence(text: tokens.joined(separator: " "), startMs: 0, endMs: 6000, durMs: 6000, words: words, changes: [], chunks: [])
+        let a = SubtitleCoach.analyze(s: s, deck: Deck())
+        // going 结尾是 /ŋ/ 不是 /g/：going to 不应标 g 失去爆破
+        XCTAssertEqual(a.words[0].unreleasedLetterIndices, [], "going 结尾 /ŋ/ 不应标红 g")
+        // like 结尾是 /k/：like to 标红 k（不是哑音 e）
+        XCTAssertEqual(a.words[2].unreleasedLetterIndices, [2], "like 应只标红 k")
+        // the 以元音结尾，the apple 不应误标辅元连读
+        XCTAssertFalse(a.words[3].linkUnderline, "the 结尾是元音，不应误标辅元连读")
+        // an hour：hour 首音是元音 /aʊ/，an~hour 连读
+        XCTAssertTrue(a.words[6].linkUnderline && a.words[7].linkUnderline, "an hour 应标连读")
+        // use 首音是 /j/ 辅音：this use 不连读；did use 发生 d+j 同化
+        XCTAssertFalse(a.words[8].linkUnderline, "use 首音为 /j/，this use 不应标辅元连读")
+        XCTAssertTrue(a.words[10].purpleUnderline && a.words[11].purpleUnderline, "did use 应标 d+j 同化")
+        XCTAssertTrue(a.words[12].purpleUnderline && a.words[13].purpleUnderline, "this year 应标 s+j 同化")
+        // large 结尾 /dʒ/，climb 结尾 /m/：都不应误标失去爆破
+        XCTAssertEqual(a.words[14].unreleasedLetterIndices, [], "large 结尾 /dʒ/ 不应标红 g")
+        XCTAssertEqual(a.words[16].unreleasedLetterIndices, [], "climb 结尾 /m/ 不应标红 b")
+        // climb up 辅音 /m/ + 元音连读
+        XCTAssertTrue(a.words[16].linkUnderline && a.words[17].linkUnderline, "climb up 应标连读")
+    }
 }

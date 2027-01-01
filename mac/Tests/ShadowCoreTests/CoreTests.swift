@@ -127,6 +127,27 @@ final class CoreTests: XCTestCase {
         XCTAssertFalse(good.tips.isEmpty)
     }
 
+
+    func testShadowScoreQuietSpeechAndTrailingSilenceDoNotZeroOut() {
+        let words = ["one", "two", "three", "four", "five", "six"].enumerated().map { WordItem(w: $0.element, t: $0.offset * 400) }
+        let s = Sentence(text: "one two three four five six", startMs: 0, endMs: 2400, durMs: 2400, words: words, changes: [], chunks: [""])
+        let frames = Int(round(Double(s.durMs) / 50.0))
+        let ref = ShadowScore.referenceRhythm(s: s, frames: frames)
+        // 低音量录音：有效帧仅到 18，静音帧 3；平均音量 -46dB，不应判为“未检测到人声”
+        let quietEnv = ref.map { $0 > 0 ? 18 : 3 }
+        let quiet = ShadowScore.score(s: s, recDurMs: 2600, onsetMs: 450, avgDb: -46, peakDb: -30, pauseRatioIn: 0.15, env: quietEnv)
+        XCTAssertTrue(quiet.valid, "低音量但清晰发声应出分")
+        XCTAssertGreaterThanOrEqual(quiet.rhythm, 18, "节奏不应被直接打成 0")
+        XCTAssertGreaterThanOrEqual(quiet.total, 60, "quiet score = \(quiet.total) detail r=\(quiet.rhythm) c=\(quiet.complete) f=\(quiet.fluency) v=\(quiet.volume) o=\(quiet.onset)")
+
+        // 首尾长时间静音（录音 3.9s 而原句 2.4s）：按有效发声跨度算完整度，不应被尾部静音扣成低分
+        let trailingEnv = ref.map { $0 > 0 ? 50 : 4 } + Array(repeating: 4, count: 30)
+        let trailing = ShadowScore.score(s: s, recDurMs: 3900, onsetMs: 300, avgDb: -30, peakDb: -12, pauseRatioIn: 0.1, env: trailingEnv)
+        XCTAssertTrue(trailing.valid)
+        XCTAssertGreaterThanOrEqual(trailing.complete, 14, "尾部静音不应压低完整度")
+        XCTAssertGreaterThanOrEqual(trailing.total, 75, "trailing score = \(trailing.total)")
+    }
+
     func testAiTemplatesWordAndSentenceAndSplitLlm() {
         let deck = Deck.loadBundled()
         let info = WordResolver.resolve(deck, "education")

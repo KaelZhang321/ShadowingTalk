@@ -33,15 +33,17 @@ public enum ShadowScore {
             return r
         }
 
+        // 自适应人声门限：低音量麦克风/安静环境也能检测到发声，避免“明明读了却不出分”
+        let peakEnv = env.max() ?? 0
+        let activeLevel = max(3, min(voiceLevel, Int(Float(peakEnv) * 0.5)))
         var active = 0, first = -1, last = -1
-        for (i, lv) in env.enumerated() where lv >= voiceLevel {
+        for (i, lv) in env.enumerated() where lv >= activeLevel {
             active += 1
             if first < 0 { first = i }
             last = i
         }
-        r.speechRatio = Float(active) / Float(env.count)
 
-        if active < 3 || avgDb <= minAvgDb || first < 0 {
+        if active < 2 || avgDb <= minAvgDb || first < 0 {
             r.valid = false; r.total = 0; r.grade = "未检测到人声"
             r.tips = [
                 "未检测到清晰人声：请确认 Mac 的麦克风已授权给本应用（系统设置 → 隐私与安全性 → 麦克风），并靠近麦克风朗读。",
@@ -51,7 +53,8 @@ public enum ShadowScore {
         }
 
         let span = last - first + 1
-        let activeInSpan = env[first...last].filter { $0 >= voiceLevel }.count
+        let activeInSpan = env[first...last].filter { $0 >= activeLevel }.count
+        r.speechRatio = Float(activeInSpan) / Float(span)
         var pause = span > 0 ? Float(span - activeInSpan) / Float(span) : max(0, pauseRatioIn)
         if pauseRatioIn > 0, !env.isEmpty {
             pause = max(pause, min(1, pauseRatioIn * 0.5 + pause * 0.5))
@@ -61,7 +64,7 @@ public enum ShadowScore {
         var pc = 0, gap = 0
         if first + 1 <= last - 1 {
             for i in (first + 1)..<last {
-                if env[i] < voiceLevel {
+                if env[i] < activeLevel {
                     gap += 1
                     if gap == 4 { pc += 1 }
                 } else { gap = 0 }
@@ -75,25 +78,29 @@ public enum ShadowScore {
         for k in 0..<refFrames {
             let pos = refFrames == 1 ? Float(first) : Float(first) + Float(last - first) * (Float(k) / Float(refFrames - 1))
             let idx = max(0, min(env.count - 1, Int(round(pos))))
-            user[k] = max(0, min(1, Float(env[idx] - voiceLevel) / 50))
+            user[k] = max(0, min(1, Float(env[idx] - activeLevel) / max(20, Float(peakEnv - activeLevel))))
         }
-        r.corr = max(0, min(1, pearson(refMask, user)))
-        r.rhythm = Int(round(Float(maxRhythm) * r.corr))
+        let rawCorr = max(0, min(1, pearson(refMask, user)))
+        r.corr = rawCorr
+        // 节奏相关度底分 25%：真正读完整句但受语速/音色影响相关度偏低时，不再直接判 0 节奏分
+        r.rhythm = Int(round(Float(maxRhythm) * clamp01(0.25 + 0.75 * rawCorr)))
 
-        let ratio = Float(recDurMs) / Float(r.refDurMs)
+        // 完整度按“有效发声跨度”而不是整段录音时长计算，去掉开头/结尾空白对分数的挤压
+        let activeSpanMs = max(1, Int(round(Double(span) * Double(frameMs))))
+        let ratio = Float(activeSpanMs) / Float(r.refDurMs)
         let durScore: Float
-        if ratio >= 0.80 && ratio <= 1.35 { durScore = 1 }
-        else if ratio < 0.80 { durScore = clamp01(1 - (0.80 - ratio) / 0.55) }
-        else { durScore = clamp01(1 - (ratio - 1.35) / 0.90) }
-        let covScore = clamp01((r.speechRatio - 0.12) / 0.50)
+        if ratio >= 0.75 && ratio <= 1.40 { durScore = 1 }
+        else if ratio < 0.75 { durScore = clamp01(1 - (0.75 - ratio) / 0.55) }
+        else { durScore = clamp01(1 - (ratio - 1.40) / 0.95) }
+        let covScore = clamp01((r.speechRatio - 0.10) / 0.45)
         r.complete = Int(round(Float(maxComplete) * (0.60 * durScore + 0.40 * covScore)))
-        r.recWpm = !s.words.isEmpty && recDurMs > 0 ? Int(round(Double(s.words.count) / (Double(recDurMs) / 60000.0))) : 0
+        r.recWpm = !s.words.isEmpty && activeSpanMs > 0 ? Int(round(Double(s.words.count) / (Double(activeSpanMs) / 60000.0))) : 0
 
-        r.fluency = Int(round(Float(maxFluency) * clamp01(1 - (pause - 0.22) / 0.60)))
-        let vAvg = clamp01((avgDb + 52) / 24)
+        r.fluency = Int(round(Float(maxFluency) * clamp01(1 - (pause - 0.25) / 0.62)))
+        let vAvg = clamp01((avgDb + 54) / 26)
         let vPeak = clamp01((peakDb + 40) / 26)
         r.volume = Int(round(Float(maxVolume) * (0.65 * vAvg + 0.35 * vPeak)))
-        let on: Float = onsetMs < 0 ? 0 : clamp01(1 - Float(max(0, onsetMs - 350)) / 1800)
+        let on: Float = onsetMs < 0 ? 0 : clamp01(1 - Float(max(0, onsetMs - 500)) / 2200)
         r.onset = Int(round(Float(maxOnset) * on))
 
         r.valid = true

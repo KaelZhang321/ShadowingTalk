@@ -119,7 +119,7 @@ def pcm_from_wav_bytes(data):
         cid = data[pos:pos + 4]
         csize = struct.unpack('<I', data[pos + 4:pos + 8])[0]
         if cid == b'fmt ':
-            fmt_ch, fmt_rate, _br, _ba, fmt_bits = struct.unpack('<HHIIH', data[pos + 8:pos + 22])
+            _fmt, fmt_ch, fmt_rate, _br, _ba, fmt_bits = struct.unpack('<HHIIHH', data[pos + 8:pos + 24])
         elif cid == b'data':
             pcm = data[pos + 8:pos + 8 + csize]
             if fmt_rate == 16000 and fmt_bits == 16 and fmt_ch == 1:
@@ -147,7 +147,6 @@ def clean_ref_text(text):
 
 def evaluate_pcm(pcm_bytes, ref_text, cfg, timeout=30, eval_mode=None):
     """调用腾讯云 SOE-N WebSocket 接口，返回标准化评分结果 dict。"""
-    import websocket
     app_id = str(cfg.get('appId') or '').strip()
     secret_id = str(cfg.get('secretId') or '').strip()
     secret_key = str(cfg.get('secretKey') or '').strip()
@@ -188,8 +187,9 @@ def evaluate_pcm(pcm_bytes, ref_text, cfg, timeout=30, eval_mode=None):
     qs = '&'.join('%s=%s' % (k, urllib.parse.quote(str(v), safe='')) for k, v in sorted_items)
     ws_url = 'wss://%s%s%s?%s&signature=%s' % (HOST, PATH_PREFIX, app_id, qs, urllib.parse.quote(sig, safe=''))
 
-    # 显式禁用环境代理，避免本地 Clash 拦截或干扰长连接
-    ws = websocket.create_connection(ws_url, timeout=timeout, no_proxy=[HOST])
+    # 纯标准库 WebSocket 客户端：不依赖 websocket-client，云端 Linux 无 pip 也可运行；
+    # 直连腾讯云主机，不走环境代理，避免本地 Clash 拦截长连接。
+    ws = _WSClient(ws_url, timeout=timeout)
     last_obj = None
     try:
         ws.settimeout(timeout)
@@ -283,3 +283,140 @@ def evaluate_pcm(pcm_bytes, ref_text, cfg, timeout=30, eval_mode=None):
         'durationSec': round(len(pcm_bytes) / 32000.0, 2),
         'evalMode': eval_mode,
     }
+
+
+class _WSClient:
+    """最小 RFC6455 WebSocket 客户端（仅 wss/ws 文本与二进制帧），避免服务端依赖第三方 websocket 包。"""
+
+    def __init__(self, url, timeout=30):
+        import socket
+        import ssl
+        u = urllib.parse.urlparse(url)
+        if u.scheme not in ('ws', 'wss') or not u.hostname:
+            raise ValueError('无效的 WebSocket 地址')
+        host = u.hostname
+        port = u.port or (443 if u.scheme == 'wss' else 80)
+        path = u.path or '/'
+        if u.query:
+            path += '?' + u.query
+        self.timeout = timeout
+        raw = socket.create_connection((host, port), timeout=timeout)
+        if u.scheme == 'wss':
+            ctx = ssl.create_default_context()
+            raw = ctx.wrap_socket(raw, server_hostname=host)
+        self.sock = raw
+        self._buf = b''
+        key = base64.b64encode(os.urandom(16)).decode('ascii')
+        req = (
+            'GET %s HTTP/1.1\r\n'
+            'Host: %s\r\n'
+            'Upgrade: websocket\r\n'
+            'Connection: Upgrade\r\n'
+            'Sec-WebSocket-Key: %s\r\n'
+            'Sec-WebSocket-Version: 13\r\n'
+            'User-Agent: ShadowingTalk-SOE/2.2.1\r\n'
+            '\r\n'
+        ) % (path, host, key)
+        self.sock.sendall(req.encode('ascii'))
+        head = b''
+        while b'\r\n\r\n' not in head:
+            chunk = self.sock.recv(4096)
+            if not chunk:
+                raise RuntimeError('WebSocket 握手连接被关闭')
+            head += chunk
+            if len(head) > 65536:
+                raise RuntimeError('WebSocket 握手响应过长')
+        header, rest = head.split(b'\r\n\r\n', 1)
+        self._buf = rest
+        status_line = header.split(b'\r\n', 1)[0].decode('latin-1', 'replace')
+        if ' 101 ' not in status_line:
+            raise RuntimeError('WebSocket 握手失败：' + status_line[:120])
+
+    def settimeout(self, timeout):
+        self.timeout = timeout
+        try:
+            self.sock.settimeout(timeout)
+        except Exception:
+            pass
+
+    def _recv_exact(self, n):
+        while len(self._buf) < n:
+            chunk = self.sock.recv(max(4096, n - len(self._buf)))
+            if not chunk:
+                raise RuntimeError('WebSocket 连接已断开')
+            self._buf += chunk
+        out = self._buf[:n]
+        self._buf = self._buf[n:]
+        return out
+
+    def _send_frame(self, opcode, payload):
+        header = bytearray()
+        header.append(0x80 | opcode)
+        length = len(payload)
+        if length < 126:
+            header.append(0x80 | length)
+        elif length < 65536:
+            header.append(0x80 | 126)
+            header += struct.pack('!H', length)
+        else:
+            header.append(0x80 | 127)
+            header += struct.pack('!Q', length)
+        mask = os.urandom(4)
+        header += mask
+        masked = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+        self.sock.sendall(bytes(header) + masked)
+
+    def send_binary(self, payload):
+        self._send_frame(0x2, payload)
+
+    def send(self, text):
+        self._send_frame(0x1, text.encode('utf-8') if isinstance(text, str) else text)
+
+    def recv(self):
+        fragments = []
+        message_opcode = None
+        while True:
+            b1, b2 = self._recv_exact(2)
+            fin = bool(b1 & 0x80)
+            opcode = b1 & 0x0f
+            masked = bool(b2 & 0x80)
+            length = b2 & 0x7f
+            if length == 126:
+                length = struct.unpack('!H', self._recv_exact(2))[0]
+            elif length == 127:
+                length = struct.unpack('!Q', self._recv_exact(8))[0]
+            if length > 16_000_000:
+                raise RuntimeError('WebSocket 帧过大')
+            mask = self._recv_exact(4) if masked else None
+            payload = self._recv_exact(length) if length else b''
+            if mask:
+                payload = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+            if opcode == 0x9:  # ping
+                self._send_frame(0xA, payload)
+                continue
+            if opcode == 0xA:  # pong
+                continue
+            if opcode == 0x8:  # close
+                raise RuntimeError('WebSocket 已被服务端关闭')
+            if opcode in (0x1, 0x2):
+                message_opcode = opcode
+                fragments = [payload]
+            elif opcode == 0x0 and fragments:
+                fragments.append(payload)
+            else:
+                continue
+            if fin:
+                data = b''.join(fragments)
+                if message_opcode == 0x1:
+                    return data.decode('utf-8', 'replace')
+                return data
+
+    def close(self):
+        try:
+            self._send_frame(0x8, b'')
+        except Exception:
+            pass
+        try:
+            self.sock.close()
+        except Exception:
+            pass

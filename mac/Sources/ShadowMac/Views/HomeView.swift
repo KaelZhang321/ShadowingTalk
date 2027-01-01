@@ -108,23 +108,27 @@ struct HomeView: View {
                     quickLink("设置与诊断", "gearshape.fill", .secondary) { app.selection = .settings }
                 }
 
-                // 自定义链接学习入口横幅
+                // 本地视频与自定义链接学习入口横幅
                 HStack(spacing: 14) {
                     ZStack {
                         RoundedRectangle(cornerRadius: 12).fill(Theme.skyLight)
-                        Image(systemName: "link.badge.plus").font(.system(size: 22, weight: .bold)).foregroundStyle(Theme.brandGreenDark)
+                        Image(systemName: "film.stack.fill").font(.system(size: 22, weight: .bold)).foregroundStyle(Theme.brandGreenDark)
                     }
                     .frame(width: 46, height: 46)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("添加自定义链接学习").font(.system(size: 16, weight: .heavy)).foregroundStyle(Theme.heading)
-                        Text("粘贴 YouTube 或 B站视频链接，本机直接解析字幕、切句与音频，离线可学且句尾干净")
+                        Text("上传本地视频 / 添加在线链接学习").font(.system(size: 16, weight: .heavy)).foregroundStyle(Theme.heading)
+                        Text("支持拖入本地 MP4 / MOV / M4V 视频（自动生成字幕、中文、逐句语法精讲与导图），或粘贴 YouTube / B站链接离线跟读")
                             .font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
                     }
                     Spacer()
-                    Button { app.importModel.openSheet() } label: {
-                        Label(app.importModel.isRunning ? "导入中…" : "添加链接", systemImage: "plus")
+                    Button { app.showLocalVideoUploadSheet = true } label: {
+                        Label("上传本地视频", systemImage: "video.badge.plus")
                     }
                     .buttonStyle(.borderedProminent).tint(Theme.brandGreen)
+                    Button { app.importModel.openSheet() } label: {
+                        Label(app.importModel.isRunning ? "导入中…" : "添加链接", systemImage: "link.badge.plus")
+                    }
+                    .buttonStyle(.bordered).tint(Theme.primaryBlueDark)
                 }
                 .padding(14)
                 .background(RoundedRectangle(cornerRadius: 16).fill(Theme.surface))

@@ -9,19 +9,29 @@
 
 | 项目 | 说明 |
 |---|---|
-| 当前版本 | **2.2.1**（`CFBundleVersion = 24`），最新 Release [`mac-v2.2.1`](https://github.com/KaelZhang321/ShadowingTalk/releases/tag/mac-v2.2.1) |
-| 系统要求 | **Apple Silicon（arm64）+ macOS 13.0 及以上**（不支持 Intel） |
+| 当前版本 | **2.3.0**（`CFBundleVersion = 25`），最新 Release [`mac-v2.3.0`](https://github.com/KaelZhang321/ShadowingTalk/releases/tag/mac-v2.3.0) |
+| 当前源码系统要求（非历史 v2.3.0 发布包） | **Apple Silicon（arm64）+ macOS 14.0 及以上**（不支持 Intel） |
 | 应用包 / Bundle ID | `ShadowingTalk.app`（可执行文件 `ShadowingTalk`）/ `com.fubao.shadow.mac`（保持不变） |
 | 默认数据来源 | **本机独立引擎**（仅监听 `127.0.0.1`，内嵌 Python 3.12 + yt-dlp + deno + 预置语料，无需另装 Python / ffmpeg / Node） |
 | 远程服务端 | 可选模式，可在「设置 → 数据来源」切换（如 Android TV 使用的 `http://152.136.109.23:8765`） |
 | 数据目录 | `~/Library/Application Support/ParrotShadowing`（与旧版 `ParrotShadowingMac.app` 共用，进度、收藏、SOE/LLM 配置自动继承） |
 
+## Mac 本地自然语音（当前源码）
+
+英文精讲、词卡、短语与复习发音统一使用 snapper 同款 Kokoro `af_heart` 自然女声；中文提示仍用系统声音。课程原声、录音及 server 文本导入 TTS 不变。当前源码最低 macOS 14；下面的历史发布包信息不代表本次已打包发布。
+
+依赖随源码保存在 `Vendor/FluidAudio`（Swift 6 工具链、CoreML、静态 NemoTextProcessing macOS 库；许可证见该目录及 `THIRD_PARTY_NOTICES.md`）。模型不内嵌、不自动下载，不使用云服务。首次使用从 `~/Library/Application Support/Nexus/Assets/Kokoro-v1.0` 只读复制所需资源至 `~/Library/Caches/ParrotShadowing/Kokoro-v1.0`；可用环境变量 `SHADOW_KOKORO_MODELS` 指定相同目录结构的本地模型。需包含 `kokoro-82m-coreml/ANE` 的七阶段 CoreML、词表、默认声线与 `af_heart.bin`，以及 `kokoro` 下 G2P 编解码模型、词表和 `us_lexicon_cache.json`。完整兼容模型就绪后可离线合成；FluidAudio 强制 offlineMode，缺失/损坏资源不补下载而回退系统声音，Console 搜索 `[NaturalSpeech]` 查看具体路径与错误。缓存由系统清理后会重新从本地源复制，不改动 Nexus 原模型。
+
+无声验证（不调用播放器；写 WAV 并检查 RIFF、单声道、24kHz 与时长）：`swift run --disable-sandbox ShadowMac --speech-probe /绝对路径/probe.wav`。失败返回非零且不系统播报。推理异步串行，快速切换作废旧请求，最多缓存 24 段 / 32MB 音频。打包脚本收集所有 SPM 资源 bundle 并签名内嵌 Mach-O；本次不执行打包或覆盖已安装 App，分发后运行仍需另行验收。
+
+单个精讲段超过 2000 字符时回退系统声音，避免无界推理；模型内部长度限制或合成错误同样记录诊断后回退。当前自动测试仅覆盖路由和请求标识逻辑；实际扬声播放、快速切换与混合队列的人工听测尚未验收。
+
 ## 下载与安装
 
-- **DMG（推荐）**：[ShadowingTalk-v2.2.1-macOS-arm64.dmg](https://github.com/KaelZhang321/ShadowingTalk/releases/download/mac-v2.2.1/ShadowingTalk-v2.2.1-macOS-arm64.dmg)（72,340,984 B）
-  - SHA-256：`2e2e98dd55ad46f34ab68603d90397b4cb6bfe0b1421f87e7de66f59e0e7e421`
-- **ZIP**：[ShadowingTalk-v2.2.1-macOS-arm64.zip](https://github.com/KaelZhang321/ShadowingTalk/releases/download/mac-v2.2.1/ShadowingTalk-v2.2.1-macOS-arm64.zip)（67,144,710 B）
-  - SHA-256：`374585d43be5cffa1a438dc7a23b68566dc03b36ae3bec7eb3664699b2fd2093`
+- **DMG（推荐）**：[ShadowingTalk-v2.3.0-macOS-arm64.dmg](https://github.com/KaelZhang321/ShadowingTalk/releases/download/mac-v2.3.0/ShadowingTalk-v2.3.0-macOS-arm64.dmg)（88,106,829 B）
+  - SHA-256：`830bae40b3e7c232d6e5dffea957c91e0ca398d571fbc477f622fa7b63aa0ad4`
+- **ZIP**：[ShadowingTalk-v2.3.0-macOS-arm64.zip](https://github.com/KaelZhang321/ShadowingTalk/releases/download/mac-v2.3.0/ShadowingTalk-v2.3.0-macOS-arm64.zip)（81,851,243 B）
+  - SHA-256：`dbb06edf7986d473c87d46c18030e4762b8d01b0b0368582df5aae0c961c3f2b`
 
 打开 DMG 后把 `ShadowingTalk.app` 拖入 `Applications`（镜像内已带快捷方式）。所有历史版本永久保留在 [GitHub Releases](https://github.com/KaelZhang321/ShadowingTalk/releases)（`mac-v1.0.0`～`mac-v2.0.0` 等，不覆盖不删除）。
 
@@ -90,6 +100,17 @@ xattr -dr com.apple.quarantine /Applications/ShadowingTalk.app
 <td align="center" colspan="2"><a href="docs/screenshots-v2.2/48_phrase_selection_gloss.png"><img src="docs/screenshots-v2.2/48_phrase_selection_gloss.png" width="720" alt="多词选择与词下释义" /></a><br/><sub>多词选中高亮 · 逐词中文 + Good morning 整体对应「早上好」（v2.2）</sub></td>
 </tr>
 </table>
+
+## v2.3.0 更新摘要（翻译详情 / 划词 / 本地语音 / SOE / 连读）
+
+- **查词详解升级**：单词弹窗接入有道词典（释义、音标、搭配、双语例句、同根词、词形、词源、英文释义），释义按词性/义项换行；本机词典仅在无网络/有道不可用时兜底。
+- **划词翻译**：字幕、右侧逐句卡、全文阅读器支持鼠标拖选（蓝色选区）→ 翻译浮窗；目录页与静态文本走系统原生选择；支持 `⌥D` 划词、`⌥G` 语法纠错、`⌥V` 剪贴板翻译、`⌥S` 截图取词；基于 Harper 离线语法检查 + 可选 LanguageTool。
+- **本地语音模型管理**：设置支持 Kokoro 本地神经语音检测/下载/取消/移除、Heart / Michael 声线切换与试听；旧 Nexus 模型目录可直接复用或迁移。
+- **腾讯云 SOE 服务端化**：SOE 评测由 `152.136.109.23:8765` 服务端代理，密钥只保存在服务器端；Mac 启动后无需配置即可在录音后自动出分。
+- **口语评分修复**：自适应人声门限、发声帧平均音量、有效发声跨度完整度、节奏底分校准，解决低音量/首尾静音导致不出分或分数异常偏低；评分卡显示分项明细。
+- **连读标注升级**：内置 CMU Pronouncing Dictionary（`cmudict.dict`），按真实音素判定辅元连读、t/d/s/z + /j/ 同化、失去爆破、词内闪音；修正哑音 e、/ŋ/、/dʒ/、silent b、the apple、an hour、this use 等误标。
+- **本地视频与后端**：新增本地视频上传/字幕重建/同步、100LS 97 遍逐次计数与暂停位置保持、修复重复「下一阶段」按钮；服务端补齐视频同步、本地导入与 `/api/soe/*` 接口。
+- **验证**：`swift test` **166/166 PASS**；已同步 `/Applications/ShadowingTalk.app`（2.3.0 / build 25）。
 
 ## v2.2.1 更新与验证（首页添加链接修复）
 

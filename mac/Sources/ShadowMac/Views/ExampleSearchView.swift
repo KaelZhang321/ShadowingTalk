@@ -169,6 +169,26 @@ struct ExampleSearchView: View {
             return
         }
         let base = hit.vid.hasPrefix("imp_") && !app.localEngine.baseURL.isEmpty ? app.localEngine.baseURL : app.baseURL
+        if LocalEngine.isNativeMode(base) {
+            playingId = hit.id
+            Task {
+                do {
+                    let info = try await APIClient.shared.stream(base, hit.vid)
+                    guard let url = app.audioProxyURL(info.resolvedURLPath) else { return }
+                    await MainActor.run {
+                        player.prepareAndPlay(url: url, startMs: hit.startMs, endMs: hit.endMs, speed: 1.0) {
+                            playingId = nil
+                        }
+                    }
+                } catch {
+                    await MainActor.run {
+                        playingId = nil
+                        app.showToast("试听失败：\(error.localizedDescription)")
+                    }
+                }
+            }
+            return
+        }
         guard let url = URL(string: APIClient.shared.normalizeBase(base) + "/api/audio/\(hit.vid)") else { return }
         playingId = hit.id
         player.prepareAndPlay(url: url, startMs: hit.startMs, endMs: hit.endMs, speed: 1.0) {}

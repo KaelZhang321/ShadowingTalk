@@ -41,3 +41,23 @@ The macOS app bundles a local-only Python runtime and media metadata helpers ins
 - **Deno** — MIT License, Copyright (c) 2018-2026 the Deno authors (`local-engine/licenses/Deno-MIT-LICENSE.txt`)
 
 See `Contents/Resources/local-engine/THIRD_PARTY_NOTICES.txt` for the bundled summary.
+
+# Mac natural speech dependencies
+
+FluidAudio is vendored from snapper's local checkout under `Vendor/FluidAudio`.
+See `Vendor/FluidAudio/LICENSE`, `CITATION.cff`, `ThirdPartyLicenses/` and
+`SHADOWING_NOTES.md` for upstream attribution and retained notices, including
+Kokoro and Nemo text processing. Only the macOS static Nemo binary is retained.
+Kokoro model weights are user-local assets, not distributed in this repository.
+
+
+## CMU Pronouncing Dictionary
+
+- Source: https://github.com/cmusphinx/cmudict
+- License: BSD-2-Clause style (Copyright (c) 1998-2007 Carnegie Mellon University)
+- Bundled as `Sources/ShadowCore/Resources/cmudict.dict` for offline connected-speech phoneme analysis (linking, coalescence, unreleased stops, flapping).
+
+## Harper
+
+- Source: https://github.com/Automattic/harper (harper-core, Apache-2.0)
+- Bundled as prebuilt static library `Vendor/HarperFFI.xcframework` (`harper-ffi` wrapper) for offline English grammar/spelling checking.

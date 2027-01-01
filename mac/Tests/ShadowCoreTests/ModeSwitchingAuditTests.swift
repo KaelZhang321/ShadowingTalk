@@ -102,4 +102,21 @@ final class ModeSwitchingAuditTests: XCTestCase {
         XCTAssertEqual(ModePolicy.intervalPrimaryTitle(playerPlaying: false, paused: true, streamFailed: false), "继续区间")
         XCTAssertEqual(ModePolicy.intervalPrimaryTitle(playerPlaying: false, paused: false, streamFailed: true), "重试音频")
     }
+
+    func testUserCustomizedSettingsAreNeverOverwrittenAutomatically() {
+        // 用户未手动改字幕时，自动流程应用阶段建议字幕
+        XCTAssertEqual(ModePolicy.resolveAutomaticSubtitleMode(suggested: .hidden, current: .english, userCustomized: false), .hidden)
+        XCTAssertEqual(ModePolicy.resolveAutomaticSubtitleMode(suggested: .chinese, current: .english, userCustomized: false), .chinese)
+
+        // 用户手动改过字幕后，无论点击右侧播放、切句或切阶段，一律保持用户当前选择
+        XCTAssertEqual(ModePolicy.resolveAutomaticSubtitleMode(suggested: .hidden, current: .english, userCustomized: true), .english)
+        XCTAssertEqual(ModePolicy.resolveAutomaticSubtitleMode(suggested: .hidden, current: .gloss, userCustomized: true), .gloss)
+        XCTAssertEqual(ModePolicy.resolveAutomaticSubtitleMode(suggested: .english, current: .hidden, userCustomized: true), .hidden)
+        XCTAssertEqual(ModePolicy.resolveAutomaticSubtitleMode(suggested: .chinese, current: .english, userCustomized: true), .english)
+
+        // 用户手动开单句循环后，在允许单句循环的阶段内保持开启
+        XCTAssertTrue(ModePolicy.resolveAutomaticSingleLoop(currentLoop: true, userCustomized: true, stageAllowsLoop: true))
+        XCTAssertFalse(ModePolicy.resolveAutomaticSingleLoop(currentLoop: true, userCustomized: false, stageAllowsLoop: true))
+        XCTAssertFalse(ModePolicy.resolveAutomaticSingleLoop(currentLoop: true, userCustomized: true, stageAllowsLoop: false))
+    }
 }

@@ -14,7 +14,9 @@ struct WhisperModelInfo: Codable, Equatable {
         modelReady = (try? c.decode(Bool.self, forKey: .modelReady)) ?? false
         modelName = (try? c.decode(String.self, forKey: .modelName)) ?? "faster-whisper-medium"
     }
-    init() {}
+    init(runtimeReady: Bool = false, modelReady: Bool = false, modelName: String = "parakeet-tdt-0.6b-v3") {
+        self.runtimeReady = runtimeReady; self.modelReady = modelReady; self.modelName = modelName
+    }
 }
 
 struct MaterialEngineOption: Codable, Identifiable, Equatable {
@@ -56,6 +58,10 @@ struct MaterialModelsInfo: Codable {
         llm = try? c.decodeIfPresent(LLMStatusInfo.self, forKey: .llm)
         engines = (try? c.decode([MaterialEngineOption].self, forKey: .engines)) ?? []
     }
+    init(ok: Bool, version: String, localEngine: Bool, ollamaModels: [String], whisper: WhisperModelInfo, llm: LLMStatusInfo?, engines: [MaterialEngineOption]) {
+        self.ok = ok; self.version = version; self.localEngine = localEngine; self.ollamaModels = ollamaModels
+        self.whisper = whisper; self.llm = llm; self.engines = engines
+    }
 }
 
 struct MaterialStep: Codable, Equatable {
@@ -64,6 +70,9 @@ struct MaterialStep: Codable, Equatable {
     var detail: String
 
     enum CodingKeys: String, CodingKey { case name, status, detail }
+    init(name: String, status: String, detail: String) {
+        self.name = name; self.status = status; self.detail = detail
+    }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         name = (try? c.decode(String.self, forKey: .name)) ?? ""
@@ -182,9 +191,12 @@ struct CourseCacheStatus: Codable, Equatable {
         localEngine = (try? c.decode(Bool.self, forKey: .localEngine)) ?? false
     }
 
-    init() {
-        id = ""; serverAudioCached = false; serverAudioMB = 0; zhDone = 0; zhTotal = 0
-        overrideCached = false; aiLessonsCount = 0; localEngine = false
+    init(id: String = "", serverAudioCached: Bool = false, serverAudioMB: Double = 0,
+         zhDone: Int = 0, zhTotal: Int = 0, overrideCached: Bool = false,
+         aiLessonsCount: Int = 0, localEngine: Bool = false) {
+        self.id = id; self.serverAudioCached = serverAudioCached; self.serverAudioMB = serverAudioMB
+        self.zhDone = zhDone; self.zhTotal = zhTotal; self.overrideCached = overrideCached
+        self.aiLessonsCount = aiLessonsCount; self.localEngine = localEngine
     }
 }
 
@@ -198,11 +210,18 @@ struct AILessonCard: Codable, Equatable, Identifiable {
     var grammar: String
     var sound: String
     var tip: String
+    var keyPhrases: [String]
     var model: String
 
     var id: Int { startMs }
 
-    enum CodingKeys: String, CodingKey { case startMs, endMs, english, zh, grammar, sound, tip, model }
+    enum CodingKeys: String, CodingKey { case startMs, endMs, english, zh, grammar, sound, tip, keyPhrases, model }
+    init(startMs: Int, endMs: Int, english: String, zh: String = "", grammar: String = "",
+         sound: String = "", tip: String = "", keyPhrases: [String] = [], model: String = "") {
+        self.startMs = startMs; self.endMs = endMs; self.english = english; self.zh = zh
+        self.grammar = grammar; self.sound = sound; self.tip = tip
+        self.keyPhrases = keyPhrases; self.model = model
+    }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         startMs = (try? c.decode(Int.self, forKey: .startMs)) ?? 0
@@ -212,6 +231,7 @@ struct AILessonCard: Codable, Equatable, Identifiable {
         grammar = (try? c.decode(String.self, forKey: .grammar)) ?? ""
         sound = (try? c.decode(String.self, forKey: .sound)) ?? ""
         tip = (try? c.decode(String.self, forKey: .tip)) ?? ""
+        keyPhrases = (try? c.decode([String].self, forKey: .keyPhrases)) ?? []
         model = (try? c.decode(String.self, forKey: .model)) ?? ""
     }
 }

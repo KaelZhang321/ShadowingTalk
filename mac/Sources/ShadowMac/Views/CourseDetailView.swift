@@ -3,17 +3,18 @@ import ShadowCore
 
 struct CourseDetailView: View {
     @EnvironmentObject var app: AppState
-    @State private var repairingCaptions = false
-    @State private var captionRepairText = ""
-    @State private var zhGenerating = false
-    @State private var zhStatusText = ""
-    @State private var zhProgressModel = ""
     @State private var searchText = ""
     @State private var filterMode = 0 // 0 全部 / 1 未练 / 2 已完成
-    @State private var regenSheetMode: Int? = nil // 0 普通重生成 / 1 仅 AI 精讲卡
     @State private var aiLessons: [AILessonCard] = []
-    @State private var showLessonCards = false
     @State private var showCourseMap = false
+    @State private var showRenameSheet = false
+    @State private var localAudioTracks: [LocalVideoAudioTrackInfo] = []
+    @State private var settingsSheetTab: Int? = nil
+
+    private struct SettingsTabItem: Identifiable {
+        var tab: Int
+        var id: Int { tab }
+    }
 
     private let gridCols = [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
 
@@ -96,11 +97,7 @@ struct CourseDetailView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 heroCard(course, totalSents: totalSents, zhReady: zhReady, doneSec: doneSec, next: next)
-                captionCoverageCard(course, totalSents: totalSents, zhReady: zhReady)
-                CoursePrefetchCardView(course: course, prefetch: app.prefetch)
-                if !aiLessons.isEmpty {
-                    aiLessonsCard(course)
-                }
+                compactLiveStatusStrip(course)
                 directoryToolbar(course, shownCount: shown.count)
 
                 if course.sections.isEmpty {
@@ -156,49 +153,73 @@ struct CourseDetailView: View {
         .task(id: course.id) {
             aiLessons = (try? await APIClient.shared.fetchAILessons(app.baseURL, videoId: course.id)) ?? []
             await app.prefetch.refreshServerStatus(vid: course.id)
+            if course.isLocalVideo && !course.localVideoPath.isEmpty && FileManager.default.fileExists(atPath: course.localVideoPath) {
+                localAudioTracks = await LocalVideoManager.inspectAudioTracks(url: URL(fileURLWithPath: course.localVideoPath))
+            } else {
+                localAudioTracks = []
+            }
+            if course.isLocalVideo {
+                await app.refreshCloudSyncStatus(for: course)
+            }
         }
         .onChange(of: app.courseCache[course.id]?.totalSentences) { _ in
             Task { aiLessons = (try? await APIClient.shared.fetchAILessons(app.baseURL, videoId: course.id)) ?? [] }
         }
-        .sheet(item: Binding<SheetModeItem?>(
-            get: { regenSheetMode.map { SheetModeItem(mode: $0) } },
-            set: { regenSheetMode = $0?.mode }
-        )) { item in
-            RegenerateMaterialSheet(course: course, initialLessonsOnly: item.mode == 1)
-                .environmentObject(app)
-        }
-        .sheet(isPresented: $showLessonCards) {
-            AILessonCardsSheet(cards: aiLessons, courseTitle: course.title)
+        .onChange(of: app.enrichmentStatuses[course.id]?.lessonsDone) { _ in
+            Task { aiLessons = (try? await APIClient.shared.fetchAILessons(app.baseURL, videoId: course.id)) ?? [] }
         }
         .sheet(isPresented: $showCourseMap) {
             CourseMapView(course: course)
                 .environmentObject(app)
         }
+        .sheet(isPresented: $showRenameSheet) {
+            RenameCourseSheet(course: course)
+                .environmentObject(app)
+        }
+        .sheet(item: Binding<SettingsTabItem?>(
+            get: { settingsSheetTab.map { SettingsTabItem(tab: $0) } },
+            set: { settingsSheetTab = $0?.tab }
+        )) { item in
+            CourseSettingsSheet(
+                course: course,
+                aiLessons: $aiLessons,
+                localAudioTracks: localAudioTracks,
+                initialTab: item.tab
+            )
+            .environmentObject(app)
+        }
     }
 
-    private struct SheetModeItem: Identifiable {
-        var mode: Int
-        var id: Int { mode }
-    }
-
-    private func aiLessonsCard(_ course: Video) -> some View {
-        SurfaceCard(padding: 14) {
-            HStack(spacing: 12) {
-                ZStack {
-                    Circle().fill(Theme.violet.opacity(0.15)).frame(width: 36, height: 36)
-                    Image(systemName: "sparkles.rectangle.stack.fill").font(.system(size: 17)).foregroundStyle(Theme.violet)
+    /// 仅在后台分段补齐运行中或本地视频文件丢失时，展示一行极简状态条；其余管理功能全部收进「课程设置」二级弹窗。
+    @ViewBuilder
+    private func compactLiveStatusStrip(_ course: Video) -> some View {
+        let missingFile = course.isLocalVideo && (course.localVideoPath.isEmpty || !FileManager.default.fileExists(atPath: course.localVideoPath))
+        let enrich = course.isLocalVideo ? app.enrichmentStatus(for: course) : nil
+        if missingFile {
+            SurfaceCard(padding: 11) {
+                HStack(spacing: 10) {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.red)
+                    Text("原视频文件未找到，请打开课程设置重新定位本地视频路径。")
+                        .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.red)
+                    Spacer()
+                    Button("前往重新定位") { settingsSheetTab = 2 }
+                        .buttonStyle(.borderedProminent).tint(Theme.orange).controlSize(.small)
                 }
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 8) {
-                        Text("AI 精讲学习卡已就绪").font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.heading)
-                        BrandBadge(text: "\(aiLessons.count) 张", color: Theme.violet)
-                    }
-                    Text("包含逐句释义、语法拆解、发音要点与跟读技巧，已随课程素材一起缓存。")
-                        .font(.caption).foregroundStyle(Theme.textSecondary)
+            }
+        } else if let st = enrich, st.isEnriching {
+            SurfaceCard(padding: 11) {
+                HStack(spacing: 10) {
+                    ProgressView().controlSize(.small)
+                    Text(st.summaryLabel.isEmpty ? "后台分段补齐中…" : st.summaryLabel)
+                        .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.heading)
+                    Spacer()
+                    ProgressView(value: st.progressFraction).frame(width: 110)
+                    Button("暂停") {
+                        Task { await app.controlEnrichment(videoId: course.id, action: "pause") }
+                    }.buttonStyle(.bordered).controlSize(.small)
+                    Button("分段管理") { settingsSheetTab = 0 }
+                        .buttonStyle(.bordered).tint(Theme.primaryBlue).controlSize(.small)
                 }
-                Spacer()
-                Button("生成更多 / 重生成") { regenSheetMode = 1 }.buttonStyle(.bordered)
-                Button("查看全部精讲卡") { showLessonCards = true }.buttonStyle(.borderedProminent).tint(Theme.violet)
             }
         }
     }
@@ -211,8 +232,39 @@ struct CourseDetailView: View {
                 AsyncThumb(urlString: course.thumbnail, corner: 12, baseURL: app.baseURL)
                     .frame(width: 256)
                 VStack(alignment: .leading, spacing: 10) {
-                    Text(course.title).font(.system(size: 23, weight: .heavy)).foregroundStyle(Theme.heading)
-                        .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                    HStack(alignment: .top, spacing: 8) {
+                        Text(course.title).font(.system(size: 23, weight: .heavy)).foregroundStyle(Theme.heading)
+                            .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                        if course.isCustomImport {
+                            Button {
+                                showRenameSheet = true
+                            } label: {
+                                Label("改名", systemImage: "pencil")
+                                    .font(.system(size: 12, weight: .semibold))
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .tint(Theme.brandGreenDark)
+                            .help("修改本地导入课程名称")
+                        }
+                        Button {
+                            settingsSheetTab = 0
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "gearshape.fill")
+                                Text("课程设置")
+                                if course.isLocalVideo && localAudioTracks.count > 1 {
+                                    Text("· \(localAudioTracks.count)轨")
+                                        .foregroundStyle(Theme.orangeDeep)
+                                }
+                            }
+                            .font(.system(size: 12, weight: .semibold))
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .tint(Theme.primaryBlueDark)
+                        .help("打开课程设置：分段后台补齐（每 20 节）、音轨切换、字幕时间轴、智能预取与 AI 精讲学习卡管理")
+                    }
                     Text("\(course.channel) · \(course.level) · \(course.wpm) wpm · 时长 \(course.duration)")
                         .font(.callout).foregroundStyle(Theme.textSecondary)
                     HStack(spacing: 8) {
@@ -225,6 +277,38 @@ struct CourseDetailView: View {
                             BrandBadge(text: course.audioSource == "bilibili" ? "B站音源 · 可播" : "音频源可播", color: Theme.brandGreen)
                         } else {
                             BrandBadge(text: "当前服务器无该课音频源", color: Theme.red)
+                        }
+                        if course.isLocalVideo {
+                            let syncSt = app.cloudSyncStatus(for: course)
+                            let badgeColor: Color = {
+                                switch syncSt?.state {
+                                case "synced": return Theme.brandGreen
+                                case "syncing": return Theme.primaryBlue
+                                case "outdated": return Theme.orange
+                                case "failed": return Theme.red
+                                default: return Theme.textSecondary
+                                }
+                            }()
+                            Button {
+                                settingsSheetTab = 2
+                            } label: {
+                                HStack(spacing: 4) {
+                                    if syncSt?.isSyncing == true {
+                                        ProgressView().controlSize(.mini)
+                                    } else {
+                                        Image(systemName: syncSt?.isSynced == true ? "checkmark.icloud.fill" : (syncSt?.isFailed == true ? "exclamationmark.icloud.fill" : "icloud.and.arrow.up"))
+                                            .font(.system(size: 10.5, weight: .bold))
+                                    }
+                                    Text(syncSt?.shortBadgeLabel ?? "未同步到云端")
+                                        .font(.system(size: 11, weight: .bold))
+                                }
+                                .foregroundStyle(badgeColor)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(Capsule().fill(badgeColor.opacity(0.12)))
+                            }
+                            .buttonStyle(.plain)
+                            .help("点击查看云端同步详情（仅同步视频 MD5、字幕、提取音频、AI 精讲卡与思维导图，绝不上传原视频）")
                         }
                     }
 
@@ -342,14 +426,6 @@ struct CourseDetailView: View {
                     .help("把本课第 \(lastSec > 0 ? lastSec : (next?.n ?? 1)) 节标记为「我现在在学」，也可在下方小节卡片上单独指定章节")
                 }
             }
-            Button {
-                regenSheetMode = 0
-            } label: {
-                Label("重新生成学习素材", systemImage: "sparkles")
-                    .font(.caption.weight(.semibold))
-            }
-            .buttonStyle(.bordered).tint(Theme.primaryBlue)
-            .help("选择本地模型（内置算法 / Whisper / Ollama）或远端大模型重新生成字幕、中文与精讲，并缓存到本地或服务器")
             if lastAt > 0 {
                 HStack(spacing: 5) {
                     Image(systemName: "clock.fill").font(.caption2).foregroundStyle(Theme.orange)
@@ -375,69 +451,6 @@ struct CourseDetailView: View {
             return app.learningTrack == .sevenStep ? "开始第 1 节七步跟读" : "开始第 1 节 100LS"
         }
         return "继续第 \(next.n) 节（\(next.startLabel) 起）"
-    }
-
-    // MARK: - 字幕覆盖说明与中文字幕工具
-
-    private func captionCoverageCard(_ course: Video, totalSents: Int, zhReady: Int) -> some View {
-        SurfaceCard(padding: 14) {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .center, spacing: 12) {
-                    ZStack {
-                        Circle().fill(Theme.greenTint).frame(width: 36, height: 36)
-                        Image(systemName: "checkmark.seal.fill").font(.system(size: 18)).foregroundStyle(Theme.brandGreen)
-                    }
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("全文 \(course.sections.count) 节均有逐句英文字幕与词级时间轴（共 \(totalSents) 句）")
-                            .font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.heading)
-                        Text(course.restSections.isEmpty
-                             ? "所有小节统一支持点句即播、查词、连读标注与「\(app.learningTrack.fullTitle)」练习，不再区分预览小节与无字幕区间。"
-                             : "上方小节均有完整逐句字幕；底部另有少量纯音频区间泛听工具。")
-                            .font(.caption).foregroundStyle(Theme.textSecondary)
-                    }
-                    Spacer()
-                    Button {
-                        startZhTranslation(course)
-                    } label: {
-                        Label(zhGenerating ? "正在生成中文字幕…" : (zhReady >= totalSents && totalSents > 0 ? "中文字幕已全课就绪" : "生成 / 补全全课中文字幕"),
-                              systemImage: zhReady >= totalSents && totalSents > 0 ? "character.bubble.fill" : "globe")
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(zhGenerating)
-                }
-                if course.isCustomImport {
-                    Divider().opacity(0.5)
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 8) {
-                            BrandBadge(text: course.captionVersion >= 2 ? "已词级对齐 v\(course.captionVersion)" : (course.captionsKind.isEmpty ? "字幕源待确认" : course.captionsKind),
-                                       color: course.captionVersion >= 2 ? Theme.brandGreen : Theme.amber)
-                            Text("自定义导入课：优先 YouTube 人工 CC 词级对齐；无官方字幕时用本机 faster-whisper 识别。")
-                                .font(.caption).foregroundStyle(.secondary)
-                            Spacer()
-                            Button {
-                                startRepairCaptions(course)
-                            } label: {
-                                Label(repairingCaptions ? "正在重校字幕…" : "重新获取并重校字幕", systemImage: "arrow.clockwise")
-                            }
-                            .buttonStyle(.bordered).disabled(repairingCaptions)
-                        }
-                    }
-                }
-                if !captionRepairText.isEmpty {
-                    Label(captionRepairText, systemImage: repairingCaptions ? "arrow.triangle.2.circlepath" : "info.circle")
-                        .font(.caption).foregroundStyle(Theme.brandGreenDark)
-                }
-                if !zhStatusText.isEmpty {
-                    HStack(spacing: 10) {
-                        Label(zhStatusText, systemImage: "character.bubble.zh")
-                            .font(.caption).foregroundStyle(Theme.primaryBlueDark)
-                        if !zhProgressModel.isEmpty {
-                            Text("模型：\(zhProgressModel)").font(.caption2).foregroundStyle(.secondary)
-                        }
-                    }
-                }
-            }
-        }
     }
 
     // MARK: - 目录筛选与搜索工具栏
@@ -471,12 +484,6 @@ struct CourseDetailView: View {
                     BrandBadge(text: shownCount == course.sections.count ? "共 \(course.sections.count) 节" : "显示 \(shownCount)/\(course.sections.count) 节",
                                color: Theme.primaryBlue)
                     Spacer()
-                    Button {
-                        regenSheetMode = 0
-                    } label: {
-                        Label("重新生成学习素材", systemImage: "arrow.triangle.2.circlepath").font(.caption.weight(.semibold))
-                    }
-                    .buttonStyle(.bordered).tint(Theme.brandGreen)
                     HStack(spacing: 6) {
                         filterPill(0, "全部", course.sections.count)
                         filterPill(1, "未练", notDone)
@@ -578,6 +585,13 @@ struct CourseDetailView: View {
                             .font(.system(size: 10.5)).foregroundStyle(Theme.textSecondary).lineLimit(1)
                     }
                     Spacer(minLength: 4)
+                    if course.isLocalVideo, let st = app.enrichmentStatus(for: course), (st.isEnriching || st.isPaused) {
+                        Button("优先精讲") {
+                            Task { await app.controlEnrichment(videoId: course.id, action: "prioritize_section", sectionN: sec.n) }
+                        }
+                        .buttonStyle(.bordered).tint(Theme.violet).controlSize(.small)
+                        .help("优先把第 \(sec.n) 节排到后台 AI 语法精讲队列最前")
+                    }
                     Button {
                         app.toggleStudyMark(vid: course.id, section: sec.n)
                     } label: {
@@ -627,69 +641,6 @@ struct CourseDetailView: View {
         app.startPractice(full: course, section: sec, mode: .freeListen)
     }
 
-    private func startRepairCaptions(_ course: Video) {
-        repairingCaptions = true
-        captionRepairText = "已提交字幕重校任务，正在优先拉取 YouTube 官方字幕并做词级对齐…"
-        Task {
-            do {
-                let jobId = try await APIClient.shared.repairCaptions(app.baseURL, videoId: course.id)
-                var done = false
-                for _ in 0..<600 {
-                    try? await Task.sleep(nanoseconds: 2_000_000_000)
-                    if let j = try? await APIClient.shared.importJobStatus(app.baseURL, jobId: jobId) {
-                        captionRepairText = j.message.isEmpty ? j.stage : j.message
-                        if j.status == "done" {
-                            done = true
-                            captionRepairText = "字幕重校完成，正在刷新课程字幕…"
-                            break
-                        } else if j.status == "error" {
-                            captionRepairText = "重校未完成：\(j.message)"
-                            done = true
-                            break
-                        }
-                    }
-                }
-                if done {
-                    await app.refreshHealthAndCatalog()
-                    app.courseCache.removeValue(forKey: course.id)
-                    await app.openCourse(course, origin: app.detailOrigin)
-                }
-            } catch {
-                captionRepairText = "重校字幕失败：\(error.localizedDescription)"
-            }
-            repairingCaptions = false
-        }
-    }
-
-    private func startZhTranslation(_ course: Video) {
-        zhGenerating = true
-        zhStatusText = "正在调用本机模型离线翻译全课中文字幕（优先翻译当前未练小节）…"
-        Task {
-            do {
-                let pri = nextSection(course)?.sentences.map { $0.text } ?? []
-                var p = try await APIClient.shared.translateZh(app.baseURL, videoId: course.id, priorityTexts: pri)
-                zhProgressModel = p.model
-                zhStatusText = "全课中文字幕生成中：\(p.done)/\(max(1, p.total)) 句"
-                while p.running {
-                    try? await Task.sleep(nanoseconds: 2_000_000_000)
-                    if let q = try? await APIClient.shared.fetchZhProgress(app.baseURL, videoId: course.id) {
-                        p = q
-                        zhProgressModel = q.model.isEmpty ? zhProgressModel : q.model
-                        zhStatusText = q.error.isEmpty ? "全课中文字幕生成中：\(q.done)/\(q.total) 句" : "翻译提示：\(q.error)"
-                    } else { break }
-                }
-                zhStatusText = p.error.isEmpty
-                    ? "全课中文字幕已更新（\(p.done)/\(p.total) 句），100LS 第2遍与字幕切换可直接查看。"
-                    : "中文字幕部分完成（\(p.done)/\(p.total) 句）：\(p.error)"
-                app.courseCache.removeValue(forKey: course.id)
-                await app.openCourse(course, origin: app.detailOrigin)
-            } catch {
-                zhStatusText = "中文字幕生成失败（请确认 Ollama 已安装运行及翻译模型）：\(error.localizedDescription)"
-            }
-            zhGenerating = false
-        }
-    }
-
     private func startSegmentOnly(_ course: Video, _ sec: CourseSection) {
         let fullSec = CourseSection(id: sec.id, n: sec.n, startMs: sec.startMs, endMs: sec.endMs,
                               startLabel: sec.startLabel, endLabel: sec.endLabel, durationSec: sec.durationSec,
@@ -697,5 +648,317 @@ struct CourseDetailView: View {
                               levelBasis: sec.levelBasis, difficulty: sec.difficulty, changes: sec.changes,
                               sentences: sec.sentences)
         app.startPractice(full: course, section: fullSec, mode: .freeListen)
+    }
+}
+
+/// 本地导入课程重命名弹窗（课程详情页 & 书架右键菜单共用）
+struct RenameCourseSheet: View {
+    @EnvironmentObject var app: AppState
+    @Environment(\.dismiss) private var dismiss
+
+    let course: Video
+    @State private var draftTitle: String
+    @State private var saving = false
+    @FocusState private var fieldFocused: Bool
+
+    init(course: Video) {
+        self.course = course
+        _draftTitle = State(initialValue: course.title)
+    }
+
+    private var sanitized: String? {
+        LocalVideoPolicy.sanitizeCourseTitle(draftTitle)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Label("修改课程名称", systemImage: "pencil.line")
+                    .font(.system(size: 17, weight: .heavy)).foregroundStyle(Theme.heading)
+                Spacer()
+                Button("取消") { dismiss() }.buttonStyle(.borderless)
+            }
+            Text("修改后将同步更新书架列表、课程详情、本地缓存与思维导图标题；原视频文件与已生成的字幕精讲不受影响。")
+                .font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            TextField("请输入新的课程名称（最多 120 字）", text: $draftTitle)
+                .textFieldStyle(.roundedBorder)
+                .font(.system(size: 14))
+                .focused($fieldFocused)
+                .onSubmit { submit() }
+
+            HStack {
+                Text("\(draftTitle.trimmingCharacters(in: .whitespacesAndNewlines).count) / 120")
+                    .font(.caption).foregroundStyle(Theme.textSecondary)
+                Spacer()
+                Button("取消") { dismiss() }.toyOutline(Theme.textSecondary, fontSize: 12.5)
+                Button(saving ? "保存中…" : "保存名称") { submit() }
+                    .toyPrimary(Theme.brandGreen, fontSize: 12.5)
+                    .disabled(saving || sanitized == nil || sanitized == course.title)
+            }
+        }
+        .padding(22)
+        .frame(width: 460)
+        .onAppear { fieldFocused = true }
+    }
+
+    private func submit() {
+        guard !saving, let clean = sanitized, clean != course.title else { return }
+        saving = true
+        Task {
+            let ok = await app.renameCustomCourse(course: course, newTitle: clean)
+            saving = false
+            if ok { dismiss() }
+        }
+    }
+}
+
+/// 本地视频切换单音轨并重新识别字幕弹窗（解决多语种 MP4 默认抓错中文轨或旧版混音导致字幕全错位）
+struct LocalVideoAudioTrackSheet: View {
+    @EnvironmentObject var app: AppState
+    @Environment(\.dismiss) private var dismiss
+
+    let course: Video
+    @State private var tracks: [LocalVideoAudioTrackInfo]
+    @State private var selectedTrackID: Int32 = 0
+    @State private var autoReEnrich = true
+    @State private var running = false
+    @State private var progress: Double = 0
+    @State private var stageText = ""
+    @State private var detailText = ""
+    @State private var errorMessage = ""
+    @StateObject private var preview = LocalVideoTrackPreviewPlayer()
+
+    init(course: Video, initialTracks: [LocalVideoAudioTrackInfo]) {
+        self.course = course
+        _tracks = State(initialValue: initialTracks)
+        let saved = course.audioTrackID > 0 ? Int32(course.audioTrackID) : nil
+        let rec = initialTracks.first(where: \.isLikelyEnglish)?.id
+            ?? saved
+            ?? initialTracks.first?.id
+            ?? 0
+        _selectedTrackID = State(initialValue: rec)
+    }
+
+    private var videoURL: URL { URL(fileURLWithPath: course.localVideoPath) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(tracks.count > 1 ? "切换英语音轨并重新识别字幕" : "重新识别本地视频字幕")
+                        .font(.system(size: 18, weight: .heavy)).foregroundStyle(Theme.heading)
+                    Text("无需重新复制原视频：系统将仅导出选定的单一音轨为跟读音频，并重新执行 Parakeet ANE 离线识别与精准对齐。")
+                        .font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
+                }
+                Spacer()
+                if !running {
+                    Button("关闭") { dismiss() }.toyOutline(Theme.textSecondary, fontSize: 12)
+                }
+            }
+
+            if tracks.isEmpty {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("正在读取视频音轨列表…").font(.system(size: 12.5)).foregroundStyle(Theme.textSecondary)
+                }
+                .padding(.vertical, 12)
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    if tracks.count > 1 {
+                        Text("检测到 \(tracks.count) 条音轨（如国语/粤语/英语）。请先点右侧「试听 8 秒」听辨哪一条是英语原声，再选中该音轨开始重建：")
+                            .font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.orangeDeep)
+                    }
+                    ForEach(tracks) { track in
+                        let isSelected = (selectedTrackID == track.id)
+                        let isPlaying = (preview.playingTrackID == track.id)
+                        let isLoading = (preview.loadingTrackID == track.id)
+                        HStack(spacing: 10) {
+                            Button {
+                                selectedTrackID = track.id
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: isSelected ? "largecircle.fill.circle" : "circle")
+                                        .font(.system(size: 15))
+                                        .foregroundStyle(isSelected ? Theme.brandGreen : Theme.textSecondary)
+                                    Text(track.displayLabel)
+                                        .font(.system(size: 12.5, weight: isSelected ? .bold : .medium))
+                                        .foregroundStyle(Theme.heading)
+                                    if course.audioTrackID > 0 && Int32(course.audioTrackID) == track.id {
+                                        BrandBadge(text: "当前课程音轨", color: Theme.primaryBlue)
+                                    } else if track.isLikelyEnglish {
+                                        BrandBadge(text: "推荐英语", color: Theme.brandGreen)
+                                    } else if track.isDefaultEnabled {
+                                        BrandBadge(text: "视频默认轨", color: Theme.textSecondary)
+                                    }
+                                    Spacer()
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(running)
+
+                            Button {
+                                preview.togglePreview(videoURL: videoURL, trackID: track.id)
+                            } label: {
+                                HStack(spacing: 4) {
+                                    if isLoading {
+                                        ProgressView().controlSize(.mini)
+                                    } else {
+                                        Image(systemName: isPlaying ? "stop.fill" : "speaker.wave.2.fill")
+                                            .font(.system(size: 11))
+                                    }
+                                    Text(isLoading ? "读取中…" : (isPlaying ? "停止试听" : "试听 8 秒"))
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                }
+                            }
+                            .buttonStyle(.bordered)
+                            .tint(isPlaying ? Theme.red : Theme.primaryBlue)
+                            .controlSize(.small)
+                            .disabled(running)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10)
+                                .fill(isSelected ? Theme.greenTint : Theme.softGray.opacity(0.45))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10)
+                                .strokeBorder(isSelected ? Theme.brandGreen : Color.clear, lineWidth: 1.5)
+                        )
+                    }
+                }
+            }
+
+            if !preview.errorMessage.isEmpty {
+                Text(preview.errorMessage).font(.system(size: 12)).foregroundStyle(Theme.red)
+            }
+
+            Toggle("字幕重建完成后自动在后台重新生成中文字幕与逐句语法精讲", isOn: $autoReEnrich)
+                .toggleStyle(.checkbox)
+                .font(.system(size: 12))
+                .disabled(running)
+
+            if running {
+                SurfaceCard(padding: 12) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text(stageText.isEmpty ? "正在重建…" : stageText)
+                                .font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.heading)
+                            Spacer()
+                            Text("\(Int((progress * 100).rounded()))%")
+                                .font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.brandGreenDark)
+                        }
+                        ProgressView(value: progress)
+                        if !detailText.isEmpty {
+                            Text(detailText).font(.system(size: 11.5)).foregroundStyle(Theme.textSecondary).lineLimit(2)
+                        }
+                    }
+                }
+            }
+
+            if !errorMessage.isEmpty {
+                Text(errorMessage)
+                    .font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.red)
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 10).fill(Theme.red.opacity(0.08)))
+            }
+
+            HStack {
+                Spacer()
+                Button("取消") { dismiss() }
+                    .toyOutline(Theme.textSecondary, fontSize: 12.5)
+                    .disabled(running)
+                Button(running ? "正在切换并识别…" : "应用选中音轨并重新识别字幕") {
+                    startRebuild()
+                }
+                .toyPrimary(Theme.brandGreen, fontSize: 13)
+                .disabled(running || selectedTrackID <= 0)
+            }
+        }
+        .padding(22)
+        .frame(width: 580)
+        .task {
+            if tracks.isEmpty {
+                let loaded = await LocalVideoManager.inspectAudioTracks(url: videoURL)
+                tracks = loaded
+                if selectedTrackID <= 0 {
+                    selectedTrackID = loaded.first(where: \.isLikelyEnglish)?.id
+                        ?? (course.audioTrackID > 0 ? Int32(course.audioTrackID) : nil)
+                        ?? loaded.first?.id
+                        ?? 0
+                }
+            }
+        }
+        .onDisappear { preview.stop() }
+    }
+
+    private func startRebuild() {
+        guard !running, selectedTrackID > 0 else { return }
+        preview.stop()
+        running = true
+        errorMessage = ""
+        progress = 0.04
+        stageText = "准备切换单音轨…"
+        detailText = "正在暂停旧的后台补齐任务并准备重新提取音轨…"
+
+        let vid = course.id
+        let chosenTrack = Int(selectedTrackID)
+        let shouldEnrich = autoReEnrich
+
+        Task {
+            // 先停止旧的后台补齐，避免与新字幕重建并发写盘
+            await app.controlEnrichment(videoId: vid, action: "pause")
+            let payload: [String: Any] = [
+                "videoId": vid,
+                "engine": "whisper",
+                "tasks": ["subtitles"],
+                "audioTrackID": chosenTrack,
+                "restartEnrichment": shouldEnrich,
+            ]
+            let jid = await NativeMaterialStudio.shared.startRegenerate(payload: payload)
+
+            while true {
+                try? await Task.sleep(nanoseconds: 350_000_000)
+                guard let job = await NativeMaterialStudio.shared.getJob(id: jid) else { break }
+                await MainActor.run {
+                    progress = max(progress, job.progress)
+                    stageText = job.stage
+                    detailText = job.message
+                }
+                if job.status == "done" {
+                    await MainActor.run {
+                        app.courseCache.removeValue(forKey: vid)
+                    }
+                    await app.refreshHealthAndCatalog()
+                    if let refreshed = await NativeCorpusStore.shared.fullVideo(id: vid, youtubeReachable: false) {
+                        await MainActor.run {
+                            app.courseCache[vid] = refreshed
+                            app.detailCourse = refreshed
+                            app.showToast("已切换单音轨并重建 \(refreshed.totalSentences) 句精准字幕")
+                        }
+                    }
+                    await app.refreshEnrichmentStatuses()
+                    await MainActor.run {
+                        running = false
+                        dismiss()
+                    }
+                    return
+                } else if job.status == "error" {
+                    await MainActor.run {
+                        running = false
+                        errorMessage = job.message.isEmpty ? "重新识别字幕失败" : job.message
+                    }
+                    return
+                }
+            }
+            await MainActor.run {
+                running = false
+                errorMessage = "任务状态丢失，请重试"
+            }
+        }
     }
 }

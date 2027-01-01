@@ -203,18 +203,19 @@ public enum DeepLTranslator {
         key.hasSuffix(":fx") ? "https://api-free.deepl.com/v2/translate" : "https://api.deepl.com/v2/translate"
     }
 
-    public static func makeRequest(text: String, apiKey: String, targetLang: String = "ZH") throws -> URLRequest {
+    public static func makeRequest(text: String, apiKey: String, sourceLang: String = "EN", targetLang: String = "ZH") throws -> URLRequest {
         guard let url = URL(string: endpoint(forAPIKey: apiKey)) else { throw URLError(.badURL) }
         var request = URLRequest(url: url, timeoutInterval: 20)
         request.httpMethod = "POST"
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         var components = URLComponents()
-        components.queryItems = [
+        var items = [
             URLQueryItem(name: "auth_key", value: apiKey),
             URLQueryItem(name: "text", value: text),
-            URLQueryItem(name: "source_lang", value: "EN"),
             URLQueryItem(name: "target_lang", value: targetLang)
         ]
+        if !sourceLang.isEmpty { items.insert(URLQueryItem(name: "source_lang", value: sourceLang), at: 2) }
+        components.queryItems = items
         request.httpBody = components.percentEncodedQuery?.data(using: .utf8)
         return request
     }
@@ -234,13 +235,21 @@ public enum DeepLTranslator {
     }
 }
 
+public extension LanguagePair {
+    /// Google 使用 "zh-CN" / "en"；DeepL 使用 "ZH" / "EN-US"（或 "EN"）。
+    var googleSource: String { source.hasPrefix("zh") ? "zh-CN" : "en" }
+    var googleTarget: String { target.hasPrefix("zh") ? "zh-CN" : "en" }
+    var deepLSource: String { source.hasPrefix("zh") ? "ZH" : "EN" }
+    var deepLTarget: String { target.hasPrefix("zh") ? "ZH" : "EN-US" }
+}
+
 public enum GoogleTranslator {
-    public static func makeRequest(text: String) throws -> URLRequest {
+    public static func makeRequest(text: String, sourceLanguage: String = "en", targetLanguage: String = "zh-CN") throws -> URLRequest {
         var components = URLComponents(string: "https://translate.googleapis.com/translate_a/single")
         components?.queryItems = [
             URLQueryItem(name: "client", value: "gtx"),
-            URLQueryItem(name: "sl", value: "en"),
-            URLQueryItem(name: "tl", value: "zh-CN"),
+            URLQueryItem(name: "sl", value: sourceLanguage),
+            URLQueryItem(name: "tl", value: targetLanguage),
             URLQueryItem(name: "dt", value: "t"),
             URLQueryItem(name: "q", value: text)
         ]

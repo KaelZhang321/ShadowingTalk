@@ -122,12 +122,9 @@ with open(os.path.join(OUT, 'bin/yt-dlp'), 'w', encoding='utf-8') as f:
             'exec "$BINDIR/../python/bin/python3" -m yt_dlp "$@"\n')
 os.chmod(os.path.join(OUT, 'bin/yt-dlp'), 0o755)
 
-for fn in ('app.py', 'local_import.py', 'bili_seed.py', 'subtitle_pipeline.py', 'yt_subtitles.py',
-           'whisper_local.py', 'whisper_worker.py', 'soe_client.py', 'zh_translate.py', 'material_studio.py',
-           'text_material.py', 'srs_store.py'):
+# Mac 端仅 YouTube 字幕/音视频拉取按需调用 Python 桥接；语料、本地视频、LLM、翻译、SOE、B站与 ASR 均已原生 Swift 实现。
+for fn in ('yt_bridge.py', 'yt_subtitles.py'):
     shutil.copy2(os.path.join(REPO_ROOT, 'server', fn), os.path.join(OUT, fn))
-shutil.copy2(os.path.join(REPO_ROOT, 'tools/fetch_youtube_corpus.py'),
-             os.path.join(OUT, 'tools/fetch_youtube_corpus.py'))
 for fn in ('youtube_corpus.json', 'bili_audio_map.json', 'bili_catalog_seed.json', 'corpus_ids.json'):
     shutil.copy2(os.path.join(REPO_ROOT, 'data', fn), os.path.join(OUT, 'data', fn))
 

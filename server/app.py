@@ -235,6 +235,11 @@ CORPUS_JSON = _pick_data_path('youtube_corpus.json', 'CORPUS_JSON')
 # 本机独立模式（--local-mac）专用状态：默认关闭，Android 电视服务端完全不受影响
 LOCAL_MAC = False
 LOCAL_DATA_DIR = ''
+
+
+def soe_config_dir():
+    """腾讯云 SOE 密钥只保存在服务端（默认 /var/lib/shadowing_tv/soe_config.json，0600）。"""
+    return os.environ.get('SHADOW_SOE_CONFIG_DIR', '/var/lib/shadowing_tv')
 LOCAL_MEDIA = {}       # vid -> 本机磁盘音频绝对路径
 CUSTOM_IDS = []        # 自定义导入课程 id（新的在前）
 _CORPUS_FALLBACK = None
@@ -819,6 +824,13 @@ def _is_avc_mp4(path):
 def local_video_file(vid):
     if not LOCAL_MAC or not re.match(r'^[A-Za-z0-9_-]+$', vid or ''):
         return None
+    v = STATE['videos'].get(vid)
+    if isinstance(v, dict):
+        lvp = str(v.get('localVideoPath') or '').strip()
+        if lvp and os.path.isfile(lvp) and os.path.getsize(lvp) > 4096:
+            return lvp
+        if v.get('sourceType') == 'local_video':
+            return None
     p = os.path.join(LOCAL_DATA_DIR, 'video', vid + '.mp4')
     if os.path.isfile(p) and os.path.getsize(p) > 32_768:
         if _is_avc_mp4(p):
@@ -835,14 +847,15 @@ VIDEO_PREP_GUARD = threading.Lock()
 
 
 def prepare_local_video(vid):
-    """本机模式原视频落地：yt-dlp 拉取单文件 MP4（优先 ≤480p 带音轨，纯视频流兜底；无需 ffmpeg 合并）。
-    返回本地文件绝对路径；视频播放器静音跟随音频主时钟，故纯视频流同样可完整跟读。"""
+    """本机模式原视频落地：本地视频直接返回托管路径；在线课程由 yt-dlp 拉取单文件 MP4。"""
     cached = local_video_file(vid)
     if cached:
         return cached
     if vid not in STATE['videos'] or vid not in VIDEO_IDS:
         raise RuntimeError('未知课程 ID')
     vv = STATE['videos'][vid]
+    if vv.get('sourceType') == 'local_video':
+        raise RuntimeError('LOCAL_VIDEO_MISSING:' + str(vv.get('localVideoPath') or ''))
     if vv.get('noOriginalVideo') or vv.get('audioSource') == 'tts':
         raise RuntimeError('该课程为纯音频 / TTS 材料，没有原视频画面')
     with VIDEO_PREP_GUARD:
@@ -958,9 +971,26 @@ def _get_srs_store():
         return _SRS_STORE
 
 
+_VIDEO_SYNC_STORE = None
+_VIDEO_SYNC_LOCK = threading.Lock()
+
+
+def _get_video_sync_store():
+    global _VIDEO_SYNC_STORE
+    with _VIDEO_SYNC_LOCK:
+        if _VIDEO_SYNC_STORE is None:
+            import video_sync_store
+            if LOCAL_MAC and LOCAL_DATA_DIR:
+                base_dir = LOCAL_DATA_DIR
+            else:
+                base_dir = os.path.join(os.path.expanduser('~'), '.parrot_shadowing')
+            _VIDEO_SYNC_STORE = video_sync_store.VideoSyncStore(base_dir)
+        return _VIDEO_SYNC_STORE
+
+
 def lite_video(v, yt_ok=None):
-    """语料册条目：保留全部元数据与小节摘要，去掉句子正文等重字段。"""
-    lite = {k: v[k] for k in v if k not in ('sections', 'chapters', 'restSections')}
+    """语料册条目：保留全部元数据与小节摘要，去掉句子正文与精讲长文等重字段。"""
+    lite = {k: v[k] for k in v if k not in ('sections', 'chapters', 'restSections', 'aiLessons')}
     lite['sections'] = [{k: s[k] for k in s if k != 'sentences'} for s in v['sections']]
     lite['restSections'] = [{k: s[k] for k in s if k != 'sentences'} for s in v.get('restSections', [])]
     is_bili = v.get('id') in BILI_MAP
@@ -969,8 +999,8 @@ def lite_video(v, yt_ok=None):
     if LOCAL_MAC and v.get('customLocal'):
         is_bili = (is_bili or v.get('audioSource') == 'bilibili')
     local_file = find_local_media(v['id'])
-    lite['audioSource'] = v.get('audioSource') if v.get('audioSource') == 'tts' else ('bilibili' if is_bili else 'youtube')
-    lite['audioPlayable'] = bool(is_bili or yt_ok or local_file or v.get('audioSource') == 'tts')
+    lite['audioSource'] = v.get('audioSource') if v.get('audioSource') in ('tts', 'local') else ('bilibili' if is_bili else 'youtube')
+    lite['audioPlayable'] = bool(is_bili or yt_ok or local_file or v.get('audioSource') in ('tts', 'local'))
     if LOCAL_MAC and (v.get('customLocal') or str(v.get('id', '')).startswith('imp_')):
         lite['thumbnail'] = '/api/cover/' + v['id']
     return lite
@@ -1273,6 +1303,51 @@ class Handler(BaseHTTPRequestHandler):
             elif path == '/api/srs':
                 st = _get_srs_store()
                 self._send(200, {'ok': True, 'items': st.all_cards(), 'serverTime': time.time()})
+            elif path == '/api/video-sync/check':
+                q = urllib.parse.parse_qs(u.query or '')
+                md5 = (q.get('md5') or [''])[0].strip().lower()
+                summary = _get_video_sync_store().check(md5)
+                if summary:
+                    self._send(200, {'ok': True, 'found': True, 'summary': summary})
+                else:
+                    self._send(200, {'ok': True, 'found': False, 'summary': None})
+            elif path == '/api/video-sync/pull':
+                q = urllib.parse.parse_qs(u.query or '')
+                md5 = (q.get('md5') or [''])[0].strip().lower()
+                bundle = _get_video_sync_store().pull(md5)
+                if not bundle:
+                    code = 404; self._send(404, {'ok': False, 'found': False, 'detail': '服务器暂无该视频 MD5 的课程缓存'})
+                else:
+                    self._send(200, {
+                        'ok': True, 'found': True,
+                        'md5': bundle.get('md5'),
+                        'video': bundle.get('video'),
+                        'aiLessons': bundle.get('aiLessons') or [],
+                        'mindMap': bundle.get('mindMap'),
+                        'hasAudio': bool(bundle.get('hasAudio')),
+                        'audioSizeBytes': int(bundle.get('audioSizeBytes') or 0),
+                        'enrichmentState': bundle.get('enrichmentState') or '',
+                        'updatedAt': bundle.get('updatedAt') or 0,
+                    })
+            elif path == '/api/video-sync/audio':
+                q = urllib.parse.parse_qs(u.query or '')
+                md5 = (q.get('md5') or [''])[0].strip().lower()
+                ap = _get_video_sync_store().audio_file_path(md5)
+                if not ap:
+                    code = 404; self._send(404, {'ok': False, 'detail': '服务器暂无该视频 MD5 的同步音频'})
+                else:
+                    sz = os.path.getsize(ap)
+                    self.send_response(200)
+                    self.send_header('Content-Type', 'audio/mp4')
+                    self.send_header('Content-Length', str(sz))
+                    self.send_header('Cache-Control', 'no-cache')
+                    self.end_headers()
+                    with open(ap, 'rb') as af:
+                        while True:
+                            chunk = af.read(262144)
+                            if not chunk:
+                                break
+                            self.wfile.write(chunk)
             elif path == '/api/health':
                 self._send(200, {
                     'ok': True, 'service': 'shadowing-online', 'version': SERVER_VERSION,
@@ -1313,9 +1388,20 @@ class Handler(BaseHTTPRequestHandler):
                 })
             elif path == '/api/local/llm_config' and LOCAL_MAC:
                 self._send(200, {'ok': True, 'llm': llm_status()})
+            elif path == '/api/soe/config':
+                import soe_client
+                self._send(200, {'ok': True, 'config': soe_client.public_config(soe_config_dir())})
             elif path == '/api/local/soe_config' and LOCAL_MAC:
                 import soe_client
                 self._send(200, {'ok': True, 'config': soe_client.public_config(LOCAL_DATA_DIR)})
+            elif path == '/api/local/video_config' and LOCAL_MAC:
+                import local_video
+                self._send(200, {'ok': True, 'config': local_video.load_video_config(LOCAL_DATA_DIR)})
+            elif path == '/api/local/enrichment/status' and LOCAL_MAC:
+                import local_video
+                q = urllib.parse.parse_qs(u.query or '')
+                vid = (q.get('id') or [''])[0].strip() or None
+                self._send(200, {'ok': True, 'items': local_video.get_enrichment_statuses(sys.modules[__name__], vid)})
             elif path == '/api/local/zh_status' and LOCAL_MAC:
                 import zh_translate
                 q = urllib.parse.parse_qs(u.query or '')
@@ -1433,7 +1519,8 @@ class Handler(BaseHTTPRequestHandler):
                 if not vp:
                     code = 404; self._send(404, {'ok': False, 'error': 'local_video_not_ready'})
                 else:
-                    code = self._serve_local_file(vp, ctype='video/mp4')
+                    import local_video
+                    code = self._serve_local_file(vp, ctype=local_video.video_mime_for(vp))
             else:
                 code = 404; self._send(404, {'error': 'not found'})
         except Exception as e:  # noqa
@@ -1500,6 +1587,56 @@ class Handler(BaseHTTPRequestHandler):
                             self._send(200, {'ok': True, 'jobId': jid})
                         except Exception as e:  # noqa
                             code = 400; self._send(400, {'ok': False, 'detail': str(e)[:240]})
+                elif path == '/api/local/import_video':
+                    import local_video
+                    body = self._read_json(limit=8_000_000)
+                    if not isinstance(body, dict):
+                        code = 400; self._send(400, {'ok': False, 'detail': '请求体 JSON 无效'})
+                    else:
+                        try:
+                            jid = local_video.start_local_video_import(sys.modules[__name__], body)
+                            self._send(200, {'ok': True, 'jobId': jid})
+                        except Exception as e:  # noqa
+                            code = 400; self._send(400, {'ok': False, 'detail': str(e)[:260]})
+                elif path == '/api/local/enrichment/control':
+                    import local_video
+                    body = self._read_json(limit=16384) or {}
+                    try:
+                        st = local_video.control_enrichment(
+                            sys.modules[__name__],
+                            str(body.get('videoId') or body.get('id') or '').strip(),
+                            str(body.get('action') or '').strip(),
+                            section_n=int(body.get('sectionN') or 0))
+                        self._send(200, {'ok': True, 'status': st})
+                    except Exception as e:  # noqa
+                        code = 400; self._send(400, {'ok': False, 'detail': str(e)[:240]})
+                elif path == '/api/local/video_config':
+                    import local_video
+                    body = self._read_json(limit=16384) or {}
+                    cfg = local_video.save_video_config(LOCAL_DATA_DIR, body.get('videoDir') or '')
+                    self._send(200, {'ok': True, 'config': cfg})
+                elif path == '/api/local/video_path':
+                    import local_video
+                    body = self._read_json(limit=16384) or {}
+                    try:
+                        res = local_video.update_video_path(
+                            sys.modules[__name__],
+                            str(body.get('videoId') or body.get('id') or '').strip(),
+                            str(body.get('videoPath') or '').strip())
+                        self._send(200, res)
+                    except Exception as e:  # noqa
+                        code = 400; self._send(400, {'ok': False, 'detail': str(e)[:240]})
+                elif path == '/api/local/course/delete':
+                    import local_video
+                    body = self._read_json(limit=16384) or {}
+                    try:
+                        res = local_video.delete_local_course(
+                            sys.modules[__name__],
+                            str(body.get('videoId') or body.get('id') or '').strip(),
+                            delete_video_file=bool(body.get('deleteVideoFile')))
+                        self._send(200, res)
+                    except Exception as e:  # noqa
+                        code = 400; self._send(400, {'ok': False, 'detail': str(e)[:240]})
                 elif path == '/api/local/export_drill':
                     import text_material
                     body = self._read_json(limit=2_000_000) or {}
@@ -1568,6 +1705,32 @@ class Handler(BaseHTTPRequestHandler):
                         code = 502; self._send(502, {'ok': False, 'error': 'llm_test_failed', 'detail': str(e)[:240]})
                     finally:
                         LLM.update(saved)
+                elif path == '/api/soe/evaluate':
+                    import base64
+                    import soe_client
+                    body = self._read_json(limit=24_000_000)
+                    if not isinstance(body, dict):
+                        code = 400; self._send(400, {'ok': False, 'error': 'bad_json', 'detail': '请求体需为 JSON 对象'})
+                    else:
+                        cfg_soe = soe_client.load_config(soe_config_dir())
+                        if not (cfg_soe.get('appId') and cfg_soe.get('secretId') and cfg_soe.get('secretKey')):
+                            code = 503; self._send(503, {'ok': False, 'error': 'soe_not_configured', 'detail': '服务端尚未配置腾讯云口语评测密钥'})
+                        elif not cfg_soe.get('enabled', True):
+                            code = 503; self._send(503, {'ok': False, 'error': 'soe_disabled', 'detail': '服务端已停用腾讯云口语评测'})
+                        else:
+                            ref_text = str(body.get('refText') or '').strip()
+                            try:
+                                b64 = str(body.get('audioBase64') or '').strip()
+                                if not b64:
+                                    raise ValueError('缺少音频数据')
+                                pcm = soe_client.pcm_from_wav_bytes(base64.b64decode(b64))
+                                res = soe_client.evaluate_pcm(pcm, ref_text, cfg_soe, timeout=45)
+                                code = 200
+                                self._send(200, res)
+                            except Exception as e:  # noqa
+                                code = 502
+                                log('SOE eval failed: %s' % str(e)[:180])
+                                self._send(502, {'ok': False, 'error': 'soe_eval_failed', 'detail': str(e)[:260]})
                 elif path == '/api/local/soe_config':
                     import soe_client
                     body = self._read_json(limit=16384) or {}
@@ -1654,6 +1817,34 @@ class Handler(BaseHTTPRequestHandler):
                     code = 400; self._send(400, {'ok': False, 'detail': '卡片不存在或评分参数错误'})
                 else:
                     self._send(200, {'ok': True, 'item': updated})
+            elif path == '/api/video-sync/push':
+                body = self._read_json(limit=40_000_000)
+                if not isinstance(body, dict):
+                    code = 400; self._send(400, {'ok': False, 'detail': '请求体需为有效 JSON 对象（上限 40MB）'})
+                else:
+                    try:
+                        summary = _get_video_sync_store().push(
+                            raw_md5=body.get('md5'),
+                            video=body.get('video') or {},
+                            ai_lessons=body.get('aiLessons') if isinstance(body.get('aiLessons'), list) else [],
+                            mind_map=body.get('mindMap') if isinstance(body.get('mindMap'), dict) else None,
+                            source_device=str(body.get('sourceDevice') or 'mac'),
+                        )
+                        self._send(200, {'ok': True, 'summary': summary})
+                    except ValueError as e:
+                        code = 400; self._send(400, {'ok': False, 'detail': str(e)[:260]})
+            elif path == '/api/video-sync/audio':
+                q = urllib.parse.parse_qs(u.query or '')
+                md5 = (q.get('md5') or [''])[0].strip().lower()
+                try:
+                    clen = int(self.headers.get('Content-Length') or '0')
+                except Exception:
+                    clen = 0
+                try:
+                    summary = _get_video_sync_store().save_audio(md5, self.rfile, clen)
+                    self._send(200, {'ok': True, 'summary': summary})
+                except ValueError as e:
+                    code = 400; self._send(400, {'ok': False, 'detail': str(e)[:260]})
             elif path == '/api/ai':
                 body = self._read_json(limit=262144)
                 if not isinstance(body, dict):
@@ -1766,7 +1957,7 @@ def main():
         os.environ['DENO_DIR'] = os.path.join(LOCAL_DATA_DIR, 'deno_cache')
         os.environ['DENO_NO_UPDATE_CHECK'] = '1'
         os.environ['PYTHONDONTWRITEBYTECODE'] = '1'
-        import local_import, whisper_local, zh_translate
+        import local_import, local_video, whisper_local, zh_translate
         load_llm_config()
         local_import.WHISPER_CFG = {'asr_runtime_dir': whisper_local.runtime_dir()}
         local_import.init({
@@ -1777,6 +1968,8 @@ def main():
             'on_course_ready': register_local_custom_course,
             'on_after_custom_ready': lambda v: zh_translate.translate_course(
                 v, LOCAL_DATA_DIR, persist_cb=persist_local_custom_courses),
+            'on_local_video_asr_ready': lambda jid, v, ctx: local_video.finalize_local_video_course(
+                sys.modules[__name__], jid, v, ctx),
         })
         STATE['corpusMode'] = 'local-mac'
         threading.Thread(target=_post_start_local_enhance, daemon=True, name='local-post-start').start()
@@ -1823,11 +2016,15 @@ def _post_start_local_enhance():
     except Exception as e:  # noqa
         log('[llm] Ollama 探测跳过：', e)
 
-    import local_import, zh_translate
+    import local_import, local_video, zh_translate
+    try:
+        local_video.resume_pending_enrichments(sys.modules[__name__])
+    except Exception as e:  # noqa
+        log('[local_video] 恢复后台补齐异常：', e)
     try:
         for vid in list(CUSTOM_IDS):
             v = STATE['videos'].get(vid)
-            if not isinstance(v, dict) or v.get('captionVersion') == 2:
+            if not isinstance(v, dict) or v.get('captionVersion') == 2 or v.get('sourceType') == 'local_video':
                 continue
             ap = find_local_media(vid) or ''
             if not ap or not os.path.isfile(ap):

@@ -513,6 +513,24 @@ struct SettingsView: View {
     @State private var deepLKeyDraft = ""
     @State private var deepLMsg = ""
     @State private var deepLHasKey = DeepLKeyStore.hasKey
+    @State private var videoFolderStats: (count: Int, totalBytes: Int64) = (0, 0)
+    @State private var videoDirMsg = ""
+    @State private var pendingNewVideoDir: URL? = nil
+    @State private var showDirChangeDialog = false
+    @State private var migratingVideos = false
+    @State private var migrationProgressText = ""
+    @State private var migrationCurrent = 0
+    @State private var migrationTotal = 0
+    @State private var videoAutoSync = VideoCloudSyncService.autoSyncEnabled
+    @StateObject private var speechModels = LocalSpeechModelManager.shared
+    @State private var neuralVoice: NeuralSpeechVoice = NeuralVoicePreferences.preferred
+    @State private var accessibilityTrusted = AccessibilityPermission.isTrusted
+    @State private var screenRecordingGranted = ScreenCapturePermission.isGranted
+    @State private var doubleClickLookup = SelectionPreferences.doubleClickLookupEnabled
+    @State private var clipboardFallback = SelectionPreferences.clipboardFallbackEnabled
+    @State private var languageToolEnabled = SelectionPreferences.languageToolEnabled
+    @State private var confirmRemoveSpeechModel = false
+    @State private var speechPreviewOwner = UUID()
 
     var body: some View {
         ScrollView {
@@ -613,6 +631,145 @@ struct SettingsView: View {
                     }
                     if !deepLMsg.isEmpty {
                         Text(deepLMsg).font(.system(size: 11)).foregroundStyle(Theme.textSecondary).padding(.horizontal, 14)
+                    }
+                }
+
+                settingGroup(title: "本地语音模型", icon: "waveform.badge.mic") {
+                    settingRow("Kokoro 本地神经语音", sub: speechModels.statusDetail) {
+                        BrandBadge(
+                            text: speechModels.phase.isReady ? "已就绪" : (speechModels.phase.isBusy ? "下载中" : "系统语音回退"),
+                            color: speechModels.phase.isReady ? Theme.brandGreen : (speechModels.phase.isBusy ? Theme.primaryBlue : Theme.amber)
+                        )
+                    }
+                    if case .downloading(let progress) = speechModels.phase {
+                        dividerLine()
+                        HStack(spacing: 10) {
+                            ProgressView(value: Double(progress), total: 100).tint(Theme.brandGreen)
+                            Text("\(progress)%").font(.system(size: 11.5, weight: .bold).monospacedDigit()).foregroundStyle(Theme.textSecondary).frame(width: 38, alignment: .trailing)
+                        }
+                        .padding(.horizontal, 20).padding(.vertical, 12)
+                    }
+                    dividerLine()
+                    settingRow("英文神经声线", sub: "Heart / Michael 为 Kokoro 离线英文声线；中文、日韩文或模型缺失时自动回退 macOS 系统语音。") {
+                        Picker("", selection: Binding(get: { neuralVoice }, set: { newValue in
+                            neuralVoice = newValue
+                            NeuralVoicePreferences.preferred = newValue
+                        })) {
+                            ForEach(NeuralSpeechVoice.allCases) { voice in
+                                Text(voice.shortName).tag(voice)
+                            }
+                        }
+                        .pickerStyle(.segmented).labelsHidden().frame(width: 220)
+                    }
+                    dividerLine()
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 10) {
+                            if speechModels.phase.isReady {
+                                Button("试听神经语音") {
+                                    NaturalSpeechService.shared.speak(
+                                        "Hello! This is your local neural voice. Keep shadowing every day.",
+                                        language: "en-US", owner: speechPreviewOwner
+                                    )
+                                }
+                                .toyPrimary(Theme.brandGreen, fontSize: 12)
+                                if speechModels.isUsingLegacyDirectory {
+                                    Button("迁移到新目录") { speechModels.startDownload() }
+                                        .toyOutline(Theme.brandGreenDark, fontSize: 12)
+                                }
+                            } else {
+                                Button("下载神经语音包") { speechModels.startDownload() }
+                                    .toyPrimary(Theme.brandGreen, fontSize: 12)
+                                    .disabled(speechModels.phase.isBusy)
+                            }
+                            if speechModels.phase.isBusy {
+                                Button("取消下载") { speechModels.cancelDownload() }.toyOutline(Theme.red, fontSize: 12)
+                            }
+                            Button("重新检测") { speechModels.refresh() }.toyOutline(fontSize: 12)
+                            Button("打开模型文件夹") { speechModels.openModelFolder() }.toyOutline(fontSize: 12)
+                            Spacer()
+                            if speechModels.phase.isReady && speechModels.usesManagedDirectory {
+                                Button("移除模型") { confirmRemoveSpeechModel = true }.toyOutline(Theme.red, fontSize: 12)
+                            }
+                        }
+                        Text("模型保存在 \(speechModels.directory.path)，下载后由 CoreML 离线推理，无需联网；下载中断会保留分片以便续传。")
+                            .font(.system(size: 11.5)).foregroundStyle(Theme.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if speechModels.isUsingLegacyDirectory {
+                            Text("当前检测到旧版本地模型目录（只读复用）：\(speechModels.activeDirectory?.path ?? "")。重新下载会安装到上方新目录。")
+                                .font(.system(size: 11)).foregroundStyle(Theme.amber)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .padding(.horizontal, 20).padding(.vertical, 14)
+                }
+
+                settingGroup(title: "划词翻译与语法纠错", icon: "cursorarrow.rays") {
+                    settingRow("辅助功能权限", sub: accessibilityTrusted ? "已授权：可在其他应用读取选中文本，支持全局快捷键与双击/拖选划词。" : "未授权：无法读取其他应用选区；仍可手动输入或使用剪贴板翻译。授权后无需重启。") {
+                        HStack(spacing: 8) {
+                            BrandBadge(text: accessibilityTrusted ? "已授权" : "未授权", color: accessibilityTrusted ? Theme.brandGreen : Theme.amber)
+                            if !accessibilityTrusted {
+                                Button("申请权限") {
+                                    AccessibilityPermission.requestPrompt()
+                                    accessibilityTrusted = AccessibilityPermission.isTrusted
+                                }
+                                .toyPrimary(Theme.brandGreen, fontSize: 11.5)
+                                Button("打开系统设置") { AccessibilityPermission.openSystemSettings() }
+                                    .toyOutline(Theme.textPrimary, fontSize: 11.5)
+                            }
+                            Button("重新检查") {
+                                accessibilityTrusted = AccessibilityPermission.isTrusted
+                                SelectionPanelCoordinator.shared.refreshPreferences()
+                            }
+                            .toyOutline(fontSize: 11.5)
+                        }
+                    }
+                    dividerLine()
+                    settingRow("屏幕录制权限", sub: screenRecordingGranted ? "已授权：⌥S 可框选任意屏幕区域（视频字幕/图片/不可选中文本）进行本地 Vision OCR 取词。" : "截图取词（⌥S）需要屏幕录制权限，用于识别视频字幕、图片或无法选中的文字；截图仅在本机内存处理，不上传。") {
+                        HStack(spacing: 8) {
+                            BrandBadge(text: screenRecordingGranted ? "已授权" : "未授权", color: screenRecordingGranted ? Theme.brandGreen : Theme.amber)
+                            if !screenRecordingGranted {
+                                Button("申请权限") {
+                                    _ = ScreenCapturePermission.request()
+                                    screenRecordingGranted = ScreenCapturePermission.isGranted
+                                }
+                                .toyPrimary(Theme.brandGreen, fontSize: 11.5)
+                                Button("打开系统设置") { ScreenCapturePermission.openSystemSettings() }
+                                    .toyOutline(Theme.textPrimary, fontSize: 11.5)
+                            }
+                            Button("重新检查") {
+                                screenRecordingGranted = ScreenCapturePermission.isGranted
+                            }
+                            .toyOutline(fontSize: 11.5)
+                        }
+                    }
+                    dividerLine()
+                    settingRow("双击 / 拖选自动划词", sub: "开启后双击单个单词或拖拽选中文字（≥12pt）自动弹出浮窗；需要辅助功能权限。") {
+                        Toggle("", isOn: Binding(get: { doubleClickLookup }, set: { newValue in
+                            doubleClickLookup = newValue
+                            SelectionPreferences.doubleClickLookupEnabled = newValue
+                            SelectionPanelCoordinator.shared.refreshPreferences()
+                        }))
+                        .labelsHidden().toggleStyle(.switch).tint(Theme.brandGreen)
+                    }
+                    dividerLine()
+                    settingRow("剪贴板回退（⌘C）", sub: "辅助功能读不到选区时临时模拟 ⌘C 并恢复原剪贴板；密码管理器与安全输入框始终排除。") {
+                        Toggle("", isOn: Binding(get: { clipboardFallback }, set: { newValue in
+                            clipboardFallback = newValue
+                            SelectionPreferences.clipboardFallbackEnabled = newValue
+                        }))
+                        .labelsHidden().toggleStyle(.switch).tint(Theme.brandGreen)
+                    }
+                    dividerLine()
+                    settingRow("LanguageTool 云端增强", sub: "本地 Harper 始终离线检查语法与拼写；开启后联网调用 LanguageTool 合并更多建议，失败时保留本地结果。") {
+                        Toggle("", isOn: Binding(get: { languageToolEnabled }, set: { newValue in
+                            languageToolEnabled = newValue
+                            SelectionPreferences.languageToolEnabled = newValue
+                        }))
+                        .labelsHidden().toggleStyle(.switch).tint(Theme.brandGreen)
+                    }
+                    dividerLine()
+                    settingRow("全局快捷键", sub: "⌥D 划词翻译 · ⌥G 划词语法纠错并替换原文 · ⌥V 翻译剪贴板 · ⌥S 截图取词（视频字幕/图片/任意屏幕文字）；也可从菜单「学习工具」触发。") {
+                        BrandBadge(text: "全局生效", color: Theme.brandGreen)
                     }
                 }
 
@@ -759,46 +916,36 @@ struct SettingsView: View {
                             HStack {
                                 Text("腾讯云口语评测（SOE）跟读评分").font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.textPrimary)
                                 Spacer()
-                                BrandBadge(text: app.soeConfig.configured ? (app.soeUsable ? "已开启 · 录音后自动评分" : "已配置 · 当前停用") : "未配置",
+                                BrandBadge(text: app.soeConfig.configured ? (app.soeUsable ? "服务器已配置 · 启动即用" : "服务器已配置 · 当前停用") : "服务器未配置",
                                            color: app.soeUsable ? Theme.brandGreen : Theme.amber)
                                 Toggle("", isOn: Binding(
                                     get: { soeEnabled },
                                     set: { v in
                                         soeEnabled = v
                                         AppSettings.set(v, forKey: "shadow.soeEnabled")
-                                        app.soeConfig.enabled = v
-                                        Task { _ = try? await APIClient.shared.configureSOE(app.baseURL, appId: soeAppId, secretId: "", secretKey: "", enabled: v) }
+                                        app.objectWillChange.send()
                                     }
                                 )).labelsHidden().toggleStyle(.switch).tint(Theme.brandGreen)
                             }
-                            Text("开启后，练习页每次跟读录音结束会自动上传本句录音到腾讯云 SOE-N 评测，给出总分与准确度/流利度/完整度、逐词红黄绿标记与漏读/错读诊断。密钥仅存本机私有 soe_config.json（0600 权限），界面只显示掩码。")
+                            Text("开启后，练习页每次跟读录音结束会自动上传本句 16kHz 录音到服务器代理的腾讯云 SOE-N 评测，返回总分与准确度/流利度/完整度、逐词红黄绿标记与漏读/错读诊断。密钥只保存在服务器端（0600 权限），客户端不再保存或填写 SecretId / SecretKey；启动软件即可直接使用。")
                                 .font(.system(size: 11.5)).foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
-                            HStack(spacing: 10) {
-                                TextField("AppID（如 158xxxxxxx）", text: $soeAppId)
-                                    .textFieldStyle(.roundedBorder).font(.system(size: 12, design: .monospaced))
-                                TextField("SecretId\(app.soeConfig.secretIdMask.isEmpty ? "" : "（已存 \(app.soeConfig.secretIdMask)，留空不改）")", text: $soeSecretId)
-                                    .textFieldStyle(.roundedBorder).font(.system(size: 12, design: .monospaced))
-                            }
-                            HStack(spacing: 10) {
-                                SecureField(app.soeConfig.configured ? "SecretKey（已保存，留空不覆盖）" : "SecretKey", text: $soeSecretKey)
-                                    .textFieldStyle(.roundedBorder).font(.system(size: 12, design: .monospaced))
-                                Button(soeSaving ? "保存中…" : "保存 SOE 配置") {
-                                    soeSaving = true
+                            HStack(spacing: 8) {
+                                BrandBadge(text: "服务端：\(APIClient.soeServiceBase)", color: Theme.primaryBlue)
+                                if !app.soeConfig.appIdTail.isEmpty {
+                                    BrandBadge(text: "AppID 尾号 \(app.soeConfig.appIdTail)", color: Theme.textSecondary)
+                                }
+                                if !app.soeConfig.engineType.isEmpty {
+                                    BrandBadge(text: "引擎 \(app.soeConfig.engineType)", color: Theme.textSecondary)
+                                }
+                                Spacer()
+                                Button("重新检测服务器配置") {
                                     Task {
-                                        do {
-                                            let cfg = try await APIClient.shared.configureSOE(app.baseURL, appId: soeAppId, secretId: soeSecretId, secretKey: soeSecretKey, enabled: soeEnabled)
-                                            app.soeConfig = cfg
-                                            AppSettings.set(soeEnabled, forKey: "shadow.soeEnabled")
-                                            soeSecretId = ""; soeSecretKey = ""
-                                            soeMsg = cfg.configured ? "已保存！跟读录音后会自动出腾讯云 SOE 评分卡。" : "已保存基础项，仍需完整填写 SecretId 与 SecretKey。"
-                                        } catch {
-                                            soeMsg = "保存失败：\(error.localizedDescription)"
-                                        }
-                                        soeSaving = false
+                                        await app.refreshSOEConfig()
+                                        soeMsg = app.soeConfig.configured ? "服务器端已配置，启动即可直接评分。" : "服务器端尚未配置 SOE 密钥，请联系管理员在服务器端保存。"
                                     }
-                                }.toyPrimary(fontSize: 12).disabled(soeSaving)
+                                }.toyOutline(fontSize: 12)
                             }
-                            if !soeMsg.isEmpty { Text(soeMsg).font(.system(size: 11.5)).foregroundStyle(Theme.brandGreenDark) }
+                            if !soeMsg.isEmpty { Text(soeMsg).font(.system(size: 11.5)).foregroundStyle(Theme.brandGreenDark).fixedSize(horizontal: false, vertical: true) }
                         }
                         .padding(16)
                         dividerLine()
@@ -856,10 +1003,20 @@ struct SettingsView: View {
                     .padding(16)
                 }
 
-                settingGroup(title: "跨端复习同步（FSRS · Mac ↔ 电视端）", icon: "arrow.triangle.2.circlepath") {
-                    settingRow("同步服务器地址", sub: "Mac 与电视需填写同一个服务端地址（默认公网云服）。同步采用最后写入胜出，不会删除本地复习进度。") {
+                settingGroup(title: "跨端复习与本地视频云端同步（Mac ↔ 服务器 ↔ 电视端）", icon: "arrow.triangle.2.circlepath") {
+                    settingRow("同步服务器地址", sub: "Mac 与电视需填写同一个服务端地址（默认公网云服）。同时用于 FSRS 复习同步和本地视频 MD5 讲解同步。") {
                         TextField("http://…:8765", text: Binding(get: { app.srsSyncBase }, set: { app.setSrsSyncBase($0) }))
                             .textFieldStyle(.roundedBorder).frame(width: 250)
+                    }
+                    dividerLine()
+                    settingRow("本地视频生成完成后自动同步至服务器", sub: "视频字幕、中文字幕、逐句语法精讲与思维导图全部生成完成后，按文件 MD5 自动上传课程包到上方同步服务器；后续上传同 MD5 视频可直接秒拉讲解。") {
+                        Toggle("", isOn: Binding(
+                            get: { videoAutoSync },
+                            set: { v in
+                                videoAutoSync = v
+                                VideoCloudSyncService.autoSyncEnabled = v
+                            }
+                        )).labelsHidden().toggleStyle(.switch).tint(Theme.brandGreen)
                     }
                     dividerLine()
                     settingRow("立即同步复习牌组", sub: app.lastSrsSyncStatus.isEmpty ? "当前牌组 \(app.srsDeck.size) 张卡片，已合并旧复习/短语/生词" : app.lastSrsSyncStatus) {
@@ -913,6 +1070,62 @@ struct SettingsView: View {
                             }
                         }
                         if idx < ExportDataKind.allCases.count - 1 { dividerLine() }
+                    }
+                }
+
+                settingGroup(title: "本地视频存储", icon: "film.stack") {
+                    settingRow(
+                        "上传视频存放目录",
+                        sub: "默认存放在「图片 / ShadowingTalkVideo」（\(LocalVideoManager.defaultDirectoryURL.path)）。上传时复制副本到此目录，不删除原文件。"
+                    ) {
+                        HStack(spacing: 8) {
+                            Button("更改目录…") { pickNewLocalVideoDirectory() }
+                                .toyOutline(Theme.primaryBlueDark, fontSize: 12)
+                                .disabled(migratingVideos)
+                            Button("在 Finder 中显示") { openLocalVideoDirectoryInFinder() }
+                                .toyOutline(fontSize: 12)
+                            if !LocalVideoManager.isUsingDefaultDirectory {
+                                Button("恢复默认") { requestSwitchLocalVideoDirectory(to: LocalVideoManager.defaultDirectoryURL) }
+                                    .toyOutline(Theme.orangeDeep, fontSize: 12)
+                                    .disabled(migratingVideos)
+                            }
+                        }
+                    }
+                    dividerLine()
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 10) {
+                            Image(systemName: "folder.fill").foregroundStyle(Theme.brandGreenDark)
+                            Text(app.localVideoDirPath)
+                                .font(.system(size: 12, design: .monospaced))
+                                .foregroundStyle(Theme.textPrimary)
+                                .textSelection(.enabled)
+                                .lineLimit(2)
+                            Spacer()
+                            BrandBadge(
+                                text: "\(videoFolderStats.count) 个视频 · \(LocalVideoPolicy.formatByteSize(videoFolderStats.totalBytes))",
+                                color: Theme.violet
+                            )
+                        }
+                        if migratingVideos {
+                            HStack(spacing: 10) {
+                                ProgressView(value: migrationTotal > 0 ? Double(migrationCurrent) / Double(migrationTotal) : 0)
+                                    .frame(maxWidth: 260)
+                                Text(migrationProgressText)
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundStyle(Theme.primaryBlueDark)
+                            }
+                        }
+                        if !videoDirMsg.isEmpty {
+                            Text(videoDirMsg)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(Theme.brandGreenDark)
+                        }
+                    }
+                    .padding(.horizontal, 18).padding(.vertical, 12)
+                    dividerLine()
+                    settingRow("快速上传本地视频", sub: "支持拖拽 MP4 / MOV / M4V，自动生成字幕、中文字幕、逐句语法精讲与思维导图") {
+                        Button("上传本地视频") { app.showLocalVideoUploadSheet = true }
+                            .toyPrimary(Theme.brandGreen, fontSize: 12)
                     }
                 }
 
@@ -986,7 +1199,49 @@ struct SettingsView: View {
             soeAppId = app.soeConfig.appId
             soeEnabled = AppSettings.bool("shadow.soeEnabled", default: true)
             micStatusText = currentMicText()
+            refreshVideoFolderStats()
+            speechModels.refresh()
+            neuralVoice = NeuralVoicePreferences.preferred
+            accessibilityTrusted = AccessibilityPermission.isTrusted
+            screenRecordingGranted = ScreenCapturePermission.isGranted
+            doubleClickLookup = SelectionPreferences.doubleClickLookupEnabled
+            clipboardFallback = SelectionPreferences.clipboardFallbackEnabled
+            languageToolEnabled = SelectionPreferences.languageToolEnabled
             Task { await refreshLLMState() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            accessibilityTrusted = AccessibilityPermission.isTrusted
+            screenRecordingGranted = ScreenCapturePermission.isGranted
+        }
+        .confirmationDialog(
+            "更改本地视频存储目录",
+            isPresented: $showDirChangeDialog,
+            titleVisibility: .visible
+        ) {
+            if let target = pendingNewVideoDir {
+                let existingLocal = existingLocalVideoCourses()
+                let totalBytes = existingLocal.reduce(Int64(0)) { acc, c in
+                    let sz = ((try? FileManager.default.attributesOfItem(atPath: c.localVideoPath)[.size]) as? NSNumber)?.int64Value ?? c.fileSizeBytes
+                    return acc + sz
+                }
+                Button("迁移已有 \(existingLocal.count) 个视频到新目录（共 \(LocalVideoPolicy.formatByteSize(totalBytes))）") {
+                    Task { await switchVideoDirectory(to: target, migrateExisting: true) }
+                }
+                Button("仅对新上传视频生效（保留旧位置）") {
+                    Task { await switchVideoDirectory(to: target, migrateExisting: false) }
+                }
+            }
+            Button("取消", role: .cancel) { pendingNewVideoDir = nil }
+        } message: {
+            if let target = pendingNewVideoDir {
+                Text("目标目录：\(target.path)\n\n选择「迁移」会先原子复制到新目录并校验大小，更新课程路径后再清理旧副本；单文件失败会自动保留原文件。")
+            }
+        }
+        .confirmationDialog("移除本地语音模型？", isPresented: $confirmRemoveSpeechModel, titleVisibility: .visible) {
+            Button("移除模型", role: .destructive) { speechModels.uninstall() }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("仅删除已下载的 Kokoro 语音模型（\(speechModels.directory.path)），学习记录与其他设置不受影响；移除后英文朗读将回退系统语音。")
         }
         .confirmationDialog("确定重置全部学习进度、短语、精讲与词库？此操作不可撤销。", isPresented: $confirmReset, titleVisibility: .visible) {
             Button("确认重置", role: .destructive) {
@@ -1098,13 +1353,14 @@ struct SettingsView: View {
     }
 
     private func refreshLLMState() async {
+        // SOE 配置来自云服务器，独立于本机/远程引擎模式，启动即可直接使用
+        if let soe = try? await APIClient.shared.fetchSOEConfig(app.baseURL) {
+            app.soeConfig = soe
+            if !soe.appId.isEmpty { soeAppId = soe.appId }
+        }
         guard app.engineMode == "local", !app.baseURL.isEmpty else { return }
         if let caps = try? await APIClient.shared.fetchCapabilities(app.baseURL) {
             ollamaModels = caps.ollamaModels
-            if let soe = caps.soe {
-                app.soeConfig = soe
-                if !soe.appId.isEmpty { soeAppId = soe.appId }
-            }
             if let st = caps.llm {
                 applyServerLLMStatus(st)
                 return
@@ -1112,10 +1368,6 @@ struct SettingsView: View {
         }
         if let st = try? await APIClient.shared.fetchLLMStatus(app.baseURL) {
             applyServerLLMStatus(st)
-        }
-        if let soe = try? await APIClient.shared.fetchSOEConfig(app.baseURL) {
-            app.soeConfig = soe
-            if !soe.appId.isEmpty { soeAppId = soe.appId }
         }
     }
 
@@ -1177,5 +1429,122 @@ extension SettingsView {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(report, forType: .string)
         app.showToast("脱敏诊断报告已复制到剪贴板（不含任何 Key），可直接粘贴发送")
+    }
+
+    func refreshVideoFolderStats() {
+        let dir = LocalVideoManager.currentDirectoryURL
+        app.localVideoDirPath = dir.path
+        videoFolderStats = LocalVideoManager.folderStats(at: dir)
+    }
+
+    func existingLocalVideoCourses() -> [Video] {
+        let fm = FileManager.default
+        return app.catalog.filter { $0.isLocalVideo && !$0.localVideoPath.isEmpty && fm.fileExists(atPath: $0.localVideoPath) }
+    }
+
+    func openLocalVideoDirectoryInFinder() {
+        let dir = LocalVideoManager.currentDirectoryURL
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(dir)
+    }
+
+    func pickNewLocalVideoDirectory() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = LocalVideoManager.currentDirectoryURL.deletingLastPathComponent()
+        panel.message = "选择新的本地视频存放目录"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        requestSwitchLocalVideoDirectory(to: url)
+    }
+
+    func requestSwitchLocalVideoDirectory(to target: URL) {
+        let stdTarget = target.standardizedFileURL
+        let stdCurrent = LocalVideoManager.currentDirectoryURL.standardizedFileURL
+        guard stdTarget.path != stdCurrent.path else {
+            videoDirMsg = "目标目录与当前目录一致，无需更改。"
+            return
+        }
+        do {
+            try LocalVideoManager.ensureDirectoryWritable(stdTarget)
+        } catch {
+            videoDirMsg = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            return
+        }
+        let existing = existingLocalVideoCourses().filter {
+            URL(fileURLWithPath: $0.localVideoPath).deletingLastPathComponent().standardizedFileURL.path != stdTarget.path
+        }
+        if existing.isEmpty {
+            Task { await switchVideoDirectory(to: stdTarget, migrateExisting: false) }
+        } else {
+            pendingNewVideoDir = stdTarget
+            showDirChangeDialog = true
+        }
+    }
+
+    func switchVideoDirectory(to target: URL, migrateExisting: Bool) async {
+        pendingNewVideoDir = nil
+        videoDirMsg = ""
+        if !migrateExisting {
+            LocalVideoManager.saveDirectoryPath(target)
+            await app.syncLocalVideoDirToEngine()
+            refreshVideoFolderStats()
+            videoDirMsg = "已切换存储目录至 \(target.path)（仅对新上传视频生效，已有视频保留原路径）"
+            app.showToast("本地视频目录已更新")
+            return
+        }
+
+        migratingVideos = true
+        migrationCurrent = 0
+        migrationTotal = 0
+        migrationProgressText = "正在校验磁盘空间并准备迁移…"
+        defer { migratingVideos = false }
+
+        do {
+            let report = try await LocalVideoManager.migrateVideos(courses: app.catalog, to: target) { cur, total, text in
+                Task { @MainActor in
+                    self.migrationCurrent = cur
+                    self.migrationTotal = total
+                    self.migrationProgressText = text
+                }
+            }
+            let base = app.localEngine.baseURL.isEmpty ? app.baseURL : app.localEngine.baseURL
+            var updatedCount = 0
+            var updateFailures: [(String, String)] = report.failures
+            for item in report.migrated {
+                do {
+                    try await APIClient.shared.updateLocalVideoPath(base, videoId: item.vid, videoPath: item.newPath)
+                    // 仅在引擎元数据确认更新成功后才删除旧副本，确保零数据丢失
+                    if FileManager.default.fileExists(atPath: item.newPath) && item.oldPath != item.newPath {
+                        try? FileManager.default.removeItem(atPath: item.oldPath)
+                    }
+                    updatedCount += 1
+                } catch {
+                    // 回滚新副本，保留旧文件
+                    try? FileManager.default.removeItem(atPath: item.newPath)
+                    updateFailures.append((item.title, "更新路径失败：\(error.localizedDescription)"))
+                }
+            }
+
+            LocalVideoManager.saveDirectoryPath(target)
+            await app.syncLocalVideoDirToEngine()
+            app.courseCache = [:]
+            await app.refreshHealthAndCatalog()
+            refreshVideoFolderStats()
+
+            if updateFailures.isEmpty {
+                videoDirMsg = "已切换目录并成功迁移 \(updatedCount) 个视频至 \(target.path)"
+                app.showToast("已迁移 \(updatedCount) 个视频到新目录 ✓")
+            } else {
+                let failNames = updateFailures.prefix(3).map { "\($0.0)（\($0.1)）" }.joined(separator: "；")
+                videoDirMsg = "已迁移 \(updatedCount) 个视频，\(updateFailures.count) 个保留原位置：\(failNames)"
+                app.showToast("部分视频迁移未完成，原文件已安全保留")
+            }
+        } catch {
+            videoDirMsg = "迁移中止（原文件未受影响）：\((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)"
+            app.showToast("目录迁移失败，原文件完好")
+        }
     }
 }

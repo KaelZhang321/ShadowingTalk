@@ -7,6 +7,7 @@ struct ShelfView: View {
     @State private var query = ""
     @State private var onlyPlayable = false
     @State private var onlyCustom = false
+    @State private var onlyLocalVideo = false
     @State private var levelFilter = "全部"
     @State private var topicFilter = "全部主题"
     @State private var channelFilter = "全部频道"
@@ -23,6 +24,14 @@ struct ShelfView: View {
                     Text("在线语料册").font(.system(size: 26, weight: .bold))
                     Text("\(filtered.count) / \(app.catalog.count) 门").font(.callout).foregroundStyle(.secondary)
                     Spacer()
+                    Button {
+                        app.showLocalVideoUploadSheet = true
+                    } label: {
+                        Label("上传视频", systemImage: "video.badge.plus")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Theme.brandGreen)
+                    .help("上传本地 MP4 / MOV / M4V 视频，自动生成字幕、中文翻译、逐句语法精讲与思维导图")
                     Button {
                         app.showMaterialImportSheet = true
                     } label: {
@@ -42,8 +51,8 @@ struct ShelfView: View {
                     } label: {
                         Label(app.importModel.isRunning ? "导入中…" : "添加链接", systemImage: "plus.link")
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(Theme.brandGreen)
+                    .buttonStyle(.bordered)
+                    .tint(Theme.primaryBlueDark)
                     if app.catalogLoading { ProgressView().controlSize(.small) }
                     Button {
                         app.detailCourse = nil
@@ -70,6 +79,8 @@ struct ShelfView: View {
                     Toggle("仅看可播放音频", isOn: $onlyPlayable)
                         .toggleStyle(.checkbox)
                     Toggle("我导入的", isOn: $onlyCustom)
+                        .toggleStyle(.checkbox)
+                    Toggle("本地视频", isOn: $onlyLocalVideo)
                         .toggleStyle(.checkbox)
 
                     Picker("难度", selection: $levelFilter) {
@@ -147,7 +158,8 @@ struct ShelfView: View {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
         var list = app.catalog.filter { v in
             if onlyPlayable && !v.audioPlayable { return false }
-            if onlyCustom && !v.id.hasPrefix("imp_") { return false }
+            if onlyCustom && !v.isCustomImport { return false }
+            if onlyLocalVideo && !v.isLocalVideo { return false }
             if levelFilter != "全部" && v.level != levelFilter { return false }
             if topicFilter != "全部主题" && v.topic != topicFilter && !v.topics.contains(topicFilter) { return false }
             if channelFilter != "全部频道" && v.channel != channelFilter { return false }
@@ -185,6 +197,7 @@ struct CourseCardView: View {
     let video: Video
     var onTap: () -> Void
     @State private var hovering = false
+    @State private var showRenameSheet = false
 
     var body: some View {
         let done = app.progress.doneCount(video.id)
@@ -204,7 +217,9 @@ struct CourseCardView: View {
                     AsyncThumb(urlString: video.thumbnail, baseURL: app.baseURL)
                     HStack(spacing: 5) {
                         BrandBadge(text: video.level.isEmpty ? "B1" : video.level, color: Theme.levelColor(video.level), filled: true)
-                        if video.audioPlayable {
+                        if video.isLocalVideo {
+                            BrandBadge(text: "本地视频", color: Theme.violet, onDark: true)
+                        } else if video.audioPlayable {
                             BrandBadge(text: video.audioSource == "bilibili" ? "B站源 · 可播" : "可播放", color: Theme.teal, onDark: true)
                         } else {
                             BrandBadge(text: "字幕练习", color: Color.white, onDark: true)
@@ -234,6 +249,22 @@ struct CourseCardView: View {
                         .frame(height: 36, alignment: .top)
                     Text("\(video.channel) · \(video.topic)")
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    if let enrich = app.enrichmentStatus(for: video), !enrich.isComplete, !enrich.summaryLabel.isEmpty {
+                        HStack(spacing: 5) {
+                            if enrich.isEnriching {
+                                ProgressView().controlSize(.mini)
+                            } else {
+                                Image(systemName: enrich.needsAI ? "sparkles" : "pause.circle.fill")
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(enrich.needsAI ? Theme.amber : Theme.violet)
+                            }
+                            Text(enrich.summaryLabel)
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(enrich.needsAI ? Theme.orangeDeep : Theme.violet)
+                                .lineLimit(1)
+                            Spacer(minLength: 0)
+                        }
+                    }
                     if isMarked || lastAt > 0 {
                         HStack(spacing: 5) {
                             if isMarked {
@@ -304,6 +335,27 @@ struct CourseCardView: View {
                     Task { await app.startMarkedStudy(video) }
                 }
             }
+            if video.isCustomImport {
+                Divider()
+                Button("重命名课程…") {
+                    showRenameSheet = true
+                }
+            }
+            if video.isLocalVideo && !video.localVideoPath.isEmpty {
+                Divider()
+                Button("在 Finder 中显示视频文件") {
+                    let u = URL(fileURLWithPath: video.localVideoPath)
+                    if FileManager.default.fileExists(atPath: u.path) {
+                        NSWorkspace.shared.activateFileViewerSelecting([u])
+                    } else {
+                        app.showToast("未找到视频文件，可在课程详情页重新定位")
+                    }
+                }
+            }
+        }
+        .sheet(isPresented: $showRenameSheet) {
+            RenameCourseSheet(course: video)
+                .environmentObject(app)
         }
         .onHover { hovering = $0 }
     }

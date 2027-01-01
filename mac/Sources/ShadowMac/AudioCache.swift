@@ -33,6 +33,10 @@ actor AudioCacheManager {
 
     func cachedOrDownload(vid: String, fullProxyURL: URL,
                           onProgress: @escaping @Sendable (Double, Int64, Int64?) -> Void) async throws -> URL {
+        if fullProxyURL.isFileURL && FileManager.default.fileExists(atPath: fullProxyURL.path) {
+            onProgress(1.0, 0, 0)
+            return fullProxyURL
+        }
         if let u = localURLIfCached(vid) {
             onProgress(1.0, 0, 0)
             return u

@@ -64,13 +64,17 @@ enum ClipExtractor {
         }
 
         let asset = AVURLAsset(url: source)
-        let tracks = try await asset.loadTracks(withMediaType: .audio)
-        guard !tracks.isEmpty else { throw ClipExtractorError.noAudioTrack }
+        let track: AVAssetTrack
+        do {
+            track = try await LocalVideoManager.resolveSingleAudioTrack(from: asset)
+        } catch {
+            throw ClipExtractorError.noAudioTrack
+        }
 
         let outURL = cacheFile
         let targetRate = 16_000
 
-        // 在后台线程同步读取 AVAssetReader（避免阻塞主线程）
+        // 在后台线程同步读取 AVAssetReader（单音轨隔离，避免多语种视频混音）
         let task = Task.detached(priority: .userInitiated) { () async throws -> ExtractedAudio in
             await Task.yield()
             let reader: AVAssetReader
@@ -86,9 +90,9 @@ enum ClipExtractor {
                 AVNumberOfChannelsKey: 1,
                 AVSampleRateKey: targetRate
             ]
-            let output = AVAssetReaderAudioMixOutput(audioTracks: tracks, audioSettings: settings)
+            let output = AVAssetReaderTrackOutput(track: track, outputSettings: settings)
             output.alwaysCopiesSampleData = false
-            guard reader.canAdd(output) else { throw ClipExtractorError.readFailed("无法添加混音解码输出") }
+            guard reader.canAdd(output) else { throw ClipExtractorError.readFailed("无法添加单音轨解码输出") }
             reader.add(output)
             reader.timeRange = CMTimeRange(
                 start: CMTime(value: Int64(startMs), timescale: 1000),

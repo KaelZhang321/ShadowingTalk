@@ -24,6 +24,10 @@ final class PracticeSession: ObservableObject {
 
     // 自由精听工作台状态（参考 shadowing-english）
     @Published var subMode: SubtitleDisplayMode = .english
+    /// 用户在本学习页手动修改过字幕显示后锁定：后续点播放、切句、录音或自动推进绝不再偷偷覆盖字幕
+    @Published private(set) var userCustomizedSubMode: Bool = false
+    /// 用户在本学习页手动开关过单句循环后保持粘性（仅在允许单句循环的阶段不自动关闭）
+    private var userCustomizedLoopSingle: Bool = false
     @Published var fontSize: Double = 28
     @Published var rightTab: Int = 0 // 0 逐句 / 1 全文 / 2 精讲
     @Published var loopCurrentSentence = false
@@ -95,7 +99,7 @@ final class PracticeSession: ObservableObject {
     @Published var shadowCompare: ShadowCompareData?
     @Published var compareLoading = false
     let wordSpeaker = SpeechSpeaker()
-    private let tipSynth = NSSpeechSynthesizer()
+    private let tipSynth = NaturalSpeechHandle()
     private var compareToken = 0
     private var abHandleSnapshot: (a: Int?, b: Int?, on: Bool)?
 
@@ -205,6 +209,15 @@ final class PracticeSession: ObservableObject {
         self.subtitleDelayMs = app.prefs.subtitleDelayMs
         self.autoAdvanceSentence = app.prefs.autoAdvanceSentence || fullCourseMode
         self.fullCourseMode = fullCourseMode
+        // 本地视频在原生模式下 ensureStreamAndStart() 毫秒级返回，早于 VideoStageView.onAppear：
+        // 在 init 阶段就登记 originalVideoExpected，防止先抢跑起播再被 videoGateLoadingStarted 打断导致无声无画。
+        let normBase = APIClient.shared.normalizeBase(app.baseURL)
+        let isHeadlessAudit = CommandLine.arguments.contains("--mode-audit")
+        if !isHeadlessAudit && full.isLocalVideo && !full.noOriginalVideo && LocalEngine.isLocalhostURL(normBase) {
+            self.originalVideoExpected = true
+            self.originalVideoReady = false
+            self.originalVideoPreparing = true
+        }
         if mode == .freeListen { self.threePassStage = 2 }
         if let cached = self.curSentence.flatMap({ s -> IntensiveLesson? in
             app.lessonStore.lesson(id: LessonBuilder.sourceID(vid: full.id, startMs: s.startMs, endMs: s.endMs,
@@ -233,6 +246,15 @@ final class PracticeSession: ObservableObject {
     }
     var secWpm: Int { section.wpm > 0 ? section.wpm : course.wpm }
     var stepLabel: String { P.quick ? Steps.quickName(P.step) : Steps.name(P.step, loopCfg) }
+    /// 原视频初始定位秒数：优先取音频当前时钟，尚未起播时直接定位到本节/本句起点（避免先 seek 到 0.0s 黑屏再二次重定位）
+    var initialVideoStartSec: Double {
+        if player.currentAbsMs > 10 {
+            return player.currentAbsMs / 1000.0
+        }
+        let ms = curSentence?.startMs ?? section.startMs
+        return Double(max(0, ms)) / 1000.0
+    }
+
     var shouldHoldOriginalVideo: Bool {
         ModePolicy.shouldHoldForOriginalVideo(videoExpected: originalVideoExpected, videoReady: originalVideoReady, allowEarly: videoAllowPlayEarly)
     }
@@ -383,6 +405,12 @@ final class PracticeSession: ObservableObject {
         do {
             let info = try await APIClient.shared.stream(app.baseURL, course.id)
             proxyPath = info.resolvedURLPath
+            if let u = app.audioProxyURL(info.resolvedURLPath), u.isFileURL, FileManager.default.fileExists(atPath: u.path) {
+                localAudioURL = u
+                cacheDone = true
+                cacheFraction = 1
+                cacheText = "本机音频已就绪"
+            }
             streamReady = true
             streamPreparing = false
             lapLabel = ""
@@ -479,6 +507,17 @@ final class PracticeSession: ObservableObject {
         return na > baseA + 250 ? na : nil
     }
 
+    private func prevSentenceEndMs(forIndex idx: Int?) -> Int? {
+        guard let idx, sentences.indices.contains(idx) else { return nil }
+        let curStart = sentences[idx].startMs
+        let prevAbs = allCourseSentences.last(where: { $0.endMs <= curStart + 50 && $0.startMs < curStart - 20 })?.endMs
+            ?? (idx > 0 ? sentences[idx - 1].endMs : nil)
+        guard let pAbs = prevAbs else { return nil }
+        let pe = max(0, pAbs + subtitleDelayMs)
+        let baseA = max(0, curStart + subtitleDelayMs)
+        return pe <= baseA ? pe : nil
+    }
+
     private func tightRange(for s: Sentence, idx: Int?) -> (startMs: Int, endMs: Int) {
         IntervalModel.tightSentenceRange(for: s, delayMs: subtitleDelayMs, nextStartMs: nextSentenceStartMs(forIndex: idx))
     }
@@ -489,9 +528,13 @@ final class PracticeSession: ObservableObject {
         let s = sentences[idx]
         let a = max(0, s.startMs + subtitleDelayMs), b = max(a + 200, s.endMs + subtitleDelayMs)
         let na = nextSentenceStartMs(forIndex: idx)
+        let pe = prevSentenceEndMs(forIndex: idx)
         let wc = max(1, s.text.split(whereSeparator: { $0.isWhitespace }).count)
+        let lwStart = s.words.last.map { a + $0.t }
+        let lwEnd = s.words.last?.e.map { a + $0 }
+        let lwText = s.words.last?.w ?? ""
         Task.detached(priority: .utility) {
-            _ = await SentenceClipBuilder.shared.build(source: local, approxA: a, approxB: b, nextA: na, wordCount: wc, lastWordStartAbsMs: s.words.last.map { a + $0.t }, lastWordText: s.words.last?.w ?? "")
+            _ = await SentenceClipBuilder.shared.build(source: local, approxA: a, approxB: b, nextA: na, wordCount: wc, lastWordStartAbsMs: lwStart, lastWordText: lwText, lastWordEndAbsMs: lwEnd, prevEndAbsMs: pe)
         }
     }
 
@@ -508,12 +551,17 @@ final class PracticeSession: ObservableObject {
         }
         let a = max(0, s.startMs + subtitleDelayMs), b = max(a + 200, s.endMs + subtitleDelayMs)
         let na = nextSentenceStartMs(forIndex: idx)
+        let pe = prevSentenceEndMs(forIndex: idx)
         let wc = max(1, s.text.split(whereSeparator: { $0.isWhitespace }).count)
+        let lwStart = s.words.last.map { a + $0.t }
+        let lwEnd = s.words.last?.e.map { a + $0 }
+        let lwText = s.words.last?.w ?? ""
         // 先停旧声，避免解码窗口期间上一句尾巴还在响
         targetPlayer.pause()
-        if let local = localAudioURL ?? localCacheHit() {
+        // 超长单句（> 15s，如电影大段独白）直接由本机 AVPlayer 精确区间直播（毫秒级秒开），避免阻塞解码 200MB 音轨 1 秒+
+        if (b - a) <= 15_000, let local = localAudioURL ?? localCacheHit() {
             Task { [weak self] in
-                let clip = await SentenceClipBuilder.shared.build(source: local, approxA: a, approxB: b, nextA: na, wordCount: wc, lastWordStartAbsMs: s.words.last.map { a + $0.t }, lastWordText: s.words.last?.w ?? "")
+                let clip = await SentenceClipBuilder.shared.build(source: local, approxA: a, approxB: b, nextA: na, wordCount: wc, lastWordStartAbsMs: lwStart, lastWordText: lwText, lastWordEndAbsMs: lwEnd, prevEndAbsMs: pe)
                 guard let self, isStillCurrent() else { return }
                 let tight = IntervalModel.tightSentenceRange(for: s, delayMs: self.subtitleDelayMs, nextStartMs: na)
                 if let clip {
@@ -625,9 +673,8 @@ final class PracticeSession: ObservableObject {
         abLoopOn = false
         player.pause()
         P.playing = false; P.paused = false; P.recording = false
-        ccOn = Steps.CC[P.step]
-        P.cc = ccOn
-        subMode = ccOn ? (subMode == .gloss ? .gloss : .english) : .hidden
+        let stepSub: SubtitleDisplayMode = Steps.CC[P.step] ? (subMode == .gloss ? .gloss : .english) : .hidden
+        applyAutomaticSubMode(stepSub)
         P.elapsedMs = 0
 
         if P.isUserStep {
@@ -658,9 +705,8 @@ final class PracticeSession: ObservableObject {
         let wasStep = P.step
         let need = P.needLoops(loopCfg)
         let act = P.onLapComplete(loopCfg)
-        // 状态机已立即推进 P.step / repeatCount，字幕与标签同步立即对齐，避免过渡期文案错位
-        P.cc = Steps.CC[P.step]
-        ccOn = P.cc
+        // 状态机已立即推进 P.step / repeatCount；若用户未手动锁定字幕则同步步默认字幕，已锁定则保持用户选择
+        applyAutomaticSubMode(Steps.CC[P.step] ? (subMode == .gloss ? .gloss : .english) : .hidden)
         switch act {
         case PracticeState.ACT_RELOOP:
             lapLabel = "\(lapStepShort) · 第 \(P.repeatCount + 1) / \(max(1, need)) 遍"
@@ -688,7 +734,7 @@ final class PracticeSession: ObservableObject {
             let act = P.onLapComplete(loopCfg)
             if act == PracticeState.ACT_NEXT_STEP || act == PracticeState.ACT_FINISH { break }
         }
-        ccOn = Steps.CC[P.step]
+        applyAutomaticSubMode(Steps.CC[P.step] ? (subMode == .gloss ? .gloss : .english) : .hidden)
         lapLabel = "无音频字幕练习 · 已推进到「\(stepLabel)」"
         if P.step >= 6 { completeCurrentSectionFlow() }
     }
@@ -703,7 +749,7 @@ final class PracticeSession: ObservableObject {
                 let nextIdx = P.s + 1
                 P.reset(s: nextIdx, step: 0)
                 P.quick = wasQuick
-                ccOn = P.cc
+                applyAutomaticSubMode(P.cc ? (subMode == .gloss ? .gloss : .english) : .hidden)
                 saveProgressSnapshot()
                 lapLabel = "整课完整模式 · 自动进入全课第 \(P.s + 1)/\(sentences.count) 句"
                 startStep()
@@ -745,6 +791,20 @@ final class PracticeSession: ObservableObject {
 
     var fullCoursePositionText: String {
         "整课第 \(P.s + 1)/\(sentences.count) 句"
+    }
+
+    /// 点击视频中央大播放键：在七步跟读的「用户步骤（勾选难点/录音前）」直接播当前句，避免误把播放键当成「跳过/下一步」；其余模式走主播放逻辑。
+    func playFromVideoCenter() {
+        if mode == .sevenStep, Steps.USER[P.step], !P.recording {
+            if !streamReady { retryStream(); return }
+            if let s = curSentence {
+                previewSentenceAudio(s)
+            } else {
+                handlePrimary()
+            }
+            return
+        }
+        handlePrimary()
     }
 
     func handlePrimary() {
@@ -828,8 +888,14 @@ final class PracticeSession: ObservableObject {
         if shadowPending { shadowPending = false; micRequestToken += 1 }
         cancelZhWait()
         cancelOriginalVideoHold()
-        // 区间跟播中暂停：自由精听把当前跟播句落定为选中句，避免右侧列表跳回起点句；100LS 整节保持原书学习位置不变
+        // 区间跟播中暂停：把当前正在播放的句子落定为当前句，避免暂停瞬间字幕/右侧列表跳回旧句（尤其 97 遍整节播放）
+        let pausedRangeIdx = rangeDisplayIdx
         stopRangeFollow(commitPosition: true)
+        if mode == .ls100, let r = pausedRangeIdx, sentences.indices.contains(r) {
+            P.s = r
+            ls100Progress.sentenceIndex = r
+            persistLS100()
+        }
         stopAuxiliaryPlayback()
         player.pause()
         P.playing = false; P.paused = true
@@ -895,7 +961,7 @@ final class PracticeSession: ObservableObject {
             return
         }
         if mode == .freeListen || abLoopOn { afterFreeSentenceSwitch(); return }
-        ccOn = Steps.CC[P.step]
+        applyAutomaticSubMode(Steps.CC[P.step] ? (subMode == .gloss ? .gloss : .english) : .hidden)
         startStep()
     }
 
@@ -919,7 +985,7 @@ final class PracticeSession: ObservableObject {
             return
         }
         if mode == .freeListen || abLoopOn { afterFreeSentenceSwitch(); return }
-        ccOn = Steps.CC[P.step]
+        applyAutomaticSubMode(Steps.CC[P.step] ? (subMode == .gloss ? .gloss : .english) : .hidden)
         startStep()
     }
 
@@ -937,8 +1003,7 @@ final class PracticeSession: ObservableObject {
             return
         }
         if mode == .freeListen || abLoopOn { afterFreeSentenceSwitch(); return }
-        P.cc = Steps.CC[P.step]; ccOn = P.cc
-        subMode = ccOn ? .english : .hidden
+        applyAutomaticSubMode(Steps.CC[P.step] ? (subMode == .gloss ? .gloss : .english) : .hidden)
         startStep()
     }
 
@@ -981,7 +1046,7 @@ final class PracticeSession: ObservableObject {
         P.jumpStep(target)
         isSelectingLoopRange = false
         summaryOpen = false
-        ccOn = P.cc
+        applyAutomaticSubMode(P.cc ? (subMode == .gloss ? .gloss : .english) : .hidden)
         saveProgressSnapshot()
         startStep()
     }
@@ -995,7 +1060,7 @@ final class PracticeSession: ObservableObject {
             P.reset(s: P.s, step: 0)
             app.showToast("已切回完整七步法")
         }
-        ccOn = P.cc
+        applyAutomaticSubMode(P.cc ? (subMode == .gloss ? .gloss : .english) : .hidden)
         saveProgressSnapshot()
         startStep()
     }
@@ -1004,6 +1069,10 @@ final class PracticeSession: ObservableObject {
         speed = v
         P.speed = v
         player.updateRate(v)
+        if !reconcilingPose {
+            app.prefs.defaultSpeed = Double(v)
+            app.savePrefs()
+        }
         reconcileShadowPoseAfterManualChange()
     }
 
@@ -1029,7 +1098,7 @@ final class PracticeSession: ObservableObject {
     func confirmHardAndContinue() {
         epoch += 1; scheduleTask?.cancel()
         P.hardDone()
-        P.cc = Steps.CC[P.step]; ccOn = P.cc
+        applyAutomaticSubMode(Steps.CC[P.step] ? (subMode == .gloss ? .gloss : .english) : .hidden)
         saveProgressSnapshot()
         startStep()
     }
@@ -1171,10 +1240,9 @@ final class PracticeSession: ObservableObject {
         let r = recorder.stop()
         P.endRecording()
         if mode == .sevenStep {
-            ccOn = Steps.CC[P.step]; P.cc = ccOn
-            subMode = ccOn ? (subMode == .gloss ? .gloss : .english) : .hidden
+            applyAutomaticSubMode(Steps.CC[P.step] ? (subMode == .gloss ? .gloss : .english) : .hidden)
         } else if mode == .ls100 {
-            setSubMode(ModePolicy.ls100Subtitle(afterStageOrSentenceChangeIn: ls100Progress.lsStage, current: subMode))
+            applyAutomaticSubMode(ModePolicy.ls100Subtitle(afterStageOrSentenceChangeIn: ls100Progress.lsStage, current: subMode))
         }
         guard let r, r.ok, let s = targetSentence else {
             lapLabel = r?.error ?? "录音未完成"
@@ -1203,17 +1271,16 @@ final class PracticeSession: ObservableObject {
     }
 
     private func launchSOEEvaluation(s: Sentence, audioPath: String) {
-        guard app.engineMode == "local", app.soeUsable else { return }
+        guard app.soeUsable else { return }
         soeToken += 1
         let myTok = soeToken
         soeLoading = true
         soeErr = ""
-        let base = app.baseURL
         let text = s.text
         let sStart = s.startMs
         Task { [weak self] in
             do {
-                let res = try await APIClient.shared.evaluateSOE(base, refText: text, audioPath: audioPath)
+                let res = try await APIClient.shared.evaluateSOE(refText: text, audioPath: audioPath)
                 await MainActor.run {
                     guard let self, self.soeToken == myTok else { return }
                     self.soeResultsByStart[sStart] = res
@@ -1249,12 +1316,15 @@ final class PracticeSession: ObservableObject {
         let local = localAudioURL ?? localCacheHit()
         let delay = subtitleDelayMs
         let nextA: Int? = nextSentenceStartMs(forIndex: P.s)
+        let prevE: Int? = prevSentenceEndMs(forIndex: P.s)
         let wc = max(1, s.text.split(whereSeparator: { $0.isWhitespace }).count)
         Task { [weak self] in
             var refOverride: (startMs: Int, endMs: Int)? = nil
             if let local {
                 let a = max(0, s.startMs + delay), b = max(a + 200, s.endMs + delay)
-                if let clip = await SentenceClipBuilder.shared.build(source: local, approxA: a, approxB: b, nextA: nextA, wordCount: wc, lastWordStartAbsMs: s.words.last.map { a + $0.t }, lastWordText: s.words.last?.w ?? "") {
+                let lwStart = s.words.last.map { a + $0.t }
+                let lwEnd = s.words.last?.e.map { a + $0 }
+                if let clip = await SentenceClipBuilder.shared.build(source: local, approxA: a, approxB: b, nextA: nextA, wordCount: wc, lastWordStartAbsMs: lwStart, lastWordText: s.words.last?.w ?? "", lastWordEndAbsMs: lwEnd, prevEndAbsMs: prevE) {
                     refOverride = (clip.cutStartMs, clip.cutEndMs)
                 }
             }
@@ -1453,7 +1523,11 @@ final class PracticeSession: ObservableObject {
         if player.isPlaying { pausePlayback() }
         else if P.paused {
             if holdPlaybackForOriginalVideo({ [weak self] in self?.startSegmentLap() }) { return }
-            P.paused = false; player.resume()
+            if player.resume() {
+                P.paused = false; P.playing = true
+            } else {
+                startSegmentLap()
+            }
         } else { startSegmentLap() }
     }
 
@@ -1464,29 +1538,51 @@ final class PracticeSession: ObservableObject {
 }
 
 extension PracticeSession {
-    /// 独立试听某句原声（或指定时间范围），不影响步骤机进度
+    /// 独立试听某句原声（或指定时间范围），不影响步骤机进度；点击另一句时直接切播而非静默停止。
     func previewSentenceAudio(_ s: Sentence) {
-        guard streamReady, effectiveAudioURL() != nil else {
-            app.showToast("音频尚未就绪，请先重试取流")
+        if urlPreview.isPlaying && previewSentenceStartMs == s.startMs {
+            urlPreview.stop()
+            previewSentenceStartMs = nil
             return
         }
+        guard streamReady, effectiveAudioURL() != nil else {
+            app.showToast("音频尚未就绪，正在重新拉流…")
+            retryStream()
+            return
+        }
+        player.pause(); P.playing = false; P.paused = true
+        preview.stop()
         previewToken += 1
-        if urlPreview.isPlaying { urlPreview.pause(); return }
         let myTok = previewToken
+        previewSentenceStartMs = s.startMs
         let idx = sentences.firstIndex(where: { $0.startMs == s.startMs && $0.endMs == s.endMs })
         playExactSentence(s: s, idx: idx, on: urlPreview, rate: 1.0, repeatRange: false,
                           isStillCurrent: { [weak self] in
                               guard let self else { return false }
-                              return self.previewToken == myTok
-                          }, onEnd: {})
+                              return self.previewToken == myTok && self.previewSentenceStartMs == s.startMs
+                          }, onEnd: { [weak self] in
+                              guard let self, self.previewToken == myTok else { return }
+                              self.previewSentenceStartMs = nil
+                          })
     }
 
     func previewRangeAudio(startMs: Int, endMs: Int) {
         guard streamReady, let url = effectiveAudioURL() else {
-            app.showToast("音频尚未就绪，请先重试取流")
+            app.showToast("音频尚未就绪，正在重新拉流…")
+            retryStream()
             return
         }
-        urlPreview.prepareAndPlay(url: url, startMs: startMs, endMs: endMs, speed: speed) {}
+        let safeStart = max(0, startMs)
+        let safeEnd = max(safeStart + 600, endMs)
+        player.pause(); P.playing = false; P.paused = true
+        preview.stop()
+        previewToken += 1
+        let myTok = previewToken
+        previewSentenceStartMs = safeStart
+        urlPreview.prepareAndPlay(url: url, startMs: safeStart, endMs: safeEnd, speed: speed) { [weak self] in
+            guard let self, self.previewToken == myTok else { return }
+            self.previewSentenceStartMs = nil
+        }
     }
 }
 
@@ -1502,7 +1598,13 @@ extension PracticeSession {
         epoch += 1
         scheduleTask?.cancel(); scheduleTask = nil
         replayOnce = false; shadowPending = false; hardChain = []
-        abLoopOn = false; abA = nil; abB = nil; abExplicitFirst = nil; abExplicitLast = nil; loopCurrentSentence = false
+        abLoopOn = false; abA = nil; abB = nil; abExplicitFirst = nil; abExplicitLast = nil
+        let targetAllowsLoop = newMode != .ls100 || ModePolicy.ls100AllowsLoopTools(ls100Progress.lsStage)
+        loopCurrentSentence = ModePolicy.resolveAutomaticSingleLoop(
+            currentLoop: loopCurrentSentence,
+            userCustomized: userCustomizedLoopSingle,
+            stageAllowsLoop: targetAllowsLoop
+        )
         isSelectingLoopRange = false; loopSelAnchor = nil
         compareToken += 1; shadowCompare = nil; compareLoading = false
         stopRangeFollow()
@@ -1518,15 +1620,30 @@ extension PracticeSession {
             enterLS100Stage(ls100Progress.stage, autoplay: ls100Progress.lsStage != .enSubtitle)
         } else if newMode == .freeListen {
             threePassStage = 2
-            subMode = app.prefs.defaultSubtitleMode == .hidden ? .english : app.prefs.defaultSubtitleMode
-            ccOn = true; P.cc = true
+            let fallbackSub = app.prefs.defaultSubtitleMode == .hidden ? .english : app.prefs.defaultSubtitleMode
+            applyAutomaticSubMode(fallbackSub)
             lapLabel = sentences.isEmpty ? "原声区间精听 · 空格播放/暂停" : "自由精听 · 点句即播，空格暂停"
         } else {
             startStep()
         }
     }
 
-    func setSubMode(_ m: SubtitleDisplayMode) {
+    /// 供学习流程自动应用步骤/阶段默认字幕：若用户已在本页手动修改过字幕，则一律尊重用户设定不覆盖。
+    private func applyAutomaticSubMode(_ suggested: SubtitleDisplayMode) {
+        let resolved = ModePolicy.resolveAutomaticSubtitleMode(
+            suggested: suggested,
+            current: subMode,
+            userCustomized: userCustomizedSubMode
+        )
+        subMode = resolved
+        ccOn = (resolved != .hidden)
+        P.cc = ccOn
+    }
+
+    func setSubMode(_ m: SubtitleDisplayMode, userInitiated: Bool = true) {
+        if userInitiated {
+            userCustomizedSubMode = true
+        }
         subMode = m
         ccOn = (m != .hidden)
         P.cc = ccOn
@@ -1939,9 +2056,9 @@ extension PracticeSession {
         player.pause(); P.playing = false; P.paused = true
         urlPreview.stop()
         isSelectingLoopRange = true
-        // 100LS 盲听/盲跟/仅中文阶段进入选区间绝不泄露英文；英文字幕阶段才自动恢复英文显示
+        // 若用户未手动锁定字幕，英文字幕阶段进入选区间自动恢复英文显示
         if subMode == .hidden, mode != .ls100 || ls100Progress.lsStage.needsEnglishSubsAllowed {
-            setSubMode(.english)
+            applyAutomaticSubMode(.english)
         }
         flashCardNotice(P.s, icon: "text.badge.plus", text: "已进入区间选择：点两句的「区间选择」设为起止点", tone: "blue", duration: 5)
         loopSelFirst = nil; loopSelLast = nil; loopSelAnchor = nil // 不预置锚点，保证用户第一下点的就是首句
@@ -2059,10 +2176,14 @@ extension PracticeSession {
         }
         let a = max(0, s.startMs + subtitleDelayMs), b = max(a + 200, s.endMs + subtitleDelayMs)
         let na = nextSentenceStartMs(forIndex: P.s)
+        let pe = prevSentenceEndMs(forIndex: P.s)
         let wc = max(1, s.text.split(whereSeparator: { $0.isWhitespace }).count)
+        let lwStart = s.words.last.map { a + $0.t }
+        let lwEnd = s.words.last?.e.map { a + $0 }
+        let lwText = s.words.last?.w ?? ""
         Task { [weak self] in
             guard let self else { return }
-            if let clip = await SentenceClipBuilder.shared.build(source: local, approxA: a, approxB: b, nextA: na, wordCount: wc, lastWordStartAbsMs: s.words.last.map { a + $0.t }, lastWordText: s.words.last?.w ?? "") {
+            if let clip = await SentenceClipBuilder.shared.build(source: local, approxA: a, approxB: b, nextA: na, wordCount: wc, lastWordStartAbsMs: lwStart, lastWordText: lwText, lastWordEndAbsMs: lwEnd, prevEndAbsMs: pe) {
                 self.exportLocalAudioClip(startMs: clip.cutStartMs, endMs: clip.cutEndMs, defaultName: name)
             } else {
                 let tight = IntervalModel.tightSentenceRange(for: s, delayMs: self.subtitleDelayMs, nextStartMs: na)
@@ -2116,6 +2237,8 @@ extension PracticeSession {
             let path = try ClipExtractor.writeWordExcerpt(samples: parsed.samples, sampleRate: parsed.sampleRate,
                                                           startMs: range.startMs, endMs: range.endMs,
                                                           paddingMs: 60, tag: w.text)
+            player.pause(); P.playing = false; P.paused = true
+            urlPreview.stop(); previewSentenceStartMs = nil
             preview.play(path: path)
         } catch {
             app.showToast("片段回放失败：\(error.localizedDescription)")
@@ -2126,16 +2249,16 @@ extension PracticeSession {
         let tips = shadowCompare?.tips ?? lastScore?.tips ?? []
         guard !tips.isEmpty else { app.showToast("暂无跟读建议，先录一遍跟读"); return }
         if tipSynth.isSpeaking { tipSynth.stopSpeaking() }
-        if let zh = NSSpeechSynthesizer.availableVoices.first(where: { $0.rawValue.contains("zh_CN") || $0.rawValue.contains("zh-CN") }) {
-            tipSynth.setVoice(zh)
-        }
+        tipSynth.language = "zh-CN"
         tipSynth.rate = 175
         tipSynth.startSpeaking(tips.joined(separator: "；"))
     }
 
     func playReferenceClip() {
         if let cmp = shadowCompare, !cmp.refWavPath.isEmpty, FileManager.default.fileExists(atPath: cmp.refWavPath) {
-            preview.play(path: cmp.refWavPath) // 精确截取的本地原声片段，零 seek 延迟
+            player.pause(); P.playing = false; P.paused = true
+            urlPreview.stop(); previewSentenceStartMs = nil
+            preview.toggle(path: cmp.refWavPath) // 精确截取的本地原声片段，零 seek 延迟
             return
         }
         if let s = curSentence { previewSentenceAudio(s) }
@@ -2252,11 +2375,8 @@ extension PracticeSession {
 
     func playFromTranscript(_ idx: Int) {
         guard (0..<sentences.count).contains(idx) else { return }
-        if mode == .freeListen {
-            epoch += 1; scheduleTask?.cancel()
-            P.s = idx; P.repeatCount = 0
-            saveProgressSnapshot()
-            if streamReady { playFreeCurrent() } else { retryStream() }
+        if mode == .freeListen || mode == .ls100 {
+            tapQueuePlay(idx)
         } else {
             jumpToSentence(idx)
         }
@@ -2296,15 +2416,19 @@ extension PracticeSession {
         isSelectingLoopRange = false; loopSelAnchor = nil; loopSelFirst = nil; loopSelLast = nil
         preparingWatchTask?.cancel(); preparingWatchTask = nil; preparingSentenceIdx = nil
         abLoopOn = false; abA = nil; abB = nil; abExplicitFirst = nil; abExplicitLast = nil
-        loopCurrentSentence = false
         player.stopRepeat()
         player.stop()
         P.playing = false; P.paused = false; P.recording = false
         ls100Progress.stage = min(LS100Stage.blindHundred.rawValue, max(0, stageRaw))
         ls100Progress.sentenceIndex = P.s
+        loopCurrentSentence = ModePolicy.resolveAutomaticSingleLoop(
+            currentLoop: loopCurrentSentence,
+            userCustomized: userCustomizedLoopSingle,
+            stageAllowsLoop: ModePolicy.ls100AllowsLoopTools(ls100Progress.lsStage)
+        )
         lsPhase = .idle
         lsSpeakRemaining = 0
-        setSubMode(ls100Progress.lsStage.defaultSubtitleMode)
+        applyAutomaticSubMode(ls100Progress.lsStage.defaultSubtitleMode)
         persistLS100()
 
         switch ls100Progress.lsStage {
@@ -2353,9 +2477,9 @@ extension PracticeSession {
         let myStage = ls100Progress.lsStage
         player.stopRepeat()
         if myStage != .zhSubtitle || subMode == .hidden {
-            setSubMode(myStage.defaultSubtitleMode)
+            applyAutomaticSubMode(myStage.defaultSubtitleMode)
         } else {
-            setSubMode(.chinese)
+            applyAutomaticSubMode(.chinese)
         }
         P.playing = true; P.paused = false; P.recording = false
         lsPhase = .listen
@@ -2364,7 +2488,12 @@ extension PracticeSession {
         case .blindPass: lapLabel = "第1遍无字幕盲听播放中 · 不看文字，用画面与声音抓大意"
         case .zhSubtitle: lapLabel = "第2遍中文字幕核对播放中 · 英文已隐藏"
         case .blindHundred:
-            lapLabel = "第5步关字幕盲跟中 · 第 \(ls100Progress.blindPassCount + 1)/\(ls100Progress.targetPasses) 遍，大声跟读"
+            // 第 5 步：每次新起播即记 1 遍（暂停/继续不重复计数），立即在进度与文案上标记已练遍数
+            if !ls100Progress.isBlindTargetMet {
+                ls100Progress.creditBlindRound()
+                persistLS100()
+            }
+            lapLabel = "第5步关字幕盲跟中 · 第 \(ls100Progress.blindPassCount)/\(ls100Progress.targetPasses) 遍，大声跟读"
         default: lapLabel = ls100Progress.lsStage.title
         }
         player.prepareAndPlay(url: url, startMs: max(0, section.startMs), endMs: max(section.startMs + 1000, section.endMs), speed: speed) { [weak self] in
@@ -2379,7 +2508,6 @@ extension PracticeSession {
                 self.lsPhase = .done
                 self.lapLabel = "第2遍中文字幕核对完成 · 点「下一阶段 ›」切英文字幕精学"
             case .blindHundred:
-                self.ls100Progress.creditBlindRound()
                 self.persistLS100()
                 if self.ls100Progress.isBlindTargetMet {
                     self.lsPhase = .done
@@ -2394,7 +2522,7 @@ extension PracticeSession {
                     }
                 } else {
                     self.lsPhase = .idle
-                    self.lapLabel = "完成 1 遍盲跟 · 累计盲跟 \(self.ls100Progress.blindPassCount)/\(self.ls100Progress.targetPasses) 遍（总进度约 \(self.ls100Progress.overallHundredCount)/100）"
+                    self.lapLabel = "完成第 \(self.ls100Progress.blindPassCount) 遍盲跟 · 已练 \(self.ls100Progress.blindPassCount)/\(self.ls100Progress.targetPasses) 遍（总进度约 \(self.ls100Progress.overallHundredCount)/100）"
                     if self.autoRepeatBlind {
                         self.schedule(afterMs: 1200) { [weak self] in
                             guard let self, self.mode == .ls100, self.ls100Progress.lsStage == .blindHundred, !self.player.isPlaying else { return }
@@ -2447,7 +2575,7 @@ extension PracticeSession {
             let total = LS100SectionProgress.speakWindowSeconds(sentenceDurMs: curSentence?.durMs ?? 3000, speed: speed)
             lsSpeakTotal = total
             lsSpeakRemaining = total
-            setSubMode(ls100Progress.showSubtitleOnSpeak ? .english : .hidden)
+            applyAutomaticSubMode(ls100Progress.showSubtitleOnSpeak ? .english : .hidden)
             lapLabel = "轮到你开口跟读（剩余 \(String(format: "%.1f", lsSpeakRemaining))s）· 空格提前完成本遍"
             let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] t in
                 Task { @MainActor [weak self] in
@@ -2467,7 +2595,7 @@ extension PracticeSession {
             RunLoop.main.add(timer, forMode: .common)
         } else {
             lsPhase = .idle
-            setSubMode(.english)
+            applyAutomaticSubMode(.english)
             lapLabel = "听原声完毕 · 大声跟读一遍后按空格计遍（或点录音直接开口评分）"
         }
     }
@@ -2480,7 +2608,7 @@ extension PracticeSession {
         switch outcome {
         case .continueLoop:
             lsPhase = .idle
-            setSubMode(.english)
+            applyAutomaticSubMode(.english)
             let done = ls100Progress.drillPasses(si: P.s)
             lapLabel = "已完成第 \(done)/\(ls100Progress.segmentTarget) 遍跟读，下一遍马上开始…"
             schedule(afterMs: 320) { [weak self] in
@@ -2489,7 +2617,7 @@ extension PracticeSession {
             }
         case .reachedTarget:
             lsPhase = .done
-            setSubMode(.english)
+            applyAutomaticSubMode(.english)
             lapLabel = "本句已循环练满 \(ls100Progress.segmentTarget) 遍！按 → 下一句继续，或进入下一阶段"
             app.showToast("本句片段听说已达 \(ls100Progress.segmentTarget) 遍目标！")
         }
@@ -2507,12 +2635,19 @@ extension PracticeSession {
                 return
             }
             if player.isPlaying { pausePlayback() }
-            else if P.paused, !player.isSeeking, !player.isPreparing {
+            else if P.paused, !player.isSeeking, !player.isPreparing, currentExactClip == nil {
                 if holdPlaybackForOriginalVideo({ [weak self] in self?.playLS100Range() }) { return }
-                P.paused = false; P.playing = true; lsPhase = .listen
-                player.resume()
-                startRangeFollow()
-                lapLabel = "继续播放 · \(ls100Progress.lsStage.title)"
+                if player.resume() {
+                    P.paused = false; P.playing = true; lsPhase = .listen
+                    startRangeFollow()
+                    if ls100Progress.lsStage == .blindHundred {
+                        lapLabel = "第5步关字幕盲跟中 · 第 \(ls100Progress.blindPassCount)/\(ls100Progress.targetPasses) 遍（从暂停处继续）"
+                    } else {
+                        lapLabel = "继续播放 · \(ls100Progress.lsStage.title)"
+                    }
+                } else {
+                    playLS100Range()
+                }
             } else { playLS100Range() }
         case .enSubtitle:
             toggleFreePlay()
@@ -2533,8 +2668,8 @@ extension PracticeSession {
         ls100Progress.sentenceIndex = P.s
         lsPhase = .idle
         persistLS100()
-        // 各阶段字幕统一走 ModePolicy：第1/5遍收回隐藏（C 临时核对仅限本句）、第2遍中文、第3/4步保留英文或词下释义
-        setSubMode(ModePolicy.ls100Subtitle(afterStageOrSentenceChangeIn: ls100Progress.lsStage, current: subMode))
+        // 未手动修改过字幕时按阶段默认切换；若用户已在本页手动调整字幕，则保持用户设定不变
+        applyAutomaticSubMode(ModePolicy.ls100Subtitle(afterStageOrSentenceChangeIn: ls100Progress.lsStage, current: subMode))
         switch ls100Progress.lsStage {
         case .segmentDrill:
             if wasActive { playLS100ListenPass() }
@@ -2543,11 +2678,11 @@ extension PracticeSession {
             if wasActive { playFreeCurrent() } else { lapLabel = "英文字幕精学 · 第 \(P.s + 1) 句，空格播放 · 点「AI 深解」拆解" }
         case .zhSubtitle:
             cancelZhWait()
-            if streamReady && !shouldHoldZhPlayback { playFreeCurrent(); setSubMode(.chinese) }
+            if streamReady && !shouldHoldZhPlayback { playFreeCurrent(); applyAutomaticSubMode(.chinese) }
             else if streamReady { beginZhWaitForCurrentSection() }
             else { lapLabel = "中文字幕核对 · 第 \(P.s + 1) 句" }
         case .blindPass, .blindHundred:
-            if subMode != .hidden { setSubMode(.hidden) }
+            applyAutomaticSubMode(.hidden)
         }
     }
 
@@ -2604,7 +2739,7 @@ extension PracticeSession {
             let done = ls100Progress.drillPasses(si: P.s)
             if done >= ls100Progress.segmentTarget {
                 lsPhase = .done
-                setSubMode(.english)
+                applyAutomaticSubMode(.english)
             } else {
                 lsPhase = .idle
             }
@@ -2758,7 +2893,7 @@ extension PracticeSession {
         lsPhase = .idle
         stopRangeFollow()
         stopAuxiliaryPlayback()
-        setSubMode(.chinese)
+        applyAutomaticSubMode(.chinese)
         zhWaitError = ""
         zhWaitToken += 1
         waitingForZhSubtitles = true
@@ -3008,15 +3143,8 @@ extension PracticeSession {
         saveProgressSnapshot()
         persistLS100()
 
-        // 字幕严格服从当前 100LS 阶段：盲听/盲跟不露字、中文字幕步不露英文
-        switch ls100Progress.lsStage {
-        case .blindPass, .blindHundred:
-            if subMode != .hidden { setSubMode(.hidden) }
-        case .zhSubtitle:
-            if subMode != .chinese { setSubMode(.chinese) }
-        case .enSubtitle, .segmentDrill:
-            if subMode == .hidden || subMode == .chinese { setSubMode(.english) }
-        }
+        // 未手动修改过字幕时按当前 100LS 阶段应用默认字幕；若用户已打开/切换字幕，点击右侧播放绝不重置
+        applyAutomaticSubMode(ModePolicy.ls100Subtitle(afterStageOrSentenceChangeIn: ls100Progress.lsStage, current: subMode))
 
         guard streamReady, effectiveAudioURL() != nil else {
             flashCardNotice(idx, icon: "arrow.triangle.2.circlepath", text: "音频未就绪，正在重新拉流，请稍候再点播放…", tone: "amber", duration: 6)
@@ -3186,11 +3314,7 @@ extension PracticeSession {
             P.s = idx; P.repeatCount = 0
             if mode == .ls100 {
                 ls100Progress.sentenceIndex = idx
-                switch ls100Progress.lsStage {
-                case .blindPass, .blindHundred: if subMode != .hidden { setSubMode(.hidden) }
-                case .zhSubtitle: if subMode != .chinese { setSubMode(.chinese) }
-                case .enSubtitle, .segmentDrill: if subMode == .hidden || subMode == .chinese { setSubMode(.english) }
-                }
+                applyAutomaticSubMode(ModePolicy.ls100Subtitle(afterStageOrSentenceChangeIn: ls100Progress.lsStage, current: subMode))
                 persistLS100()
             }
             saveProgressSnapshot()
@@ -3349,14 +3473,23 @@ extension PracticeSession {
                 }
             }
         case .sevenStep:
-            ccOn = Steps.CC[P.step]; P.cc = ccOn
-            subMode = ccOn ? .english : .hidden
+            applyAutomaticSubMode(Steps.CC[P.step] ? (subMode == .gloss ? .gloss : .english) : .hidden)
             if P.step == 3 || P.step == 5 { initHardChecked() }
             lapLabel = "\(stepLabel) · 已就绪，按空格或主按钮开始"
         case .freeListen:
-            if subMode == .hidden && !sentences.isEmpty { setSubMode(app.prefs.defaultSubtitleMode == .hidden ? .english : app.prefs.defaultSubtitleMode) }
+            if subMode == .hidden && !sentences.isEmpty {
+                applyAutomaticSubMode(app.prefs.defaultSubtitleMode == .hidden ? .english : app.prefs.defaultSubtitleMode)
+            }
             lapLabel = sentences.isEmpty ? "区间泛听就绪 · 空格播放整段区间" : "自由精听就绪 · 空格播放本句，←/→ 切句"
         }
+    }
+
+    /// 手动设置单句循环（右侧卡片右键菜单与顶部循环菜单共用，标记为用户自定义以保持粘性）。
+    func setSingleLoop(_ on: Bool) {
+        userCustomizedLoopSingle = true
+        loopCurrentSentence = on
+        if !on { player.stopRepeat() }
+        reconcileShadowPoseAfterManualChange()
     }
 
     /// 循环菜单「单句循环」统一入口：带 100LS 整节阶段保护与明确开关反馈。
@@ -3365,6 +3498,7 @@ extension PracticeSession {
             app.showToast("当前 100LS 阶段为整节听读，单句循环请在第3步英文字幕或第4步片段循环开启")
             return
         }
+        userCustomizedLoopSingle = true
         loopCurrentSentence.toggle()
         player.stopRepeat()
         if loopCurrentSentence {

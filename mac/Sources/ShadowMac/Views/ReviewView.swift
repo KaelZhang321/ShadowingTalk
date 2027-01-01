@@ -395,6 +395,26 @@ struct ReviewView: View {
         }
         guard c.hasSourceAudio else { app.showToast("该卡片暂未绑定出处音频区间"); return }
         let base: String = c.vid.hasPrefix("imp_") && !app.localEngine.baseURL.isEmpty ? app.localEngine.baseURL : app.baseURL
+        if LocalEngine.isNativeMode(base) {
+            playingCardId = c.id
+            Task {
+                do {
+                    let info = try await APIClient.shared.stream(base, c.vid)
+                    guard let url = app.audioProxyURL(info.resolvedURLPath) else { return }
+                    await MainActor.run {
+                        player.prepareAndPlay(url: url, startMs: c.startMs, endMs: c.endMs, speed: 1.0) {
+                            playingCardId = nil
+                        }
+                    }
+                } catch {
+                    await MainActor.run {
+                        playingCardId = nil
+                        app.showToast("试听失败：\(error.localizedDescription)")
+                    }
+                }
+            }
+            return
+        }
         guard let url = URL(string: APIClient.shared.normalizeBase(base) + "/api/audio/\(c.vid)") else { return }
         playingCardId = c.id
         player.prepareAndPlay(url: url, startMs: c.startMs, endMs: c.endMs, speed: 1.0) { }

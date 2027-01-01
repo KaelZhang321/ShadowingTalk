@@ -4,11 +4,18 @@ public struct SentenceBounds: Equatable, Sendable {
     public let startMs: Int
     public let endMs: Int
     public let isRefined: Bool
+    /// 句首与前句紧贴（gap < 40ms）时为 true，播放切片施加 12ms 防爆音淡入。
+    public let tightStart: Bool
+    /// 句尾与后句紧贴（gap < 40ms）时为 true，播放切片施加 12ms 防爆音淡出。
+    public let tightEnd: Bool
 
-    public init(startMs: Int, endMs: Int, isRefined: Bool) {
+    public init(startMs: Int, endMs: Int, isRefined: Bool,
+                tightStart: Bool = false, tightEnd: Bool = false) {
         self.startMs = startMs
         self.endMs = endMs
         self.isRefined = isRefined
+        self.tightStart = tightStart
+        self.tightEnd = tightEnd
     }
 
     public var durationMs: Int { max(0, endMs - startMs) }
@@ -23,16 +30,20 @@ public enum SentenceBoundaryRefiner {
     public static func refine(samples: [Float], sampleRate: Int,
                               windowStartMs: Int, approxStartMs: Int, approxEndMs: Int,
                               nextApproxStartMs: Int?, wordCount: Int,
-                              lastWordStartMs: Int? = nil, lastWordText: String = "") -> SentenceBounds {
+                              lastWordStartMs: Int? = nil, lastWordText: String = "",
+                              lastWordEndMs: Int? = nil, prevApproxEndMs: Int? = nil) -> SentenceBounds {
         let sr = max(8000, sampleRate)
         let windowEndMs = windowStartMs + Int(Double(samples.count) * 1000.0 / Double(sr))
         let safeA = max(windowStartMs, approxStartMs)
         let safeB = max(safeA + 120, min(windowEndMs, approxEndMs))
+        let tightStartFlag = prevApproxEndMs.map { max(0, safeA - $0) < 40 } ?? false
+        let tightEndFlag = nextApproxStartMs.map { max(0, $0 - (lastWordEndMs ?? safeB)) < 40 } ?? false
 
         // 无有效信号或窗口过短时的保守回退（绝无固定大尾巴）
         guard samples.count > sr / 4, windowEndMs - windowStartMs >= 600 else {
             let fb = fallbackBounds(windowStartMs: windowStartMs, windowEndMs: windowEndMs,
-                                    a: safeA, b: safeB, na: nextApproxStartMs)
+                                    a: safeA, b: safeB, na: nextApproxStartMs,
+                                    tightStart: tightStartFlag, tightEnd: tightEndFlag)
             return fb
         }
 
@@ -42,7 +53,8 @@ public enum SentenceBoundaryRefiner {
         let frameCount = max(0, Int((w1 - w0) / 10))
         guard frameCount >= 20 else {
             return fallbackBounds(windowStartMs: windowStartMs, windowEndMs: windowEndMs,
-                                  a: safeA, b: safeB, na: nextApproxStartMs)
+                                  a: safeA, b: safeB, na: nextApproxStartMs,
+                                  tightStart: tightStartFlag, tightEnd: tightEndFlag)
         }
 
         // 1. 计算 10ms 跳距的帧功率并做 3 点滑动平均（30ms 平滑）
@@ -74,7 +86,8 @@ public enum SentenceBoundaryRefiner {
         // 若整段能量几乎无起伏（纯静音/纯直流/纯稳定嗡鸣），直接走保守回退
         guard top - noise >= 5.0 else {
             return fallbackBounds(windowStartMs: windowStartMs, windowEndMs: windowEndMs,
-                                  a: safeA, b: safeB, na: nextApproxStartMs)
+                                  a: safeA, b: safeB, na: nextApproxStartMs,
+                                  tightStart: tightStartFlag, tightEnd: tightEndFlag)
         }
 
         // 2. 提取局部极小点（与 ±10ms 不增、比 ±20ms 更低），按显著度过滤并去重 30ms 内相邻点
@@ -104,15 +117,24 @@ public enum SentenceBoundaryRefiner {
         let na = nextApproxStartMs ?? 0
 
         // 3. 端点选择：终点上限严格在下一句起点之前（绝不使用 na+250 这类把下一句首词包进来的容差）
-        // 若有末词绝对起点（词级时间戳），用末词自然发声时长估算其真实结束时刻，作为候选波谷的硬上限：
-        // 避免短句在字幕 approxEnd 偏高时往后多搜一个波谷，把下一句首词整个包进来。
+        // 优先使用 ASR/对齐器提供的真实末词结束时间 `lastWordEndMs`；仅在缺失时才按字符数粗估末词自然发声时长。
         let cleanLast = lastWordText.lowercased().filter { $0.isLetter }
         let estLastDur = max(150, min(460, cleanLast.count * 62 + 70))
-        let lastEndEst = (lastWordStartMs ?? 0) + estLastDur
-        let hasLastWordHint = lastWordStartMs != nil && cleanLast.count > 0
+        let realLastEnd = lastWordEndMs.flatMap { $0 > safeA ? $0 : nil }
+        let lastEndEst = realLastEnd ?? ((lastWordStartMs ?? 0) + estLastDur)
+        let hasLastWordHint = (realLastEnd != nil) || (lastWordStartMs != nil && cleanLast.count > 0)
         let minEnd = max(safeA + 300, safeA + Int(Double(min(wc, 24)) * 115.0))
         let expEnd = min(safeB + 60, safeA + Int(Double(min(wc, 24)) * 165.0))
-        let hardMaxT = naValid ? max(safeA + 220, na - 60) : safeB + 360
+        // 若已知真实词尾与下句起点，硬上限额外收紧到 0.5 * gap（数学杜绝吞下句首词）
+        let gapNextCap: Int = {
+            guard naValid else { return safeB + 360 }
+            if let rEnd = realLastEnd, na >= rEnd {
+                let halfGap = (na - rEnd) / 2
+                return min(na - 20, rEnd + min(120, max(20, halfGap)))
+            }
+            return max(safeA + 220, na - 60)
+        }()
+        let hardMaxT = naValid ? max(safeA + 220, gapNextCap) : safeB + 360
         var maxT = min(safeB + 360, hardMaxT)
         if hasLastWordHint {
             maxT = min(maxT, max(safeA + 240, lastEndEst + 120))
@@ -140,7 +162,7 @@ public enum SentenceBoundaryRefiner {
             }
             cutB = best.t + 10
         } else {
-            cutB = min(safeB + 20, naValid ? na - 50 : safeB + 20)
+            cutB = min(safeB + 20, naValid ? min(na - 50, gapNextCap) : safeB + 20)
             cutB = max(cutB, min(safeA + 300, naValid ? na - 50 : safeA + 300))
             if hasLastWordHint {
                 cutB = min(cutB, max(safeA + 240, lastEndEst + 120))
@@ -150,7 +172,13 @@ public enum SentenceBoundaryRefiner {
         cutB = min(cutB, windowEndMs)
 
         // 4. 起点选择（在句首附近静音谷底起播，排除前一句尾音，同时保留句首辅音）
-        let candStart = minima.filter { $0.t >= safeA - 600 && $0.t <= safeA + 200 && $0.t <= cutB - 300 && $0.t >= windowStartMs }
+        let prevHardFloor: Int = {
+            guard let pe = prevApproxEndMs, pe < safeA else { return windowStartMs }
+            let halfGap = (safeA - pe) / 2
+            return max(windowStartMs, pe + halfGap)
+        }()
+        let startLo = max(prevHardFloor, safeA - 600)
+        let candStart = minima.filter { $0.t >= startLo && $0.t <= safeA + 200 && $0.t <= cutB - 300 && $0.t >= windowStartMs }
         var cutA: Int
         if !candStart.isEmpty {
             refined = true
@@ -165,8 +193,32 @@ public enum SentenceBoundaryRefiner {
             }
             cutA = best.t
         } else {
-            cutA = max(0, safeA - 15)
+            cutA = max(prevHardFloor, max(0, safeA - 15))
         }
+
+        // 5. 选定波谷后在 ±5 ms 内微吸附至最近波形过零点（Zero-Crossing），避免高电平硬切爆音
+        let zcMarginSamples = max(8, sr * 5 / 1000)
+        let endCapMs = naValid ? min(windowEndMs, na - 35) : windowEndMs
+        let rawIdxA = max(0, min(samples.count - 1, (cutA - windowStartMs) * sr / 1000))
+        let zcIdxA = AlignmentRefinement.snapSampleToZeroCrossing(
+            samples: samples,
+            centerIdx: rawIdxA,
+            minIdx: max(0, rawIdxA - zcMarginSamples),
+            maxIdx: min(samples.count - 1, rawIdxA + zcMarginSamples)
+        )
+        let snappedA = windowStartMs + Int((Double(zcIdxA) * 1000.0 / Double(sr)).rounded())
+        cutA = max(prevHardFloor, min(cutB - 200, max(windowStartMs, snappedA)))
+
+        let rawIdxB = max(0, min(samples.count - 1, (cutB - windowStartMs) * sr / 1000))
+        let zcIdxB = AlignmentRefinement.snapSampleToZeroCrossing(
+            samples: samples,
+            centerIdx: rawIdxB,
+            minIdx: max(0, rawIdxB - zcMarginSamples),
+            maxIdx: min(samples.count - 1, rawIdxB + zcMarginSamples)
+        )
+        let snappedB = windowStartMs + Int((Double(zcIdxB) * 1000.0 / Double(sr)).rounded())
+        cutB = max(cutA + 120, min(endCapMs, snappedB))
+
         cutA = max(windowStartMs, min(cutA, cutB - 240))
         if cutB - cutA < 240 {
             let roomCap = naValid ? min(windowEndMs, na - 30) : windowEndMs
@@ -175,20 +227,24 @@ public enum SentenceBoundaryRefiner {
         }
         guard cutB > cutA else {
             return fallbackBounds(windowStartMs: windowStartMs, windowEndMs: windowEndMs,
-                                  a: safeA, b: safeB, na: nextApproxStartMs)
+                                  a: safeA, b: safeB, na: nextApproxStartMs,
+                                  tightStart: tightStartFlag, tightEnd: tightEndFlag)
         }
-        return SentenceBounds(startMs: cutA, endMs: cutB, isRefined: refined)
+        return SentenceBounds(startMs: cutA, endMs: cutB, isRefined: refined,
+                              tightStart: tightStartFlag, tightEnd: tightEndFlag)
     }
 
     private static func fallbackBounds(windowStartMs: Int, windowEndMs: Int,
-                                       a: Int, b: Int, na: Int?) -> SentenceBounds {
+                                       a: Int, b: Int, na: Int?,
+                                       tightStart: Bool = false, tightEnd: Bool = false) -> SentenceBounds {
         let s0 = max(windowStartMs, a - 15)
         var e0 = b + 20
         if let n = na, n > a + 300 { e0 = min(e0, n - 40) }
         e0 = max(e0, min(s0 + 240, (na ?? windowEndMs) - 25))
         e0 = min(e0, windowEndMs)
         let s1 = min(s0, max(windowStartMs, e0 - 240))
-        return SentenceBounds(startMs: s1, endMs: e0, isRefined: false)
+        return SentenceBounds(startMs: s1, endMs: e0, isRefined: false,
+                              tightStart: tightStart, tightEnd: tightEnd)
     }
 
     private static func percentile(_ arr: [Double], _ p: Double) -> Double {
@@ -203,14 +259,27 @@ public enum SentenceBoundaryRefiner {
 
     /// 在精剪片段首尾加极短线性淡化（默认 4ms），消除切点电平跳变产生的爆音/咔哒声，不改变有效发声内容
     public static func applyMicroFade(samples: [Float], sampleRate: Int, fadeMs: Double = 4) -> [Float] {
+        applyAsymmetricMicroFade(samples: samples, sampleRate: sampleRate, fadeInMs: fadeMs, fadeOutMs: fadeMs)
+    }
+
+    /// 支持首尾非对称微淡化（连读紧贴边施加 10–12 ms 消除爆音，静音谷边施加 4 ms）。
+    public static func applyAsymmetricMicroFade(samples: [Float], sampleRate: Int,
+                                                fadeInMs: Double = 4, fadeOutMs: Double = 4) -> [Float] {
         guard !samples.isEmpty else { return samples }
-        let nFade = max(1, min(samples.count / 2, Int(Double(sampleRate) * fadeMs / 1000.0)))
+        let maxHalf = max(1, samples.count / 2)
+        let nIn = fadeInMs > 0 ? max(1, min(maxHalf, Int(Double(sampleRate) * fadeInMs / 1000.0))) : 0
+        let nOut = fadeOutMs > 0 ? max(1, min(maxHalf, Int(Double(sampleRate) * fadeOutMs / 1000.0))) : 0
         var out = samples
-        for i in 0..<nFade {
-            let gIn = Float(i) / Float(nFade)
-            out[i] *= gIn
-            let tailIdx = samples.count - 1 - i
-            out[tailIdx] *= gIn
+        if nIn > 0 {
+            for i in 0..<nIn {
+                out[i] *= Float(i) / Float(nIn)
+            }
+        }
+        if nOut > 0 {
+            for i in 0..<nOut {
+                let tailIdx = samples.count - 1 - i
+                out[tailIdx] *= Float(i) / Float(nOut)
+            }
         }
         return out
     }

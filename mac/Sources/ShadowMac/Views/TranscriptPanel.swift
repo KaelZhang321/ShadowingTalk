@@ -9,6 +9,7 @@ struct FullTranscriptPanel: View {
     @ObservedObject private var player: SegmentPlayer
 
     @State private var showGloss: Bool = true
+    @State private var textSelectMode = false
     @State private var filter = ""
     @State private var scrollNonce = 0
 
@@ -42,6 +43,15 @@ struct FullTranscriptPanel: View {
                     }
                     .buttonStyle(.plain)
                     .help("开启后依次点击两个词，选中其间的连续多词短语（也可按住 Shift 点击首尾词）")
+                    Button { textSelectMode.toggle() } label: {
+                        Label(textSelectMode ? "退出划选" : "划选", systemImage: "text.cursor")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(textSelectMode ? Color.white : Theme.brandGreenDark)
+                            .padding(.horizontal, 8).padding(.vertical, 4)
+                            .background(Capsule().fill(textSelectMode ? Theme.brandGreen : Theme.greenTint.opacity(0.85)))
+                    }
+                    .buttonStyle(.plain)
+                    .help("开启后整句变为可拖拽选择的文本；选中后按 ⌥D 划词翻译/查词，或 ⌘C 复制")
                 } else {
                     Text(session.subMode == .chinese ? "仅显示中文字幕（第2遍核对）" : "当前阶段字幕已隐藏")
                         .font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textSecondary)
@@ -114,7 +124,7 @@ struct FullTranscriptPanel: View {
             }
 
             HStack {
-                Text("点词查单词 · 多词短语用「选短语」或 Shift+连点").font(.system(size: 10)).foregroundStyle(.tertiary)
+                Text("点词查单词 · 多词短语用「选短语」或 Shift+连点 · 划选模式可拖拽选字（⌥D）").font(.system(size: 10)).foregroundStyle(.tertiary)
                 Spacer()
                 Button("定位当前句") { scrollNonce += 1 }
                     .buttonStyle(.plain).font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.primaryBlueDark)
@@ -159,40 +169,27 @@ struct FullTranscriptPanel: View {
                 Text(s.zh.isEmpty ? "（中文字幕生成中…）" : s.zh)
                     .font(.system(size: wordFont)).foregroundStyle(Theme.heading)
                     .fixedSize(horizontal: false, vertical: true)
+            } else if textSelectMode {
+                Text(s.text)
+                    .font(.system(size: wordFont, weight: .medium))
+                    .foregroundStyle(Color(hex: 0x334155))
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             } else {
-            FlowLayout(spacing: 20, rowSpacing: 12) {
-                ForEach(Array(s.words.enumerated()), id: \.offset) { wi, w in
-                    let gloss = SubtitleCoach.shortGloss(deck: app.deck, token: w.w)
-                    let hot = wi == activeWord
-                    let selOn = session.phraseSelection.sentenceIndex == idx && session.phraseSelection.indices.contains(wi)
-                    Button {
-                        session.handleWordTap(w.w, wordIdx: wi, sentIdx: idx, sentence: s)
-                    } label: {
-                        VStack(spacing: 3) {
-                            Text(w.w)
-                                .font(.system(size: hot ? wordFont + 1 : wordFont, weight: hot ? .bold : .medium))
-                                .foregroundStyle(hot ? Theme.brandGreenDark : Color(hex: 0x334155))
-                            if showGloss {
-                                Text(gloss.isEmpty ? "·" : gloss)
-                                    .font(.system(size: max(9.5, wordFont * 0.55), weight: .medium))
-                                    .foregroundStyle(hot ? Theme.brandGreenDark : (gloss.isEmpty ? Color(hex: 0xCBD5E1) : Color(hex: 0x8B7355)))
-                            }
-                        }
-                        .padding(.horizontal, hot ? 6 : 1)
-                        .padding(.vertical, hot ? 4 : 1)
-                        .background(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(selOn ? Color(hex: 0x99F6E4).opacity(0.75) : (hot ? Color.white : Color.clear))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .strokeBorder(selOn ? Color(hex: 0x14B8A6) : (hot ? Theme.brandGreen : Color.clear), lineWidth: selOn ? 1.5 : 2)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .help("点击查看「\(w.w)」词卡")
+            LiaisonSubtitleView(
+                sentence: s,
+                deck: app.deck,
+                showGloss: showGloss,
+                showLiaison: false,
+                fontSize: wordFont,
+                activeWord: activeWord,
+                collectedForms: app.srsDeck.collectedSurfaceForms,
+                selectedIndices: session.phraseSelection.sentenceIndex == idx ? session.phraseSelection.indices : [],
+                onTapWord: { raw, wi in
+                    session.handleWordTap(raw, wordIdx: wi, sentIdx: idx, sentence: s)
                 }
-            }
+            )
             }
         }
         .padding(.horizontal, 12)

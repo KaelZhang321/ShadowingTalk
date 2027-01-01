@@ -23,6 +23,13 @@ struct WavyLineShape: Shape {
     }
 }
 
+private struct LiaisonWordFramesKey: PreferenceKey {
+    static var defaultValue: [Int: CGRect] = [:]
+    static func reduce(value: inout [Int: CGRect], nextValue: () -> [Int: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { $1 })
+    }
+}
+
 // MARK: - 逐词上下对照字幕（英文单词在上，中文短释义直接在正下方 + 连读颜色标注）
 
 struct LiaisonSubtitleView: View {
@@ -37,6 +44,10 @@ struct LiaisonSubtitleView: View {
     var selectedIndices: Set<Int> = []
     var onTapWord: ((String, Int) -> Void)? = nil
     var onTapPhrase: ((String) -> Void)? = nil
+
+    @State private var dragRange: ClosedRange<Int>? = nil
+    @State private var dragAnchor: Int? = nil
+    @State private var wordFrames: [Int: CGRect] = [:]
 
     private var tokens: [String] {
         sentence.words.isEmpty
@@ -56,8 +67,17 @@ struct LiaisonSubtitleView: View {
                 ForEach(Array(toks.enumerated()), id: \.offset) { idx, raw in
                     let st = idx < styles.count ? styles[idx] : nil
                     wordCell(raw: raw, idx: idx, st: st)
+                        .background(GeometryReader { geo in
+                            Color.clear.preference(key: LiaisonWordFramesKey.self,
+                                                   value: [idx: geo.frame(in: .named("liaisonText"))])
+                        })
                 }
             }
+            .highPriorityGesture(
+                DragGesture(minimumDistance: 6, coordinateSpace: .named("liaisonText"))
+                    .onChanged { value in handleDragChanged(value.location, toks: toks) }
+                    .onEnded { value in handleDragEnded(value.location, toks: toks) }
+            )
             if showGloss {
                 let pairs = correspondenceItems(tokens: toks)
                 if !pairs.isEmpty {
@@ -81,7 +101,44 @@ struct LiaisonSubtitleView: View {
                 }
             }
         }
+        .coordinateSpace(name: "liaisonText")
+        .onPreferenceChange(LiaisonWordFramesKey.self) { frames in
+            if wordFrames != frames { wordFrames = frames }
+        }
         .frame(maxWidth: maxWidth, alignment: .leading)
+    }
+
+    private func wordIndex(at point: CGPoint, toks: [String]) -> Int? {
+        guard !toks.isEmpty, !wordFrames.isEmpty else { return nil }
+        if let hit = wordFrames.first(where: { $0.value.insetBy(dx: -3, dy: -3).contains(point) })?.key {
+            return hit
+        }
+        return wordFrames.min(by: { lhs, rhs in
+            let ldx = max(lhs.value.minX - point.x, 0, point.x - lhs.value.maxX)
+            let ldy = max(lhs.value.minY - point.y, 0, point.y - lhs.value.maxY)
+            let rdx = max(rhs.value.minX - point.x, 0, point.x - rhs.value.maxX)
+            let rdy = max(rhs.value.minY - point.y, 0, point.y - rhs.value.maxY)
+            return ldx * ldx + ldy * ldy < rdx * rdx + rdy * rdy
+        })?.key
+    }
+
+    private func handleDragChanged(_ location: CGPoint, toks: [String]) {
+        if dragAnchor == nil {
+            guard let hit = wordFrames.first(where: { $0.value.insetBy(dx: -5, dy: -5).contains(location) })?.key else { return }
+            dragAnchor = hit
+        }
+        guard let anchor = dragAnchor, let cur = wordIndex(at: location, toks: toks) else { return }
+        dragRange = min(anchor, cur)...max(anchor, cur)
+    }
+
+    private func handleDragEnded(_ location: CGPoint, toks: [String]) {
+        defer { dragAnchor = nil }
+        guard let range = dragRange,
+              range.lowerBound >= 0, range.upperBound < toks.count else { return }
+        let selected = toks[range].joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !selected.isEmpty else { return }
+        SelectionDragSuppression.suppress(1.0)
+        SelectionPanelCoordinator.shared.showSelectedText(selected, sourceLabel: "划词")
     }
 
     private func wordCell(raw: String, idx: Int, st: WordLiaisonStyle?) -> some View {
@@ -95,19 +152,25 @@ struct LiaisonSubtitleView: View {
         let cleanTok = SrsDeck.cleanSurfaceToken(raw)
         let isCollected = cleanTok.count >= 2 && collectedForms.contains(cleanTok)
         let isSelected = selectedIndices.contains(idx)
+        let isDragSelected = dragRange?.contains(idx) ?? false
 
         return Button {
+            dragRange = nil
             onTapWord?(raw, idx)
         } label: {
             VStack(alignment: .leading, spacing: 1) {
-                englishText(raw: raw, redTail: showLiaison ? (st?.unreleasedSuffixLen ?? 0) : 0, baseColor: wordColor)
+                englishText(raw: raw,
+                            redTail: showLiaison ? (st?.unreleasedSuffixLen ?? 0) : 0,
+                            redLetterIndices: showLiaison ? (st?.unreleasedLetterIndices ?? []) : [],
+                            baseColor: wordColor)
                     .font(.system(size: fontSize, weight: isActive || greenWord ? .heavy : .bold))
                     .padding(.horizontal, isActive ? 3 : 1)
                     .padding(.vertical, 1)
                     .background(RoundedRectangle(cornerRadius: 4).fill(
-                        isSelected ? Color(hex: 0x99F6E4).opacity(0.85)
-                            : (isActive ? Color(hex: 0xFEF08A).opacity(0.85)
-                                : (isCollected ? Color(hex: 0xFDE68A).opacity(0.62) : Color.clear))))
+                        isDragSelected ? Color(hex: 0x3B82F6).opacity(0.32)
+                            : (isSelected ? Color(hex: 0x99F6E4).opacity(0.85)
+                                : (isActive ? Color(hex: 0xFEF08A).opacity(0.85)
+                                    : (isCollected ? Color(hex: 0xFDE68A).opacity(0.62) : Color.clear)))))
 
                 // 连线层（紧贴英文下方；绿浪线向两侧延伸衔接相邻词，形成连续浪线）
                 ZStack(alignment: .leading) {
@@ -137,8 +200,8 @@ struct LiaisonSubtitleView: View {
             }
             .padding(.horizontal, 1.5)
             .padding(.vertical, 1)
-            .background(RoundedRectangle(cornerRadius: 5).fill(isSelected ? Color(hex: 0x2DD4BF).opacity(0.22) : (isActive ? Theme.greenTint.opacity(0.55) : Color.clear)))
-            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(isSelected ? Color(hex: 0x14B8A6) : Color.clear, lineWidth: 1))
+            .background(RoundedRectangle(cornerRadius: 5).fill(isDragSelected ? Color(hex: 0x3B82F6).opacity(0.14) : (isSelected ? Color(hex: 0x2DD4BF).opacity(0.22) : (isActive ? Theme.greenTint.opacity(0.55) : Color.clear))))
+            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(isDragSelected ? Color(hex: 0x2563EB) : (isSelected ? Color(hex: 0x14B8A6) : Color.clear), lineWidth: 1))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -170,9 +233,23 @@ struct LiaisonSubtitleView: View {
     }
 
     /// 词尾不完全爆破：把最后一个（或连续最后几个）字母标红，保留尾部标点原色
-    private func englishText(raw: String, redTail: Int, baseColor: Color) -> Text {
-        guard redTail > 0 else { return Text(raw).foregroundColor(baseColor) }
+    private func englishText(raw: String, redTail: Int, redLetterIndices: [Int], baseColor: Color) -> Text {
         let chars = Array(raw)
+        guard !chars.isEmpty else { return Text(raw).foregroundColor(baseColor) }
+        let red = Color(hex: 0xE5484D)
+        // 优先按音素判定出的字母序号标红（跳过哑音 e、只标真正不完全爆破的辅音字母）
+        if !redLetterIndices.isEmpty {
+            let redSet = Set(redLetterIndices)
+            var letterOrdinal = -1
+            var output = Text("")
+            for ch in chars {
+                if ch.isLetter { letterOrdinal += 1 }
+                let piece = Text(String(ch))
+                output = output + (redSet.contains(letterOrdinal) ? piece.foregroundColor(red) : piece.foregroundColor(baseColor))
+            }
+            return output
+        }
+        guard redTail > 0 else { return Text(raw).foregroundColor(baseColor) }
         var letterPositions: [Int] = []
         for (i, ch) in chars.enumerated() where ch.isLetter {
             letterPositions.append(i)
@@ -180,13 +257,8 @@ struct LiaisonSubtitleView: View {
         guard !letterPositions.isEmpty else { return Text(raw).foregroundColor(baseColor) }
         let take = min(redTail, max(1, letterPositions.count - 1))
         let startPos = letterPositions[letterPositions.count - take]
-        let endPos = letterPositions.last! + 1
-        let head = String(chars[0..<startPos])
-        let redPart = String(chars[startPos..<endPos])
-        let tail = String(chars[endPos...])
-        return Text(head).foregroundColor(baseColor)
-            + Text(redPart).foregroundColor(Color(hex: 0xE5484D))
-            + Text(tail).foregroundColor(baseColor)
+        return Text(String(chars[0..<startPos])).foregroundColor(baseColor)
+            + Text(String(chars[startPos...])).foregroundColor(red)
     }
 }
 

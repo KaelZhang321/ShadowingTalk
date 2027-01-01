@@ -12,6 +12,7 @@ struct PracticeView: View {
     @ObservedObject private var urlPreview: SegmentPlayer
     @ObservedObject private var previewPlayer: AudioPreviewPlayer
     @StateObject private var videoSync: VideoSyncController
+    @StateObject private var fullscreenPlayer = FullscreenVideoWindowController()
 
     @State private var mosaicOn = AppSettings.bool("shadow.mosaicOn", default: true)
     @State private var mosaicHeight = AppSettings.double("shadow.mosaicHeightPct", default: 0.15)
@@ -44,6 +45,52 @@ struct PracticeView: View {
     }
 
     var body: some View {
+        mainLayout
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.clear)
+            .onDisappear {
+                fullscreenPlayer.close()
+                session.preview.stop()
+            }
+            .onChange(of: mosaicOn) { _, v in AppSettings.set(v, forKey: "shadow.mosaicOn") }
+            .onChange(of: mosaicHeight) { _, v in AppSettings.set(v, forKey: "shadow.mosaicHeightPct") }
+            .onChange(of: liaisonMarksOn) { _, v in AppSettings.set(v, forKey: "shadow.liaisonMarksOn") }
+            .onChange(of: segmentDrillGlossOn) { _, v in AppSettings.set(v, forKey: "shadow.segmentDrillGlossOn") }
+            .onReceive(recorder.$level) { lv in
+                if session.recorder.isRecording {
+                    levels.append(lv)
+                    if levels.count > 40 { levels.removeFirst() }
+                }
+            }
+            .onChange(of: player.loadError) { _, err in
+                if !err.isEmpty { session.notifyPlayerLoadError(err) }
+            }
+            .onChange(of: recorder.isRecording) { _, rec in
+                // MicRecorder 到达 30s 上限自动停止时，也走正常结束出分流程，避免卡片卡在录音态
+                if !rec, session.P.recording { session.finishRecordingAndScore() }
+            }
+            .sheet(item: wordCardSheetBinding) { ctx in
+                WordCardSheet(ctx: ctx, session: session)
+            }
+            .sheet(isPresented: $session.showLoopSheet) { LoopSheet(session: session) }
+            .sheet(isPresented: $session.aiSheetOpen) { AISentenceSheet(session: session) }
+            .sheet(isPresented: $session.summaryOpen) { SummarySheet(session: session) }
+            .sheet(isPresented: $showAllSections) { AllSectionsSheet(session: session) }
+            .sheet(isPresented: $showCourseMap) {
+                CourseMapView(course: session.course, practiceSession: session)
+                    .environmentObject(app)
+            }
+            .onChange(of: session.P.s) { _, _ in session.revealedStartMs = nil }
+    }
+
+    private var wordCardSheetBinding: Binding<WordCardContext?> {
+        Binding(
+            get: { fullscreenPlayer.isPresented ? nil : session.selectedWord },
+            set: { session.selectedWord = $0 }
+        )
+    }
+
+    private var mainLayout: some View {
         GeometryReader { geo in
             let availW = geo.size.width - 28 * 2 - 22
             let leftW = max(480, availW * (2.0 / 3.0))
@@ -62,34 +109,6 @@ struct PracticeView: View {
                 .padding(.bottom, 20)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.clear)
-        .onDisappear { session.preview.stop() }
-        .onReceive(recorder.$level) { lv in
-            if session.recorder.isRecording {
-                levels.append(lv)
-                if levels.count > 40 { levels.removeFirst() }
-            }
-        }
-        .onChange(of: player.loadError) { err in
-            if !err.isEmpty { session.notifyPlayerLoadError(err) }
-        }
-        .onChange(of: recorder.isRecording) { rec in
-            // MicRecorder 到达 30s 上限自动停止时，也走正常结束出分流程，避免卡片卡在录音态
-            if !rec, session.P.recording { session.finishRecordingAndScore() }
-        }
-        .sheet(item: $session.selectedWord) { ctx in
-            WordCardSheet(ctx: ctx, session: session)
-        }
-        .sheet(isPresented: $session.showLoopSheet) { LoopSheet(session: session) }
-        .sheet(isPresented: $session.aiSheetOpen) { AISentenceSheet(session: session) }
-        .sheet(isPresented: $session.summaryOpen) { SummarySheet(session: session) }
-        .sheet(isPresented: $showAllSections) { AllSectionsSheet(session: session) }
-        .sheet(isPresented: $showCourseMap) {
-            CourseMapView(course: session.course, practiceSession: session)
-                .environmentObject(app)
-        }
-        .onChange(of: session.P.s) { _ in session.revealedStartMs = nil }
     }
 
     // MARK: - PlayerTopBar（参考 player_top_bar.dart）
@@ -252,14 +271,41 @@ struct PracticeView: View {
 
     // MARK: - 左列：深色舞台 + 课程目录横条
 
-    // 新版三层练习布局：上方原视频（含可调高度马赛克遮罩）→ 中间小方块字幕卡 → 最下方全部操作区
+    // 新版两层沉浸式练习布局：上方超大原视频（含可调高度马赛克遮罩、内部字幕全部功能区、马赛克开关与全屏）→ 下方操作区与课程目录
     private var leftColumn: some View {
         VStack(spacing: 10) {
-            VideoStageView(session: session, controller: videoSync, mosaicOn: $mosaicOn, mosaicHeight: $mosaicHeight)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .layoutPriority(1)
-
-            compactSubtitleCard
+            VideoStageView(
+                session: session,
+                controller: videoSync,
+                mosaicOn: $mosaicOn,
+                mosaicHeight: $mosaicHeight,
+                liaisonMarksOn: $liaisonMarksOn,
+                segmentDrillGlossOn: $segmentDrillGlossOn,
+                isFullscreen: false,
+                onToggleFullscreen: {
+                    fullscreenPlayer.toggle(
+                        session: session,
+                        controller: videoSync,
+                        app: app,
+                        mosaicOn: $mosaicOn,
+                        mosaicHeight: $mosaicHeight,
+                        liaisonMarksOn: $liaisonMarksOn,
+                        segmentDrillGlossOn: $segmentDrillGlossOn,
+                        onScoreBadgeTap: {
+                            session.rightTab = 0
+                            scoreExpanded = true
+                            locateNonce += 1
+                        }
+                    )
+                },
+                onScoreBadgeTap: {
+                    session.rightTab = 0
+                    scoreExpanded = true
+                    locateNonce += 1
+                }
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .layoutPriority(1)
 
             bottomControlArea
 
@@ -281,233 +327,6 @@ struct PracticeView: View {
                 app.showToast("导出失败：\(error.localizedDescription)")
             }
         }
-    }
-
-    private var compactSubtitleCard: some View {
-        let s = session.displaySentence
-        let poseRevealed = (s != nil) && session.revealedStartMs != nil && session.revealedStartMs == s?.startMs
-        let showText = session.subMode != .hidden || poseRevealed
-        let absElapsed = player.currentAbsMs - Double(session.subtitleDelayMs) - Double(s?.startMs ?? 0)
-        let activeWord = (player.isPlaying && showText) ? (s?.wordIndexAt(elapsedMs: absElapsed) ?? -1) : -1
-
-        return VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 8) {
-                Text(sentencesLabel)
-                    .font(.system(size: 10.5, weight: .heavy, design: .rounded))
-                    .foregroundStyle(Theme.brandGreenDark)
-                    .padding(.horizontal, 8).padding(.vertical, 3)
-                    .background(Capsule().fill(Theme.greenTint))
-                Button { session.togglePhraseSelectionMode() } label: {
-                    Label(session.phraseSelection.modeEnabled ? "退出选短语" : "选短语", systemImage: "text.badge.plus")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(session.phraseSelection.modeEnabled ? Color.white : Theme.primaryBlueDark)
-                        .padding(.horizontal, 7).padding(.vertical, 3)
-                        .background(Capsule().fill(session.phraseSelection.modeEnabled ? Theme.primaryBlue : Color(hex: 0xEFF6FF)))
-                }
-                .buttonStyle(.plain)
-                .help("开启后点句首与句尾两个词框出连续多词短语；单点仍查单词（也可按住 Shift 连点）")
-                Text(session.lapLabel)
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(Theme.textSecondary)
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                if let soe = session.currentSOEResult {
-                    Button {
-                        session.rightTab = 0
-                        scoreExpanded = true
-                        locateNonce += 1
-                    } label: {
-                        Label("SOE \(soe.overallInt) 分 · \(soe.grade)", systemImage: "star.circle.fill")
-                            .font(.system(size: 10.5, weight: .heavy)).foregroundStyle(Theme.heading)
-                            .padding(.horizontal, 8).padding(.vertical, 3)
-                            .background(Capsule().fill(Theme.yellow))
-                    }.buttonStyle(.plain)
-                } else if let sc = session.lastScore {
-                    Button {
-                        session.rightTab = 0
-                        scoreExpanded = true
-                        locateNonce += 1
-                    } label: {
-                        Label(sc.valid ? "\(sc.total) 分" : sc.grade, systemImage: "star.circle.fill")
-                            .font(.system(size: 10.5, weight: .heavy)).foregroundStyle(Theme.heading)
-                            .padding(.horizontal, 8).padding(.vertical, 3)
-                            .background(Capsule().fill(Theme.yellow))
-                    }.buttonStyle(.plain)
-                }
-            }
-
-            HStack(alignment: .center, spacing: 10) {
-                if let s {
-                    if showText {
-                        if session.subMode == .chinese {
-                            if s.zh.isEmpty {
-                                zhSubtitleWaitingBlock
-                            } else {
-                                Text(s.zh)
-                                    .font(.system(size: min(22, max(15, session.fontSize * 0.72)), weight: .bold))
-                                    .foregroundStyle(Theme.heading)
-                                    .lineLimit(3)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        } else {
-                            let isDrill = session.mode == .ls100 && session.ls100Progress.lsStage == .segmentDrill
-                            let showWordGloss = session.subMode == .gloss || (session.subMode == .english && isDrill && segmentDrillGlossOn)
-                            let fontSize: CGFloat = showWordGloss
-                                ? min(18, max(14.5, (s.words.count > 18 ? 13.5 : session.fontSize * 0.62)))
-                                : min(19, max(14, (s.words.count > 22 ? 14 : session.fontSize * 0.64)))
-                            ScrollView(.vertical, showsIndicators: false) {
-                                LiaisonSubtitleView(
-                                    sentence: s,
-                                    deck: app.deck,
-                                    showGloss: showWordGloss,
-                                    showLiaison: liaisonMarksOn,
-                                    fontSize: fontSize,
-                                    activeWord: activeWord,
-                                    collectedForms: app.srsDeck.collectedSurfaceForms,
-                                    selectedIndices: session.phraseSelection.sentenceIndex == session.displaySentenceIndex ? session.phraseSelection.indices : [],
-                                    onTapWord: { raw, idx in
-                                        session.handleWordTap(raw, wordIdx: idx, sentIdx: session.displaySentenceIndex, sentence: s)
-                                    },
-                                    onTapPhrase: { phrase in
-                                        session.selectedWord = WordCardContext(raw: phrase, ctxS: s, ctxSi: session.displaySentenceIndex, ctxWi: 0)
-                                    }
-                                )
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .frame(maxHeight: showWordGloss ? 126 : 76)
-                        }
-                    } else if session.shadowPoseActive {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Label("跟读姿势进行中 · 盲听遮罩 + 单句循环 + 0.75x", systemImage: "headphones")
-                                .font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.greenTint)
-                            Text("手动改语速、字幕或循环任一设置会自动退出姿势并恢复其余项")
-                                .font(.system(size: 11)).foregroundStyle(Color(hex: 0x94A3B8))
-                            Button { session.revealCurrentTemporarily() } label: {
-                                Label("临时揭晓本句（切句后自动重遮）", systemImage: "eye.fill")
-                                    .font(.system(size: 11.5, weight: .bold)).foregroundStyle(Theme.stageBg)
-                                    .padding(.horizontal, 10).padding(.vertical, 5)
-                                    .background(Capsule().fill(Theme.greenTint))
-                            }.buttonStyle(.plain)
-                        }
-                    } else {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(session.mode == .ls100 && session.lsPhase == .speak ? "盲跟复述阶段 · 字幕暂隐（可在设置中开「跟读亮字幕」）" : "字幕已隐藏 · 专注听声音与节奏")
-                                .font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.textSecondary)
-                            Text("本句 \(s.words.count) 词 · \(String(format: "%.1f", Double(s.durMs) / 1000.0)) 秒 · 点右侧眼睛图标或按 C 临时查看")
-                                .font(.system(size: 11)).foregroundStyle(Color(hex: 0x94A3B8))
-                        }
-                    }
-                } else {
-                    Text("本小节为无逐句字幕区间泛听，下方操作区可循环播放整段区间。")
-                        .font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.textSecondary)
-                }
-                Spacer(minLength: 4)
-
-                VStack(spacing: 6) {
-                    Button { session.toggleCc() } label: {
-                        Image(systemName: session.subMode == .hidden ? "eye.slash.fill" : "eye.fill")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(session.subMode == .hidden ? Theme.textSecondary : Theme.brandGreenDark)
-                            .frame(width: 32, height: 30)
-                            .background(RoundedRectangle(cornerRadius: 9).fill(session.subMode == .hidden ? Theme.softGray : Theme.greenTint))
-                    }.buttonStyle(.plain).help("显示 / 隐藏字幕 (C)")
-                    Button { session.startShadowRecording(playOriginalFirst: true) } label: {
-                        Image(systemName: session.P.recording ? "stop.circle.fill" : "mic.fill")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(Color.white)
-                            .frame(width: 32, height: 30)
-                            .background(RoundedRectangle(cornerRadius: 9).fill(session.P.recording ? Theme.red : Theme.brandGreen))
-                    }.buttonStyle(.plain).help("听原声后跟读录音评分 (S)")
-                }
-            }
-
-            // 底部：连读颜色图例 + 快捷开关（替代旧的「词义参考：……」灰字行）
-            if showText, session.subMode != .chinese, session.subMode != .hidden {
-                HStack(spacing: 8) {
-                    LiaisonLegendBar(compact: true, showGloss: session.subMode == .gloss || (session.mode == .ls100 && session.ls100Progress.lsStage == .segmentDrill && segmentDrillGlossOn))
-                    Spacer(minLength: 4)
-                    if session.mode == .ls100 && session.ls100Progress.lsStage == .segmentDrill {
-                        Button { segmentDrillGlossOn.toggle() } label: {
-                            Text(segmentDrillGlossOn ? "词下中文：开" : "词下中文：关")
-                                .font(.system(size: 9.5, weight: .bold))
-                                .foregroundStyle(segmentDrillGlossOn ? Theme.brandGreenDark : Theme.textSecondary)
-                                .padding(.horizontal, 7).padding(.vertical, 3)
-                                .background(Capsule().fill(segmentDrillGlossOn ? Theme.greenTint : Theme.softGray))
-                        }
-                        .buttonStyle(.plain)
-                        .help("第4步片段循环：切换是否在英文单词正下方显示中文短释义")
-                    }
-                    Button { liaisonMarksOn.toggle() } label: {
-                        Text(liaisonMarksOn ? "连读标注：开" : "连读标注：关")
-                            .font(.system(size: 9.5, weight: .bold))
-                            .foregroundStyle(liaisonMarksOn ? Color(hex: 0x7C5CBF) : Theme.textSecondary)
-                            .padding(.horizontal, 7).padding(.vertical, 3)
-                            .background(Capsule().fill(liaisonMarksOn ? Color(hex: 0xF1EDFA) : Theme.softGray))
-                    }
-                    .buttonStyle(.plain)
-                    .help("显示 / 关闭绿浪线连读、紫线变音、红字母不完全爆破与绿词重读标注")
-                }
-            } else if session.subMode == .chinese, !session.zhProgressText.isEmpty {
-                Text(session.zhProgressText).font(.system(size: 10)).foregroundStyle(Theme.textSecondary).lineLimit(1)
-            }
-            if session.phraseSelection.count > 0, let cur = session.displaySentence {
-                PhraseSelectionBar(session: session, sentence: cur)
-            }
-        }
-        .onChange(of: session.displaySentenceIndex) { _ in
-            session.phraseSelection.clearSelection()
-        }
-        .padding(.horizontal, 14).padding(.vertical, 9)
-        .frame(minHeight: 132, idealHeight: 156, maxHeight: 228)
-        .frame(maxWidth: .infinity)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(
-            (session.waitingForZhSubtitles || session.shouldHoldZhPlayback) ? Theme.orangeAccent.opacity(0.55) : Color(hex: 0xE2E8F0),
-            lineWidth: (session.waitingForZhSubtitles || session.shouldHoldZhPlayback) ? 1.5 : 1))
-        .shadow(color: Color(hex: 0x0F172A).opacity(0.05), radius: 10, y: 4)
-    }
-
-    private var zhSubtitleWaitingBlock: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 7) {
-                if session.zhWaitError.isEmpty {
-                    ProgressView().controlSize(.small)
-                } else {
-                    Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 14)).foregroundStyle(Theme.orangeAccent)
-                }
-                Text(session.zhWaitError.isEmpty ? "中文字幕准备中 · 字幕未齐前视频暂不播放" : "中文字幕生成遇到问题")
-                    .font(.system(size: 14, weight: .heavy))
-                    .foregroundStyle(session.zhWaitError.isEmpty ? Theme.brandGreenDark : Color(hex: 0xB45309))
-                Text("\(session.sectionZhReadyCount)/\(session.section.sentences.count) 句")
-                    .font(.system(size: 11, weight: .heavy, design: .rounded))
-                    .padding(.horizontal, 7).padding(.vertical, 2)
-                    .background(Capsule().fill(Theme.greenTint))
-            }
-            Text(session.zhWaitError.isEmpty
-                 ? (session.zhProgressText.isEmpty ? "正在优先翻译当前小节中文字幕，就绪后自动开始第2遍播放。" : session.zhProgressText)
-                 : session.zhWaitError)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(Theme.textSecondary)
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 8) {
-                Button { session.startZhTranslationAndPolling(forceRetry: true) } label: {
-                    Label("重试翻译", systemImage: "arrow.clockwise").font(.system(size: 10.5, weight: .bold))
-                }
-                .buttonStyle(.plain).foregroundStyle(Theme.primaryBlueDark)
-                Button { session.playZhAnywayIgnoringSubtitles() } label: {
-                    Text("不等字幕，直接播放本节 ›").font(.system(size: 10.5, weight: .heavy)).foregroundStyle(Color.white)
-                        .padding(.horizontal, 10).padding(.vertical, 4)
-                        .background(Capsule().fill(Theme.brandGreen))
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var sentencesLabel: String {
-        session.sentences.isEmpty ? "区间泛听" : (session.rangeDisplayIdx != nil ? "跟播第 \(session.displaySentenceIndex + 1)/\(session.sentences.count) 句 · \(Fmt.fmtMs(session.displaySentence?.startMs ?? 0))" : "第 \(session.P.s + 1)/\(session.sentences.count) 句 · \(Fmt.fmtMs(session.curSentence?.startMs ?? 0))")
     }
 
     private var bottomControlArea: some View {
@@ -546,6 +365,12 @@ struct PracticeView: View {
 
             stageControlBar
         }
+    }
+
+    private var lsStageDoneForBanner: Bool {
+        session.lsPhase == .done
+            || (session.ls100Progress.lsStage == .segmentDrill
+                && session.ls100Progress.drillPasses(si: session.P.s) >= session.ls100Progress.segmentTarget)
     }
 
     private var ls100ControlPanel: some View {
@@ -592,7 +417,9 @@ struct PracticeView: View {
                     }
                     .menuStyle(.borderlessButton).fixedSize()
                 }
-                if session.ls100Progress.lsStage != .blindHundred, let next = LS100Stage(rawValue: session.ls100Progress.lsStage.rawValue + 1) {
+                if session.ls100Progress.lsStage != .blindHundred,
+                   let next = LS100Stage(rawValue: session.ls100Progress.lsStage.rawValue + 1),
+                   !lsStageDoneForBanner {
                     Button { session.advanceLS100ToNextStage() } label: {
                         HStack(spacing: 5) {
                             Image(systemName: "arrow.right.circle.fill").font(.system(size: 14, weight: .bold))
@@ -608,7 +435,7 @@ struct PracticeView: View {
             // 阶段完成 / 本句循环达标时的醒目横幅 CTA
             if session.ls100Progress.lsStage != .blindHundred,
                let next = LS100Stage(rawValue: session.ls100Progress.lsStage.rawValue + 1),
-               (session.lsPhase == .done || (session.ls100Progress.lsStage == .segmentDrill && session.ls100Progress.drillPasses(si: session.P.s) >= session.ls100Progress.segmentTarget)) {
+               lsStageDoneForBanner {
                 HStack(spacing: 10) {
                     Image(systemName: "checkmark.seal.fill").font(.system(size: 20, weight: .bold)).foregroundStyle(Theme.brandGreenDark)
                     VStack(alignment: .leading, spacing: 1) {
@@ -773,7 +600,7 @@ struct PracticeView: View {
 
                 Spacer(minLength: 4)
 
-                // 字幕胶囊：严格按当前学习路线与理论阶段提供字幕选项（互斥另一种模式的字幕规则）
+                // 字幕胶囊：支持自由切换英文/词下释义/中文/隐藏，手动修改后在本页保持锁定，不会因点播放或切句被重置
                 Button { popSub.toggle() } label: {
                     controlPillLabel(icon: session.subMode.icon,
                                      text: session.subMode == .chinese ? "中文" : (session.subMode == .gloss ? "词下" : (session.subMode == .hidden ? "字幕关" : "英文")),
@@ -781,32 +608,20 @@ struct PracticeView: View {
                 }
                 .buttonStyle(.plain)
                 .popover(isPresented: $popSub, arrowEdge: .top) {
-                    popMenuContent(width: 216) {
-                        if session.mode == .ls100 {
-                            switch session.ls100Progress.lsStage {
-                            case .blindPass:
-                                popItem("无字幕盲听（第1遍理论要求）", icon: "eye.slash", checked: session.subMode == .hidden) { session.setSubMode(.hidden); popSub = false }
-                                popItem("临时亮英文核对", icon: "text.alignleft", checked: session.subMode == .english) { session.setSubMode(.english); popSub = false }
-                            case .zhSubtitle:
-                                popItem("中文字幕（第2遍只开中文）", icon: "globe", checked: session.subMode == .chinese) { session.setSubMode(.chinese); popSub = false }
-                                popItem("隐藏字幕", icon: "eye.slash", checked: session.subMode == .hidden) { session.setSubMode(.hidden); popSub = false }
-                            case .enSubtitle:
-                                popItem("英文字幕（本阶段理论）", icon: "text.alignleft", checked: session.subMode == .english) { session.setSubMode(.english); popSub = false }
-                                popItem("逐词上下对照（词下中文）", icon: "character.book.closed", checked: session.subMode == .gloss) { session.setSubMode(.gloss); popSub = false }
-                                popItem("隐藏字幕", icon: "eye.slash", checked: session.subMode == .hidden) { session.setSubMode(.hidden); popSub = false }
-                            case .segmentDrill:
-                                popItem("词下中文对照（一词一中文）", icon: "character.book.closed.fill", checked: session.subMode == .english && segmentDrillGlossOn) { segmentDrillGlossOn = true; session.setSubMode(.english); popSub = false }
-                                popItem("纯英文字幕（不带词下中文）", icon: "text.alignleft", checked: session.subMode == .english && !segmentDrillGlossOn) { segmentDrillGlossOn = false; session.setSubMode(.english); popSub = false }
-                                popItem("词下释义（辅助精学）", icon: "book.pages", checked: session.subMode == .gloss) { session.setSubMode(.gloss); popSub = false }
-                                popItem("隐藏字幕", icon: "eye.slash", checked: session.subMode == .hidden) { session.setSubMode(.hidden); popSub = false }
-                            case .blindHundred:
-                                popItem("关字幕复诵（第5步理论要求）", icon: "eye.slash", checked: session.subMode == .hidden) { session.setSubMode(.hidden); popSub = false }
-                                popItem("核对一句（临时亮英文）", icon: "text.alignleft", checked: session.subMode == .english) { session.setSubMode(.english); popSub = false }
-                            }
+                    popMenuContent(width: 236) {
+                        if session.mode == .ls100 && session.ls100Progress.lsStage == .segmentDrill {
+                            popItem("词下中文对照（一词一中文）", icon: "character.book.closed.fill", checked: session.subMode == .english && segmentDrillGlossOn) { segmentDrillGlossOn = true; session.setSubMode(.english); popSub = false }
+                            popItem("纯英文字幕（不带词下中文）", icon: "text.alignleft", checked: session.subMode == .english && !segmentDrillGlossOn) { segmentDrillGlossOn = false; session.setSubMode(.english); popSub = false }
+                            popItem("词下释义 (G)", icon: "book.pages", checked: session.subMode == .gloss) { session.setSubMode(.gloss); popSub = false }
+                            popItem("中文字幕", icon: "globe", checked: session.subMode == .chinese) { session.setSubMode(.chinese); popSub = false }
+                            popItem("隐藏字幕", icon: "eye.slash", checked: session.subMode == .hidden) { session.setSubMode(.hidden); popSub = false }
                         } else {
+                            let isBlindStage = session.mode == .ls100 && (session.ls100Progress.lsStage == .blindPass || session.ls100Progress.lsStage == .blindHundred)
+                            let isZhStage = session.mode == .ls100 && session.ls100Progress.lsStage == .zhSubtitle
                             popItem("英文原文 (C)", icon: "text.alignleft", checked: session.subMode == .english) { session.setSubMode(.english); popSub = false }
                             popItem("词下释义 (G)", icon: "character.book.closed", checked: session.subMode == .gloss) { session.setSubMode(.gloss); popSub = false }
-                            popItem("隐藏字幕", icon: "eye.slash", checked: session.subMode == .hidden) { session.setSubMode(.hidden); popSub = false }
+                            popItem(isZhStage ? "中文字幕（本阶段建议）" : "中文字幕", icon: "globe", checked: session.subMode == .chinese) { session.setSubMode(.chinese); popSub = false }
+                            popItem(isBlindStage ? "隐藏字幕（本阶段建议）" : "隐藏字幕", icon: "eye.slash", checked: session.subMode == .hidden) { session.setSubMode(.hidden); popSub = false }
                         }
                         Divider().padding(.vertical, 2)
                         HStack(spacing: 6) {
@@ -1608,8 +1423,7 @@ struct PracticeView: View {
                             session.flashCardNotice(idx, icon: "repeat.circle.fill", text: "已开启本句区间循环播放", tone: "green", duration: 5)
                         }
                         Button("单句循环开关（当前：\(session.loopCurrentSentence ? "开" : "关")）") {
-                            session.loopCurrentSentence.toggle()
-                            if !session.loopCurrentSentence { session.player.stopRepeat() }
+                            session.setSingleLoop(!session.loopCurrentSentence)
                             session.flashCardNotice(idx, icon: "repeat", text: session.loopCurrentSentence ? "已开启单句循环（播放本句时不断重复）" : "已关闭单句循环", tone: "blue", duration: 4)
                         }
                         Button(inReview ? "移出明日复习清单" : "加入明日复习清单") { session.toggleQueueReview(idx) }
@@ -1966,6 +1780,11 @@ struct PracticeView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("跟读对照 · \(sc.grade)").font(.system(size: 14, weight: .heavy)).foregroundStyle(Theme.heading)
                     Text("本地节奏模型 + 波形对照，非音素口音评测").font(.system(size: 10)).foregroundStyle(Theme.textSecondary)
+                    if sc.valid {
+                        Text("综合 \(sc.total) = 节奏 \(sc.rhythm)/30 · 完整 \(sc.complete)/20 · 流利 \(sc.fluency)/20 · 音量 \(sc.volume)/15 · 起音 \(sc.onset)/15")
+                            .font(.system(size: 9.5, weight: .semibold)).foregroundStyle(Theme.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     if let s = session.curSentence {
                         Text("\(Fmt.fmtMs(s.startMs)) 这句").font(.system(size: 10)).foregroundStyle(Theme.brandGreenDark)
                     }
@@ -2016,6 +1835,9 @@ struct PracticeView: View {
                         Spacer()
                         Text("绿匹配 · 红漏读 · 黄近似（点词试听）").font(.system(size: 9.5)).foregroundStyle(Theme.textSecondary)
                     }
+                    Text("词识别匹配仅代表系统 ASR 听出的词比例，受口音/语速/识别模型影响，不是发音分；综合分由节奏/完整/流利/音量/起音组成。")
+                        .font(.system(size: 9.5)).foregroundStyle(Theme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
                     FlowLayout(spacing: 6, rowSpacing: 6) {
                         ForEach(al.words, id: \.index) { w in
                             Button { session.playWordExcerpt(w) } label: {

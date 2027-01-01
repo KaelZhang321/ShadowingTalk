@@ -26,12 +26,13 @@ actor SentenceClipBuilder {
     private var inflight: [String: Task<ExactSentenceClip?, Never>] = [:]
 
     func build(source: URL, approxA: Int, approxB: Int, nextA: Int?, wordCount: Int,
-               lastWordStartAbsMs: Int? = nil, lastWordText: String = "") async -> ExactSentenceClip? {
+               lastWordStartAbsMs: Int? = nil, lastWordText: String = "",
+               lastWordEndAbsMs: Int? = nil, prevEndAbsMs: Int? = nil) async -> ExactSentenceClip? {
         let a = max(0, approxA)
         let b = max(a + 200, approxB)
         var h: UInt64 = 1469598103934665603
-        let lwKey = lastWordStartAbsMs.map { "\($0)_\(lastWordText)" } ?? "nil"
-        let raw = "\(source.path)|sbv5|\(a)|\(b)|\(nextA ?? -1)|\(min(max(1, wordCount), 200))|\(lwKey)"
+        let lwKey = lastWordStartAbsMs.map { "\($0)_\(lastWordEndAbsMs ?? -1)_\(lastWordText)" } ?? "nil"
+        let raw = "\(source.path)|sbv6|\(a)|\(b)|\(prevEndAbsMs ?? -1)|\(nextA ?? -1)|\(min(max(1, wordCount), 200))|\(lwKey)"
         for byte in raw.utf8 { h = (h ^ UInt64(byte)) &* 1099511628211 }
         let key = String(format: "sc_%016llx", h)
 
@@ -63,13 +64,18 @@ actor SentenceClipBuilder {
                     samples: extracted.samples, sampleRate: sr,
                     windowStartMs: w0, approxStartMs: a, approxEndMs: b,
                     nextApproxStartMs: nextA, wordCount: wordCount,
-                    lastWordStartMs: lastWordStartAbsMs, lastWordText: lastWordText
+                    lastWordStartMs: lastWordStartAbsMs, lastWordText: lastWordText,
+                    lastWordEndMs: lastWordEndAbsMs, prevApproxEndMs: prevEndAbsMs
                 )
                 let s0 = max(0, min(extracted.samples.count, (bounds.startMs - w0) * sr / 1000))
                 let s1 = max(s0 + 1, min(extracted.samples.count, (bounds.endMs - w0) * sr / 1000))
                 guard s1 > s0 else { return nil }
                 let slice = Array(extracted.samples[s0..<s1])
-                let faded = SentenceBoundaryRefiner.applyMicroFade(samples: slice, sampleRate: sr, fadeMs: 4)
+                let fadeIn: Double = bounds.tightStart ? 12.0 : 4.0
+                let fadeOut: Double = bounds.tightEnd ? 12.0 : 4.0
+                let faded = SentenceBoundaryRefiner.applyAsymmetricMicroFade(
+                    samples: slice, sampleRate: sr, fadeInMs: fadeIn, fadeOutMs: fadeOut
+                )
                 try AudioSignal.makeWavData(samples: faded, sampleRate: sr).write(to: wavURL, options: .atomic)
                 let meta = ExactClipMeta(cutStartMs: bounds.startMs, cutEndMs: bounds.endMs, isRefined: bounds.isRefined)
                 AppDatabase.shared.saveState("clipmeta_" + key, meta)

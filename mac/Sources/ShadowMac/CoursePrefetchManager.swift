@@ -125,7 +125,20 @@ final class CoursePrefetchManager: ObservableObject {
         }
         let totalSents = full.sections.reduce(0) { $0 + $1.sentences.count }
 
-        // 2. 本课音频缓存到 Mac 本地（若 PracticeSession 已下载过则直接命中）
+        // 2. 本地视频已将原视频与单音轨 .m4a 存储在本地，其翻译与精讲已统一合并到「分段后台补齐」：
+        // 不再重复下载代理音频，也不再私自触发全课中文字幕翻译（避免与 1-20 / 21-40 分段补齐冲突抢占大模型）
+        if full.isLocalVideo {
+            updateStatus(vid) {
+                $0.audioCached = true
+                $0.audioFraction = 1.0
+                $0.audioText = "本地视频音轨已就绪（无需网络预取）"
+                $0.zhText = "已合并至「分段后台补齐」统一管理"
+                $0.running = false
+            }
+            return
+        }
+
+        // 2. 在线课程：本课音频缓存到 Mac 本地（若 PracticeSession 已下载过则直接命中）
         if await AudioCacheManager.shared.localURLIfCached(vid) != nil {
             updateStatus(vid) { $0.audioCached = true; $0.audioFraction = 1.0; $0.audioText = "本机音频已缓存（秒开）" }
         } else {
