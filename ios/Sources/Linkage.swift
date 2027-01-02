@@ -3,9 +3,8 @@ import SwiftUI
 extension LinkageCapability {
     var color: Color {
         switch self {
-        case .recording, .progress, .expressions: return Brand.success
-        case .annotations, .pairing: return Brand.info
-        case .reviewSync: return Brand.amber
+        case .recording, .annotations, .progress, .expressions, .reviewSync: return Brand.success
+        case .pairing: return Brand.info
         default: return Brand.muted
         }
     }

@@ -4,7 +4,7 @@ import Foundation
 import SwiftUI
 
 enum PracticeSheet: String, Identifiable {
-    case controls, stages, words, glossary, stageComplete, completion, rules, soe
+    case controls, stages, words, glossary, stageComplete, completion, rules, soe, aiLesson
     var id: String { rawValue }
 }
 
@@ -89,6 +89,7 @@ final class PracticeViewModel: ObservableObject {
     @Published var selectedBlindSectionId: String? = nil
     @Published var drillNotice: String? = nil
     @Published var drillTargetSetting: Int
+    @Published var showVideoStage = false
 
     var recordingRefText = ""
     var recordPressActive = false
@@ -223,6 +224,12 @@ final class PracticeViewModel: ObservableObject {
     var scope: String { section?.id ?? "__full__" }
     var textOnly: Bool { material.isDemo || material.media == nil }
     var hasMedia: Bool { !textOnly && store?.localURL(for: material) != nil }
+    var hasVideoMedia: Bool {
+        guard hasMedia, let media = material.media else { return false }
+        let ct = media.contentType.lowercased()
+        let fn = media.filename.lowercased()
+        return ct.hasPrefix("video/") || fn.hasSuffix(".mp4") || fn.hasSuffix(".mov") || fn.hasSuffix(".m4v")
+    }
     var track: LearningTrack { preview?.track ?? progress.track }
     var step: Int { min(max(0, preview?.step ?? progress.step), track.names.count - 1) }
     var index: Int { min(max(0, progress.sentence), max(0, sentences.count - 1)) }

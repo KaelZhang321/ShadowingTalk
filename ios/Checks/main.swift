@@ -82,9 +82,10 @@ do {
     precondition(LinkageStatus.allCasesForCheck.filter(\.isImplemented) == [.localOnly])
     precondition(LinkageCapability.allCases.count == 10)
     precondition(LinkageCapability.recording.stateLabel == "已上线")
+    precondition(LinkageCapability.annotations.stateLabel == "已上线")
     precondition(LinkageCapability.progress.stateLabel == "已上线")
     precondition(LinkageCapability.expressions.stateLabel == "已上线")
-    precondition(LinkageCapability.reviewSync.stateLabel.contains("v2.2"))
+    precondition(LinkageCapability.reviewSync.stateLabel == "已上线")
     precondition(LinkageCapability.sendToPhone.stateLabel.contains("v2.3"))
     precondition(LinkageCapability.allCases.allSatisfy { !$0.detail.isEmpty && !$0.title.isEmpty })
     let annotated = """
@@ -189,5 +190,23 @@ do {
         fatalError("Mac progress.last was not preserved losslessly")
     }
 
-print("PASS: URL/root/HTTP credential rules; request contract; draft decoding; six original themes; length and SHA-256 integrity; full-unit training credit policy; subtitle rules; offline states; saved-expression migration; review reinsertion; linkage status copy and capability boundaries; Mac annotation manifest decoding; Mac lexicon lookup; SOE result decoding; CloudSyncEngine bidirectional merge & conflict detection")
+    // P1: FSRS-6 21-parameter math & cross-device SRS sync bridge
+    let fsrs = FSRS6Engine()
+    let todayDay = 20_800
+    let previews = fsrs.previewAll(stability: 0, difficulty: 0, lastReviewDay: 0, today: todayDay)
+    precondition(previews[.again]!.intervalSeconds < previews[.hard]!.intervalSeconds)
+    precondition(previews[.hard]!.intervalSeconds < previews[.good]!.intervalSeconds)
+    precondition(previews[.again]!.dueDay == todayDay && previews[.good]!.dueDay > todayDay)
+    let firstGood = fsrs.review(stability: 0, difficulty: 0, lastReviewDay: 0, today: todayDay, rating: .good)
+    let laterGood = fsrs.review(stability: firstGood.stability, difficulty: firstGood.difficulty, lastReviewDay: todayDay, today: firstGood.dueDay, rating: .good)
+    precondition(laterGood.stability > firstGood.stability && laterGood.dueDay > firstGood.dueDay)
+    let laterAgain = fsrs.review(stability: laterGood.stability, difficulty: laterGood.difficulty, lastReviewDay: firstGood.dueDay, today: laterGood.dueDay, rating: .again)
+    precondition(laterAgain.stability <= laterGood.stability && laterAgain.dueDay == laterGood.dueDay)
+    let srsCardLocal = SrsCard(id: "word:resilient", kind: .word, text: "resilient", translation: "有韧性的", sourceTitle: "Daily", stability: firstGood.stability, difficulty: firstGood.difficulty, reps: 1, lapses: 0, lastReviewDay: todayDay, dueDay: firstGood.dueDay, updatedAt: 1000)
+    let srsCardRemote = SrsCard(id: "word:resilient", kind: .word, text: "resilient", translation: "有韧性的", sourceTitle: "Daily", stability: laterGood.stability, difficulty: laterGood.difficulty, reps: 2, lapses: 0, lastReviewDay: firstGood.dueDay, dueDay: laterGood.dueDay, updatedAt: 2000)
+    let remoteSRSJSON = FSRS6SyncBridge.encodeToJSONValue([srsCardRemote])
+    let mergedSRS = FSRS6SyncBridge.merge(local: [srsCardLocal.id: srsCardLocal], remoteJSON: remoteSRSJSON)
+    precondition(mergedSRS["word:resilient"]?.reps == 2 && mergedSRS["word:resilient"]?.dueDay == laterGood.dueDay)
+
+print("PASS: URL/root/HTTP credential rules; request contract; draft decoding; six original themes; length and SHA-256 integrity; full-unit training credit policy; subtitle rules; offline states; saved-expression migration; review reinsertion; linkage status copy and capability boundaries; Mac annotation manifest decoding; Mac lexicon lookup; SOE result decoding; CloudSyncEngine bidirectional merge & conflict detection; FSRS-6 21-param engine & SRS sync bridge")
 } catch { fatalError(error.localizedDescription) }

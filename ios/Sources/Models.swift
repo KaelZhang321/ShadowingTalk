@@ -49,8 +49,14 @@ struct Material: Codable, Identifiable, Hashable {
         var words: [WordTiming]? = nil
         var changes: [PronunciationChange]? = nil
         var chunks: [String]? = nil
+        var lessonNote: String? = nil
+        var aiSummary: String? = nil
+        var bundledNote: String? {
+            let note = (lessonNote ?? aiSummary ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return note.isEmpty ? nil : note
+        }
         var hasStudyAnnotations: Bool {
-            !(words ?? []).isEmpty || !(changes ?? []).isEmpty || !(chunks ?? []).isEmpty
+            !(words ?? []).isEmpty || !(changes ?? []).isEmpty || !(chunks ?? []).isEmpty || bundledNote != nil
         }
         func changes(for word: String) -> [PronunciationChange] {
             let needle = word.lowercased().trimmingCharacters(in: .punctuationCharacters)

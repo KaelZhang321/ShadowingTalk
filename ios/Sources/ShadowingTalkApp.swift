@@ -59,6 +59,7 @@ enum OrientationLock {
     @StateObject private var saved = SavedExpressionStore()
     @StateObject private var account = AccountSession()
     @StateObject private var sync = CloudSyncManager()
+    @StateObject private var srs = FSRS6Store()
     var body: some Scene {
         WindowGroup {
             RootView()
@@ -66,6 +67,7 @@ enum OrientationLock {
                 .environmentObject(saved)
                 .environmentObject(account)
                 .environmentObject(sync)
+                .environmentObject(srs)
         }
     }
 }
@@ -81,6 +83,7 @@ struct RootView: View {
     @EnvironmentObject private var saved: SavedExpressionStore
     @EnvironmentObject private var account: AccountSession
     @EnvironmentObject private var sync: CloudSyncManager
+    @EnvironmentObject private var srs: FSRS6Store
     @ObservedObject private var shortcutRouter = AppShortcutRouter.shared
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var systemSize
@@ -114,7 +117,21 @@ struct RootView: View {
             #if DEBUG
             applyDebugCaptureArgsIfNeeded()
             #endif
-            sync.attach(account: account, store: store, saved: saved)
+            srs.syncWithSavedExpressions(saved.items, tombstones: saved.deletedTombstones)
+            srs.onMutation = { sync.markLocalDirtyAndScheduleSync() }
+            sync.attach(
+                account: account,
+                store: store,
+                saved: saved,
+                onPullSRS: { remoteSRS in
+                    srs.applyRemoteSRS(remoteSRS, tombstones: saved.deletedTombstones)
+                    srs.syncWithSavedExpressions(saved.items, tombstones: saved.deletedTombstones)
+                },
+                onBuildSRS: {
+                    srs.syncWithSavedExpressions(saved.items, tombstones: saved.deletedTombstones)
+                    return srs.exportSRSJSON()
+                }
+            )
             await account.ensureCloudToken()
             store.bindAccountToken(account.activeCloudToken)
             if account.isLoggedIn {
@@ -134,6 +151,9 @@ struct RootView: View {
             if phase == .active && account.isLoggedIn {
                 Task { await sync.syncNow(trigger: "foreground") }
             }
+        }
+        .onChange(of: saved.items) { _, newItems in
+            srs.syncWithSavedExpressions(newItems, tombstones: saved.deletedTombstones)
         }
         .onChange(of: shortcutRouter.pendingAction) { _, _ in
             handleShortcutIfNeeded()

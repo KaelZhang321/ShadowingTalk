@@ -71,10 +71,8 @@ enum LinkageCapability: String, CaseIterable, Identifiable {
     }
     var stateLabel: String {
         switch self {
-        case .recording, .progress, .expressions: return "已上线"
-        case .annotations: return "连读/词典已上线 · AI 精讲 v2.2"
+        case .recording, .annotations, .progress, .expressions, .reviewSync: return "已上线"
         case .pairing: return "账号自动绑定已上线 · 设备管理 v2.3"
-        case .reviewSync: return "v2.2 规划中（P1）"
         case .sendToPhone, .push: return "v2.3 规划中（P2）"
         case .handoff, .lan: return "v2.4 规划中（P3）"
         }
@@ -82,11 +80,11 @@ enum LinkageCapability: String, CaseIterable, Identifiable {
     var detail: String {
         switch self {
         case .recording: return "已支持按住录音、腾讯云 SOE-N 实时评分、36 柱真实声波包络、一键 A/B 连播对比与逐词音素分析。"
-        case .annotations: return "已支持随课连读/弱读/变音标注、12MB 本机词库与有道词典查词发音；AI 句型精讲规划在 v2.2 接入。"
+        case .annotations: return "已支持随课连读/弱读/变音标注、12MB 本机词库、有道词典发音，以及随课/在线 AI 句型与单词精讲（含离线缓存）。"
         case .pairing: return "登录账号已自动绑定个人专属云端凭据，无需扫码或手动填令牌；多设备会话查看与吊销规划在 v2.3。"
         case .progress: return "已上线跨端双向同步：自动拉取与防抖推送课程进度、100LS 累计遍数（取最大值不回退）与多设备冲突选择。"
         case .expressions: return "已上线生词、短语、整句与课程收藏双向同步，兼容 Mac 词库结构并支持 30 天删除墓碑传播。"
-        case .reviewSync: return "Mac 与服务端已运行 21 参数 FSRS-6 模型；iOS 间隔排期调度与跨端到期队列规划在 v2.2 落地。"
+        case .reviewSync: return "已上线与 Mac/服务端一致的 21 参数 FSRS-6 遗忘曲线排期、三档间隔预览与跨设备到期队列同步。"
         case .sendToPhone: return "云端课程上传与手机离线 SHA-256 下载已可用；Mac 端原生界面「一键发送到手机」按钮规划在 v2.3。"
         case .push: return "每日学习/复习本地提醒规划在 v2.3，课程更新远程 APNs 推送规划在 v2.4。"
         case .handoff: return "同 Apple ID 下从 Mac 一键接力到 iPhone 继续训练，规划在 v2.4。"

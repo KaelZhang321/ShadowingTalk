@@ -6,6 +6,7 @@ struct ProfileView: View {
     @EnvironmentObject private var saved: SavedExpressionStore
     @EnvironmentObject private var account: AccountSession
     @EnvironmentObject private var sync: CloudSyncManager
+    @EnvironmentObject private var srs: FSRS6Store
     @Environment(\.appReduceMotion) private var reduceMotion
     @Binding var tab: AppTab
 
@@ -32,7 +33,14 @@ struct ProfileView: View {
 
             groupSection("学习档案") {
                 NavigationLink { ReviewView(tab: $tab) } label: {
-                    settingsRow(icon: "sparkles.rectangle.stack", tint: Brand.cyan, title: "本机表达回顾", value: "\(saved.count) 条", subtitle: "随时回忆收藏单词与句子")
+                    settingsRow(
+                        icon: "sparkles.rectangle.stack",
+                        tint: Brand.cyan,
+                        title: "FSRS-6 科学复习",
+                        value: srs.dueCount > 0 ? "\(srs.dueCount) 待复习" : "\(saved.count) 条",
+                        subtitle: "21 参数遗忘曲线排期 · 跨端同步",
+                        valueColor: srs.dueCount > 0 ? Brand.cyan : Brand.muted
+                    )
                 }
                 rowDivider
                 NavigationLink { SavedExpressionsView() } label: {
@@ -71,9 +79,9 @@ struct ProfileView: View {
                     HStack(spacing: 12) {
                         iconBadge(icon: "info.circle.fill", tint: Brand.muted)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("鹦鹉跟读 iOS 2.1")
+                            Text("鹦鹉跟读 iOS 2.2")
                                 .font(.system(size: 15, weight: .semibold)).foregroundStyle(Brand.ink)
-                            Text("版本 2.1.0 · 跨端同步与能力说明")
+                            Text("版本 2.2.0 · 跨端同步、FSRS-6 与 AI 精讲")
                                 .font(.system(size: 12)).foregroundStyle(Brand.muted)
                         }
                         Spacer()

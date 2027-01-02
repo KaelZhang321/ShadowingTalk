@@ -6,6 +6,7 @@ struct TodayView: View {
     @EnvironmentObject private var saved: SavedExpressionStore
     @EnvironmentObject private var account: AccountSession
     @EnvironmentObject private var sync: CloudSyncManager
+    @EnvironmentObject private var srs: FSRS6Store
     @Environment(\.colorScheme) private var scheme
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.appReduceMotion) private var reduceMotion
@@ -230,7 +231,11 @@ struct TodayView: View {
                     filter = .downloaded; tab = .courses
                 }
                 Rectangle().fill(Brand.line).frame(width: 1, height: 32)
-                openMetric(value: String(format: "%02d", saved.count), label: "表达收藏", tint: Brand.amber) {
+                openMetric(
+                    value: String(format: "%02d", srs.dueCount > 0 ? srs.dueCount : saved.count),
+                    label: srs.dueCount > 0 ? "今日待复习" : "表达收藏",
+                    tint: Brand.amber
+                ) {
                     showReview = true
                 }
             }

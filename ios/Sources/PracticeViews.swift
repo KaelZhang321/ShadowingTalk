@@ -39,37 +39,64 @@ struct PracticeView: View {
 
                         if vm.preview != nil { previewBanner }
 
-                        // Layer 2: Floating Open-Canvas Audio Core (Isolated High-Freq Leaf)
-                        PracticeOpenStageCenterpiece(
-                            clock: vm.audio.clock,
-                            meter: vm.recorder.meter,
-                            track: vm.track,
-                            step: vm.step,
-                            coreState: vm.audioCoreState,
-                            rangeStart: vm.activeRangeStart,
-                            rangeEnd: vm.activeRangeEnd,
-                            compact: proxy.size.height < 520,
-                            sevenLaps: vm.progress.sevenLaps,
-                            sevenTarget: vm.target,
-                            drillDone: vm.currentDrillCount,
-                            drillTarget: vm.effectiveDrillTarget,
-                            drillCountdown: vm.followCountdown,
-                            drillCountdownTotal: vm.followCountdownTotal,
-                            drillNotice: vm.drillNotice,
-                            blindRounds: vm.progress.blindRounds,
-                            sentenceBlindCount: vm.sentenceBlindCount,
-                            blindSections: vm.blindSections,
-                            selectedBlindSectionId: vm.selectedBlindSectionId,
-                            selectedBlindSectionRounds: vm.activeBlindSectionRounds,
-                            isRecordingBusy: vm.isRecordingBusy,
-                            onTapCore: {
-                                guard !vm.playDisabled, !vm.isRecordingBusy else { return }
-                                vm.togglePlay()
-                            },
-                            onCancelEvaluation: { vm.cancelSOEEvaluation() },
-                            onSelectDrillTarget: { vm.updateDrillTarget($0) },
-                            onSelectBlindSection: { vm.selectBlindSection($0) }
-                        )
+                        if vm.hasVideoMedia {
+                            SlidingPillBar(
+                                items: [false, true],
+                                selection: vm.showVideoStage,
+                                activeFill: Brand.buttonFill,
+                                inactiveFill: Brand.surface2,
+                                scrollable: false,
+                                spacing: 8
+                            ) { next in
+                                vm.showVideoStage = next
+                            } label: { isVideo, selected in
+                                HStack(spacing: 5) {
+                                    Image(systemName: isVideo ? "video.fill" : "waveform")
+                                        .font(.system(size: 11, weight: .semibold))
+                                    Text(isVideo ? "视频与画中画" : "音频核心")
+                                        .font(.system(size: 12, weight: .semibold))
+                                }
+                                .foregroundStyle(selected ? Brand.onPrimary : Brand.muted)
+                                .frame(minHeight: 34)
+                            }
+                            .frame(maxWidth: 260)
+                        }
+
+                        // Layer 2: Floating Open-Canvas Audio Core or Native 16:9 Video + PiP
+                        if vm.hasVideoMedia && vm.showVideoStage {
+                            VideoStageCard(player: vm.audio.player)
+                        } else {
+                            PracticeOpenStageCenterpiece(
+                                clock: vm.audio.clock,
+                                meter: vm.recorder.meter,
+                                track: vm.track,
+                                step: vm.step,
+                                coreState: vm.audioCoreState,
+                                rangeStart: vm.activeRangeStart,
+                                rangeEnd: vm.activeRangeEnd,
+                                compact: proxy.size.height < 520,
+                                sevenLaps: vm.progress.sevenLaps,
+                                sevenTarget: vm.target,
+                                drillDone: vm.currentDrillCount,
+                                drillTarget: vm.effectiveDrillTarget,
+                                drillCountdown: vm.followCountdown,
+                                drillCountdownTotal: vm.followCountdownTotal,
+                                drillNotice: vm.drillNotice,
+                                blindRounds: vm.progress.blindRounds,
+                                sentenceBlindCount: vm.sentenceBlindCount,
+                                blindSections: vm.blindSections,
+                                selectedBlindSectionId: vm.selectedBlindSectionId,
+                                selectedBlindSectionRounds: vm.activeBlindSectionRounds,
+                                isRecordingBusy: vm.isRecordingBusy,
+                                onTapCore: {
+                                    guard !vm.playDisabled, !vm.isRecordingBusy else { return }
+                                    vm.togglePlay()
+                                },
+                                onCancelEvaluation: { vm.cancelSOEEvaluation() },
+                                onSelectDrillTarget: { vm.updateDrillTarget($0) },
+                                onSelectBlindSection: { vm.selectBlindSection($0) }
+                            )
+                        }
 
                         // Layer 3: Floating Centered Cinema Subtitles
                         cinemaSubtitleStage
@@ -208,7 +235,12 @@ struct PracticeView: View {
                             .foregroundStyle(Brand.tertiary)
                         Spacer(minLength: 4)
                         if vm.showEnglishSubtitle {
-                            HStack(spacing: 8) {
+                            HStack(spacing: 6) {
+                                inlineMicroAction("精讲", icon: "sparkles", tint: Brand.violet) {
+                                    guard !vm.isRecordingBusy else { vm.message = "请先结束录音与评分。"; return }
+                                    vm.stopAndClear()
+                                    vm.sheet = .aiLesson
+                                }
                                 inlineMicroAction("选短语", icon: "text.cursor", tint: Brand.cyan) {
                                     guard !vm.isRecordingBusy else { vm.message = "请先结束录音与评分。"; return }
                                     vm.stopAndClear(); vm.phraseMode = false; vm.selectedWords = []; vm.collectionFeedback = nil; vm.sheet = .words
@@ -680,6 +712,17 @@ struct PracticeView: View {
                             onRecordAgain: { vm.recordAgainFromSheet() }
                         )
                         .onDisappear { vm.stopABCompare(); vm.stopAndClear(); vm.recorder.stopPlayback() }
+                    case .aiLesson:
+                        if let current = vm.current {
+                            AILessonSheetView(
+                                kind: "sent",
+                                sourceText: current.text,
+                                translation: current.translation,
+                                bundledNote: current.bundledNote,
+                                onSpeak: { text, lang in vm.wordSpeaker.speak(text, language: lang) }
+                            )
+                            .onDisappear { vm.wordSpeaker.stop() }
+                        }
                     }
                 }
                 .padding(AppMetrics.margin)
@@ -787,6 +830,7 @@ struct PracticeView: View {
         case .completion: return "训练完成"
         case .rules: return "训练规则"
         case .soe: return "发音分析"
+        case .aiLesson: return "AI 句型精讲"
         }
     }
 }

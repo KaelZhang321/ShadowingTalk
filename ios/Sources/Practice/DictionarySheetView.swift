@@ -16,8 +16,12 @@ struct DictionarySheetView: View {
     let onRetryYoudao: () -> Void
     let onSaveWord: (String) -> Void
 
+    @EnvironmentObject private var account: AccountSession
+    @ObservedObject private var aiService = AIService.shared
     private let entry: Lexicon.Word?
     @State private var showAllSenses = false
+    @State private var aiWordEntry: AILessonEntry?
+    @State private var aiExpanded = false
 
     init(
         word: String,
@@ -114,8 +118,10 @@ struct DictionarySheetView: View {
             if !hints.isEmpty { pronunciationHintsSection }
             if let sentenceText, !sentenceText.isEmpty { sentenceContextSection(sentenceText) }
 
+            aiWordSection
+
             VStack(spacing: 10) {
-                Button("收藏单词到本机") { onSaveWord(displayWord) }
+                Button("收藏单词（自动加入 FSRS 复习）") { onSaveWord(displayWord) }
                     .buttonStyle(PrimaryButtonStyle())
                     .disabled(displayWord.isEmpty)
 
@@ -126,12 +132,76 @@ struct DictionarySheetView: View {
                 }
             }
 
-            Text("释义与例句来自有道公开词典；词根与系统释义来自 Mac 本机词库。AI 精讲目前仅在 Mac 端提供。")
+            Text("释义与例句来自有道公开词典；词根与系统释义来自 Mac 本机词库；AI 精讲支持随课离线、服务端在线生成与本机缓存。")
                 .font(.system(size: 11))
                 .foregroundStyle(Brand.muted)
                 .lineSpacing(3)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var aiWordSection: some View {
+        let key = AIService.cacheKey(kind: "word", text: displayWord)
+        let cached = aiWordEntry ?? aiService.cachedEntry(kind: "word", text: displayWord)
+        let loading = aiService.loadingKey == key
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                HStack(spacing: 6) {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Brand.violet)
+                    Text("AI 语境精讲")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(Brand.ink)
+                }
+                Spacer()
+                if cached == nil && !loading {
+                    Button("生成精讲") {
+                        aiExpanded = true
+                        Task {
+                            aiWordEntry = await aiService.fetchLesson(
+                                kind: "word",
+                                text: displayWord,
+                                translation: sentenceText,
+                                baseURL: account.baseURL,
+                                token: account.token,
+                                forceRefresh: false
+                            )
+                        }
+                    }
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Brand.violet)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 30)
+                    .background(Brand.violet.opacity(0.12), in: Capsule())
+                    .buttonStyle(PressScaleButtonStyle())
+                }
+            }
+            if loading {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small).tint(Brand.violet)
+                    Text("正在生成单词语境精讲…").font(.system(size: 12)).foregroundStyle(Brand.muted)
+                }
+            } else if let cached {
+                Text(cached.content)
+                    .font(.system(size: 14))
+                    .foregroundStyle(Brand.ink)
+                    .lineSpacing(5)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            } else if aiExpanded, let err = aiService.lastError {
+                Text(err)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Brand.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text("结合当前例句语境，一键拆解核心用法、连读与地道搭配。")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Brand.muted)
+            }
+        }
+        .contentSurface(padding: 14, radius: 16)
     }
 
     // MARK: - Editorial Headword Hero

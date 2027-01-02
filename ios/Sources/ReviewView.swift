@@ -1,11 +1,19 @@
 import SwiftUI
 
-/// Parrot Shadowing 2.0 — Local Expression Review
+/// Parrot Shadowing 2.2 — FSRS-6 Scientific Spaced Review & Free Review
 struct ReviewView: View {
+    private enum Mode: String, CaseIterable, Identifiable {
+        case fsrs = "今日到期 (FSRS)"
+        case all = "全部自由回顾"
+        var id: String { rawValue }
+    }
+
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var saved: SavedExpressionStore
+    @EnvironmentObject private var srs: FSRS6Store
     @Environment(\.appReduceMotion) private var reduceMotion
     @Binding var tab: AppTab
+    @State private var mode: Mode = .fsrs
     @State private var session: ReviewSession?
     @State private var revealed = false
     @State private var source: ReviewCard?
@@ -41,13 +49,30 @@ struct ReviewView: View {
     var body: some View {
         PageScroll(spacing: 20) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("LOCAL REVIEW")
+                Text(mode == .fsrs ? "FSRS-6 SPACED REVIEW" : "FREE REVIEW")
                     .font(.system(size: 11, weight: .bold))
                     .tracking(1.8)
                     .foregroundStyle(Brand.cyan)
-                Text("表达回顾")
+                Text("科学复习与回顾")
                     .pageTitle()
                     .foregroundStyle(Brand.ink)
+            }
+            if session == nil {
+                SlidingPillBar(
+                    items: Mode.allCases,
+                    selection: mode,
+                    activeFill: Brand.buttonFill,
+                    inactiveFill: Brand.surface2,
+                    scrollable: false,
+                    spacing: 8
+                ) { nextMode in
+                    mode = nextMode
+                } label: { item, selected in
+                    Text(item.rawValue)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(selected ? Brand.onPrimary : Brand.muted)
+                        .frame(minHeight: 38)
+                }
             }
             if let session, session.isFinished {
                 finished(session)
@@ -56,10 +81,13 @@ struct ReviewView: View {
             } else {
                 idle
             }
-            Notice(text: "仅本次本机回顾，非 FSRS 到期队列，不上传评分。")
+            Notice(text: mode == .fsrs
+                   ? "已接入 21 参数 FSRS-6 记忆曲线算法（目标保留率 90%），评分结果与 Mac / 服务端同步。"
+                   : "自由回顾模式不影响 FSRS 记忆排期，适合随时全量刷词巩固。")
         }
         .navigationTitle("表达回顾")
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear { srs.syncWithSavedExpressions(saved.items, tombstones: saved.deletedTombstones) }
         .onDisappear { NaturalSpeechService.shared.stop(owner: speechOwner) }
         .sheet(item: $source) { card in
             NavigationStack {
@@ -216,10 +244,11 @@ struct ReviewView: View {
             .padding(.bottom, nextCard != nil ? 10 : 0)
 
             if revealed {
+                let intervals = (mode == .fsrs && !card.isDemo) ? srs.previewIntervals(for: card.id) : [:]
                 HStack(spacing: 10) {
-                    rating("不认识", .again, Brand.red, session)
-                    rating("模糊", .hard, Brand.amber, session)
-                    rating("认识", .good, Brand.success, session)
+                    rating("不认识", interval: intervals[.again], .again, Brand.red, session)
+                    rating("模糊", interval: intervals[.hard], .hard, Brand.amber, session)
+                    rating("认识", interval: intervals[.good], .good, Brand.success, session)
                 }
                 Text("左滑不认识 · 上滑模糊 · 右滑认识")
                     .font(.system(size: 11))
@@ -240,27 +269,59 @@ struct ReviewView: View {
     }
 
     private var idle: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            RollingNumberText(text: "\(saved.count)")
-                .font(.system(size: 52, weight: .bold, design: .rounded))
-                .foregroundStyle(Brand.cyan)
+        let dueCards = srs.dueCards()
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                RollingNumberText(text: "\(mode == .fsrs ? dueCards.count : saved.count)")
+                    .font(.system(size: 52, weight: .bold, design: .rounded))
+                    .foregroundStyle(Brand.cyan)
+                Text(mode == .fsrs ? "张今日待复习" : "条全部收藏")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(Brand.muted)
+            }
             if saved.items.isEmpty {
-                Text("还没有本机收藏。在跟读页点击单词或收藏整句后即可回顾。")
+                Text("还没有收藏表达。在跟读页点击单词或收藏整句后，会自动进入 FSRS-6 记忆队列。")
                     .listSub().foregroundStyle(Brand.muted).lineSpacing(4)
                 Button("体验 3 条示例句") { begin(demo: true) }.buttonStyle(PrimaryButtonStyle())
+            } else if mode == .fsrs {
+                if dueCards.isEmpty {
+                    Text("今日到期的 FSRS 卡片已全部复习完成！你仍可切换到「全部自由回顾」随时巩固。")
+                        .listSub().foregroundStyle(Brand.success).lineSpacing(4)
+                    Button("进入全部自由回顾") {
+                        mode = .all
+                        begin(demo: false)
+                    }.buttonStyle(SecondaryButtonStyle())
+                } else {
+                    Text("共有 \(dueCards.count) 张到期表达（总收藏 \(saved.count) 条），按 FSRS-6 遗忘曲线自动排期。")
+                        .listSub().foregroundStyle(Brand.muted).lineSpacing(4)
+                    Button("开始 FSRS 科学复习") { begin(demo: false) }.buttonStyle(PrimaryButtonStyle())
+                }
             } else {
-                Text("共 \(saved.count) 条本机收藏，按当前收藏建立本轮回顾队列。")
+                Text("共 \(saved.count) 条收藏，按当前收藏建立自由回顾队列（不改动 FSRS 间隔）。")
                     .listSub().foregroundStyle(Brand.muted).lineSpacing(4)
-                Button("开始本机回顾") { begin(demo: false) }.buttonStyle(PrimaryButtonStyle())
+                Button("开始自由回顾") { begin(demo: false) }.buttonStyle(PrimaryButtonStyle())
             }
         }
         .floatingPanel(padding: 20, radius: 22)
     }
 
-    private func rating(_ title: String, _ value: ReviewRating, _ tone: Color, _ session: ReviewSession) -> some View {
-        Button(title) { apply(value, to: session) }
-            .buttonStyle(RatingButtonStyle(tone: tone))
-            .frame(maxWidth: .infinity)
+    private func rating(_ title: String, interval: String?, _ value: ReviewRating, _ tone: Color, _ session: ReviewSession) -> some View {
+        Button {
+            apply(value, to: session)
+        } label: {
+            VStack(spacing: 2) {
+                Text(title)
+                    .font(.system(size: 14, weight: .bold))
+                if let interval {
+                    Text(interval)
+                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                        .opacity(0.85)
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 50)
+        }
+        .buttonStyle(RatingButtonStyle(tone: tone))
+        .frame(maxWidth: .infinity)
     }
 
     private func flingAndApply(_ value: ReviewRating, target: CGSize, to session: ReviewSession) {
@@ -279,6 +340,7 @@ struct ReviewView: View {
             try? await Task.sleep(nanoseconds: 155_000_000)
             dragOffset = .zero
             isDismissingCard = false
+            recordRatingIfNeeded(value)
             self.session?.rate(value)
             revealed = false
         }
@@ -289,13 +351,26 @@ struct ReviewView: View {
         NaturalSpeechService.shared.stop(owner: speechOwner)
         Haptics.selection()
         withAnimation(AppMotion.springSettle(reduceMotion)) { dragOffset = .zero }
+        recordRatingIfNeeded(value)
         self.session?.rate(value)
         revealed = false
     }
 
+    private func recordRatingIfNeeded(_ value: ReviewRating) {
+        guard mode == .fsrs, let card = session?.current, !card.isDemo else { return }
+        srs.rate(cardKey: card.id, rating: SrsRating(from: value))
+    }
+
     private func begin(demo: Bool) {
         self.demo = demo
-        session = ReviewSession(cards: demo ? ReviewCard.demo : saved.items.map(ReviewCard.init(expression:)))
+        if demo {
+            session = ReviewSession(cards: ReviewCard.demo)
+        } else if mode == .fsrs {
+            srs.syncWithSavedExpressions(saved.items, tombstones: saved.deletedTombstones)
+            session = ReviewSession(cards: srs.dueCards().map { $0.toReviewCard() })
+        } else {
+            session = ReviewSession(cards: saved.items.map(ReviewCard.init(expression:)))
+        }
         revealed = false; dragOffset = .zero; dragThresholdCrossed = false; isDismissingCard = false
     }
 }
