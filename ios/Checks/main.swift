@@ -222,5 +222,25 @@ do {
     let decodedRotate = try JSONDecoder().decode(AccountRotateCloudTokenResponse.self, from: Data(rotateJSON.utf8))
     precondition(decodedRotate.cloudToken.count >= 32)
 
-print("PASS: URL/root/HTTP credential rules; request contract; draft decoding; six original themes; length and SHA-256 integrity; full-unit training credit policy; subtitle rules; offline states; saved-expression migration; review reinsertion; linkage status copy and capability boundaries; Mac annotation manifest decoding; Mac lexicon lookup; SOE result decoding; CloudSyncEngine bidirectional merge & conflict detection; FSRS-6 21-param engine & SRS sync bridge; P2 multi-device sessions & token rotation")
+    // LLM OpenAI-compatible protocol config & parser checks
+    precondition(LLMProvider.defaultProvider == .deepseek)
+    let dsURL = try LLMProtocol.chatCompletionsURL(from: LLMProvider.deepseek.defaultBaseURL).absoluteString
+    let dsRootURL = try LLMProtocol.chatCompletionsURL(from: "https://api.deepseek.com").absoluteString
+    let qwenURL = try LLMProtocol.chatCompletionsURL(from: LLMProvider.qwen.defaultBaseURL).absoluteString
+    let doubaoURL = try LLMProtocol.chatCompletionsURL(from: LLMProvider.doubao.defaultBaseURL).absoluteString
+    let dsFullURL = try LLMProtocol.chatCompletionsURL(from: "https://api.deepseek.com/v1/chat/completions/").absoluteString
+    precondition(dsURL == "https://api.deepseek.com/v1/chat/completions")
+    precondition(dsRootURL == "https://api.deepseek.com/v1/chat/completions")
+    precondition(qwenURL == "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions")
+    precondition(doubaoURL == "https://ark.cn-beijing.volces.com/api/v3/chat/completions")
+    precondition(dsFullURL == "https://api.deepseek.com/v1/chat/completions")
+    do { _ = try LLMProtocol.chatCompletionsURL(from: "http://api.deepseek.com/v1"); fatalError("HTTP LLM URL accepted") } catch {}
+    do { _ = try LLMProtocol.chatCompletionsURL(from: "https://api.deepseek.com/v1?key=1"); fatalError("Query LLM URL accepted") } catch {}
+    let openaiReply = """
+    {"id":"cmpl-1","model":"deepseek-chat","choices":[{"message":{"role":"assistant","content":"<think>reasoning</think>### 1. 核心表达\\n- **check it out**：快来看看"}}]}
+    """
+    let parsedLLM = try LLMProtocol.extractAssistantContent(from: Data(openaiReply.utf8))
+    precondition(parsedLLM.model == "deepseek-chat" && parsedLLM.text.hasPrefix("### 1. 核心表达") && !parsedLLM.text.contains("<think>"))
+
+print("PASS: URL/root/HTTP credential rules; request contract; draft decoding; six original themes; length and SHA-256 integrity; full-unit training credit policy; subtitle rules; offline states; saved-expression migration; review reinsertion; linkage status copy and capability boundaries; Mac annotation manifest decoding; Mac lexicon lookup; SOE result decoding; CloudSyncEngine bidirectional merge & conflict detection; FSRS-6 21-param engine & SRS sync bridge; P2 multi-device sessions & token rotation; LLM OpenAI protocol & parser")
 } catch { fatalError(error.localizedDescription) }

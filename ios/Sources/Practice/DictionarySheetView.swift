@@ -132,7 +132,7 @@ struct DictionarySheetView: View {
                 }
             }
 
-            Text("释义与例句来自有道公开词典；词根与系统释义来自 Mac 本机词库；AI 精讲支持随课离线、服务端在线生成与本机缓存。")
+            Text("释义与例句来自有道公开词典；词根与系统释义来自 Mac 本机词库；AI 精讲调用你在「设置 → 大模型配置」中配置的 OpenAI 协议接口（支持 DeepSeek / 千问 / 豆包）。")
                 .font(.system(size: 11))
                 .foregroundStyle(Brand.muted)
                 .lineSpacing(3)
@@ -164,8 +164,6 @@ struct DictionarySheetView: View {
                                 kind: "word",
                                 text: displayWord,
                                 translation: sentenceText,
-                                baseURL: account.baseURL,
-                                token: account.token,
                                 forceRefresh: false
                             )
                         }
@@ -181,22 +179,43 @@ struct DictionarySheetView: View {
             if loading {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small).tint(Brand.violet)
-                    Text("正在生成单词语境精讲…").font(.system(size: 12)).foregroundStyle(Brand.muted)
+                    Text("正在调用 \(LLMConfigStore.shared.selectedProvider.displayName) 生成语境精讲…")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Brand.muted)
                 }
             } else if let cached {
-                Text(cached.content)
-                    .font(.system(size: 14))
-                    .foregroundStyle(Brand.ink)
-                    .lineSpacing(5)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
+                AILessonMarkdownBody(content: cached.content)
             } else if aiExpanded, let err = aiService.lastError {
-                Text(err)
-                    .font(.system(size: 12))
-                    .foregroundStyle(Brand.muted)
-                    .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(err)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Brand.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if aiService.needsLLMConfig {
+                        NavigationLink {
+                            LLMSettingsView {
+                                Task {
+                                    aiWordEntry = await aiService.fetchLesson(
+                                        kind: "word",
+                                        text: displayWord,
+                                        translation: sentenceText,
+                                        forceRefresh: true
+                                    )
+                                }
+                            }
+                        } label: {
+                            Text("前往配置大模型密钥")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(Color.white)
+                                .padding(.horizontal, 12)
+                                .frame(minHeight: 34)
+                                .background(Brand.violet, in: Capsule())
+                        }
+                        .buttonStyle(PressScaleButtonStyle())
+                    }
+                }
             } else {
-                Text("结合当前例句语境，一键拆解核心用法、连读与地道搭配。")
+                Text("结合当前例句语境，调用远端大模型一键拆解核心用法、连读与地道搭配。")
                     .font(.system(size: 12))
                     .foregroundStyle(Brand.muted)
             }

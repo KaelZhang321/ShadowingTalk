@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import UIKit
 
 struct AILessonEntry: Codable, Equatable {
     let key: String
@@ -17,6 +18,7 @@ final class AIService: ObservableObject {
 
     @Published private(set) var loadingKey: String?
     @Published private(set) var lastError: String?
+    @Published private(set) var needsLLMConfig = false
     @Published private(set) var cache: [String: AILessonEntry] = [:]
 
     private let fileURL: URL
@@ -54,13 +56,39 @@ final class AIService: ObservableObject {
         return nil
     }
 
+    func clearCache() {
+        cache = [:]
+        persist()
+    }
+
+    /// Minimal real OpenAI `/chat/completions` ping used by LLMSettingsView's connectivity test.
+    func testConnection() async throws -> (model: String, preview: String) {
+        let cfg = LLMConfigStore.shared
+        let key = cfg.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else {
+            throw LLMConfigError.message("请先填写 API Key。")
+        }
+        let endpoint = try LLMProtocol.chatCompletionsURL(from: cfg.baseURL)
+        let res = try await callOpenAICompatible(
+            endpoint: endpoint,
+            apiKey: key,
+            model: cfg.model,
+            systemPrompt: "Reply concisely.",
+            userPrompt: "Reply with only: OK",
+            maxTokens: 24,
+            timeout: 25
+        )
+        let preview = String(res.text.prefix(40))
+        return (res.model ?? cfg.model, preview)
+    }
+
     func fetchLesson(
         kind: String,
         text: String,
         translation: String? = nil,
         bundledNote: String? = nil,
-        baseURL: String,
-        token: String?,
+        baseURL: String = "",
+        token: String? = nil,
         forceRefresh: Bool = false
     ) async -> AILessonEntry? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -69,117 +97,114 @@ final class AIService: ObservableObject {
 
         if !forceRefresh, let hit = cachedEntry(kind: kind, text: trimmed, bundledNote: bundledNote) {
             lastError = nil
+            needsLLMConfig = false
             return hit
         }
 
         loadingKey = key
         lastError = nil
+        needsLLMConfig = false
         defer { if loadingKey == key { loadingKey = nil } }
 
-        let prompt: String
-        if kind == "word" {
-            let ctx = (translation ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            prompt = """
-            请用简洁清晰的中文精讲英语单词/短语「\(trimmed)」\(ctx.isEmpty ? "" : "（语境：\(ctx)）")：
-            1. 核心含义与语境用法
-            2. 发音与连读注意
-            3. 常见地道搭配（2-3个）
-            4. 一句口语例句（附中文）
-            """
-        } else {
-            let zh = (translation ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            prompt = """
-            请作为资深英语口语教练，用清晰简洁的中文精讲下面这句英文跟读素材：
-            英文：\(trimmed)
-            \(zh.isEmpty ? "" : "参考译文：\(zh)")
-            请按 4 个小节输出：
-            1. 核心表达与高频词块
-            2. 句型与语法拆解
-            3. 口语连读/弱读/重音节奏提示
-            4. 地道替换表达（1-2句）
-            """
-        }
-
-        guard let cleanBase = URL(string: baseURL.trimmingCharacters(in: .whitespacesAndNewlines)),
-              cleanBase.scheme?.lowercased() == "https" else {
-            lastError = "AI 精讲服务仅支持 HTTPS 安全连接。"
+        let cfg = LLMConfigStore.shared
+        guard cfg.isConfigured else {
+            needsLLMConfig = true
+            lastError = "尚未配置 \(cfg.selectedProvider.displayName) API 密钥。请先前往「设置 → 大模型配置」填写密钥（默认支持 DeepSeek、千问、豆包及 OpenAI 协议接口）。"
             return nil
         }
-        let endpoint = cleanBase.appendingPathComponent("api").appendingPathComponent("ai")
-        var req = URLRequest(url: endpoint)
-        req.httpMethod = "POST"
-        req.timeoutInterval = 50
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue("application/json", forHTTPHeaderField: "Accept")
-        if let token, !token.isEmpty {
-            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        }
-        let payload: [String: Any] = [
-            "kind": kind,
-            "prompt": prompt,
-            "maxTokens": kind == "word" ? 600 : 900
-        ]
-        guard let body = try? JSONSerialization.data(withJSONObject: payload) else {
-            lastError = "无法构造精讲请求。"
-            return nil
-        }
-        req.httpBody = body
 
-        let config = URLSessionConfiguration.ephemeral
-        config.urlCache = nil
-        let session = URLSession(configuration: config, delegate: SameOriginDelegate(), delegateQueue: nil)
-        defer { session.invalidateAndCancel() }
+        let systemPrompt = kind == "word" ? LLMProtocol.defaultWordSystemPrompt : cfg.activeSystemPromptForSentence
+        let userPrompt = kind == "word"
+            ? LLMProtocol.buildWordUserPrompt(word: trimmed, sentenceContext: translation)
+            : LLMProtocol.buildSentenceUserPrompt(sentence: trimmed, translation: translation)
 
         do {
-            let (data, response) = try await session.data(for: req)
-            guard let http = response as? HTTPURLResponse else {
-                lastError = "未收到服务端响应，请检查网络。"
-                return nil
-            }
-            struct AIReply: Decodable {
-                let ok: Bool?
-                let text: String?
-                let model: String?
-                let error: String?
-                let detail: String?
-            }
-            let decoded = try? JSONDecoder().decode(AIReply.self, from: data)
-            if (200...299).contains(http.statusCode), let content = decoded?.text?.trimmingCharacters(in: .whitespacesAndNewlines), !content.isEmpty {
-                let entry = AILessonEntry(
-                    key: key,
-                    kind: kind,
-                    sourceText: trimmed,
-                    content: content,
-                    model: decoded?.model ?? "AI 教练",
-                    source: "llm",
-                    createdAt: Date().timeIntervalSince1970
-                )
-                cache[key] = entry
-                persist()
-                return entry
-            }
-            switch http.statusCode {
-            case 401, 403:
-                lastError = "请先登录账号后再使用在线 AI 精讲。"
-            case 503:
-                lastError = decoded?.detail ?? "服务端暂未配置大模型 API Key（本地已缓存或随课精讲仍可离线查看）。"
-            case 404:
-                lastError = "当前云端网关尚未开启 /api/ai 转发，随课预置精讲与词典仍可正常离线使用。"
-            default:
-                lastError = decoded?.detail ?? "AI 精讲请求失败（HTTP \(http.statusCode)），请稍后重试。"
-            }
-            return nil
-        } catch let err as URLError where err.code == .notConnectedToInternet || err.code == .timedOut {
-            lastError = "当前网络不可用或请求超时，离线时可查看已缓存与随课精讲。"
-            return nil
+            let endpoint = try LLMProtocol.chatCompletionsURL(from: cfg.baseURL)
+            let result = try await callOpenAICompatible(
+                endpoint: endpoint,
+                apiKey: cfg.apiKey,
+                model: cfg.model,
+                systemPrompt: systemPrompt,
+                userPrompt: userPrompt,
+                maxTokens: kind == "word" ? 650 : 1100,
+                timeout: 60
+            )
+            let modelBadge = "\(cfg.selectedProvider.displayName) · \(result.model ?? cfg.model)"
+            let entry = AILessonEntry(
+                key: key,
+                kind: kind,
+                sourceText: trimmed,
+                content: result.text,
+                model: modelBadge,
+                source: "llm",
+                createdAt: Date().timeIntervalSince1970
+            )
+            cache[key] = entry
+            persist()
+            return entry
         } catch {
-            lastError = "AI 精讲连接失败：\(error.localizedDescription)"
+            lastError = error.localizedDescription
             return nil
         }
     }
 
+    private func callOpenAICompatible(
+        endpoint: URL,
+        apiKey: String,
+        model: String,
+        systemPrompt: String,
+        userPrompt: String,
+        maxTokens: Int,
+        timeout: TimeInterval
+    ) async throws -> (text: String, model: String?) {
+        var req = URLRequest(url: endpoint, timeoutInterval: timeout)
+        req.httpMethod = "POST"
+        req.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue("Bearer \(apiKey.trimmingCharacters(in: .whitespacesAndNewlines))", forHTTPHeaderField: "Authorization")
+
+        let bodyObj: [String: Any] = [
+            "model": model.trimmingCharacters(in: .whitespacesAndNewlines),
+            "messages": [
+                ["role": "system", "content": systemPrompt],
+                ["role": "user", "content": userPrompt]
+            ],
+            "temperature": 0.4,
+            "max_tokens": maxTokens,
+            "stream": false
+        ]
+        req.httpBody = try JSONSerialization.data(withJSONObject: bodyObj)
+
+        let sessionCfg = URLSessionConfiguration.ephemeral
+        sessionCfg.urlCache = nil
+        sessionCfg.timeoutIntervalForRequest = timeout
+        sessionCfg.timeoutIntervalForResource = timeout + 10
+        let session = URLSession(configuration: sessionCfg, delegate: SameOriginDelegate(), delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: req)
+        } catch let err as URLError where err.code == .notConnectedToInternet {
+            throw LLMConfigError.message("当前无网络连接，离线时可查看已缓存与随课精讲。")
+        } catch let err as URLError where err.code == .timedOut {
+            throw LLMConfigError.message("大模型响应超时，请稍后重试或切换更快的模型。")
+        } catch {
+            throw LLMConfigError.message("连接大模型接口失败：\(error.localizedDescription)")
+        }
+
+        guard let http = response as? HTTPURLResponse else {
+            throw LLMConfigError.message("未收到有效的远端模型响应。")
+        }
+        guard (200...299).contains(http.statusCode) else {
+            throw LLMConfigError.message(LLMProtocol.extractErrorMessage(from: data, statusCode: http.statusCode))
+        }
+        return try LLMProtocol.extractAssistantContent(from: data)
+    }
+
     private func persist() {
-        // Cap cache at 240 most recent entries to keep disk footprint tiny
         if cache.count > 240 {
             let kept = cache.values.sorted { $0.createdAt > $1.createdAt }.prefix(240)
             cache = Dictionary(uniqueKeysWithValues: kept.map { ($0.key, $0) })
@@ -194,9 +219,69 @@ final class AIService: ObservableObject {
     }
 }
 
+/// Renders Markdown-formatted AI lesson output cleanly into structured blocks.
+struct AILessonMarkdownBody: View {
+    let content: String
+
+    private var lines: [String] {
+        content.components(separatedBy: .newlines)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(Array(lines.enumerated()), id: \.offset) { _, raw in
+                let trimmed = raw.trimmingCharacters(in: .whitespaces)
+                if trimmed.isEmpty {
+                    Spacer().frame(height: 2)
+                } else if trimmed.hasPrefix("### ") {
+                    Text(inlineMarkdown(String(trimmed.dropFirst(4))))
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(Brand.violet)
+                        .padding(.top, 4)
+                } else if trimmed.hasPrefix("## ") {
+                    Text(inlineMarkdown(String(trimmed.dropFirst(3))))
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(Brand.violet)
+                        .padding(.top, 4)
+                } else if trimmed.hasPrefix("# ") {
+                    Text(inlineMarkdown(String(trimmed.dropFirst(2))))
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundStyle(Brand.ink)
+                        .padding(.top, 4)
+                } else if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") {
+                    HStack(alignment: .top, spacing: 8) {
+                        Circle()
+                            .fill(Brand.cyan)
+                            .frame(width: 5, height: 5)
+                            .padding(.top, 7)
+                        Text(inlineMarkdown(String(trimmed.dropFirst(2))))
+                            .font(.system(size: 14.5))
+                            .foregroundStyle(Brand.ink)
+                            .lineSpacing(5)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                } else {
+                    Text(inlineMarkdown(trimmed))
+                        .font(.system(size: 14.5))
+                        .foregroundStyle(Brand.ink)
+                        .lineSpacing(5)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .textSelection(.enabled)
+    }
+
+    private func inlineMarkdown(_ text: String) -> AttributedString {
+        (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text)
+    }
+}
+
 /// Interactive AI Sentence / Word Deep-Dive Sheet
 struct AILessonSheetView: View {
     @ObservedObject private var service = AIService.shared
+    @ObservedObject private var llmConfig = LLMConfigStore.shared
     @EnvironmentObject private var account: AccountSession
 
     let kind: String
@@ -206,6 +291,7 @@ struct AILessonSheetView: View {
     let onSpeak: (String, String) -> Void
 
     @State private var entry: AILessonEntry?
+    @State private var copied = false
 
     private var cacheKey: String { AIService.cacheKey(kind: kind, text: sourceText) }
     private var isLoading: Bool { service.loadingKey == cacheKey }
@@ -214,12 +300,28 @@ struct AILessonSheetView: View {
         VStack(alignment: .leading, spacing: 16) {
             // Source Quote Card
             VStack(alignment: .leading, spacing: 10) {
-                HStack {
+                HStack(spacing: 6) {
                     Badge(kind == "word" ? "单词精讲" : "本句 AI 精讲", color: Brand.violet)
                     if let entry {
                         Badge(entry.source == "bundled" ? "随课离线" : entry.model, color: Brand.cyan)
+                    } else {
+                        Badge(llmConfig.selectedProvider.displayName, color: Brand.cyan)
                     }
                     Spacer()
+                    NavigationLink {
+                        LLMSettingsView {
+                            Task { await load(force: true) }
+                        }
+                    } label: {
+                        Image(systemName: "gearshape.fill")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Brand.muted)
+                            .frame(width: 34, height: 34)
+                            .background(Brand.surface2, in: Circle())
+                    }
+                    .buttonStyle(PressScaleButtonStyle(scale: 0.94))
+                    .accessibilityLabel("大模型配置")
+
                     Button {
                         onSpeak(sourceText, "en-US")
                         Haptics.selection()
@@ -231,6 +333,7 @@ struct AILessonSheetView: View {
                             .background(Brand.selection, in: Circle())
                     }
                     .buttonStyle(PressScaleButtonStyle(scale: 0.94))
+                    .accessibilityLabel("朗读原句")
                 }
                 Text(sourceText)
                     .font(.system(size: 18, weight: .semibold))
@@ -245,30 +348,39 @@ struct AILessonSheetView: View {
             }
             .contentSurface(padding: 16, radius: 18)
 
-            // AI Result / Loading / Error
+            // AI Result / Loading / Config Prompt / Error
             if isLoading {
                 VStack(spacing: 12) {
                     ProgressView().tint(Brand.violet)
-                    Text("正在生成口语精讲与连读拆解…")
+                    Text("正在调用 \(llmConfig.selectedProvider.displayName)（\(llmConfig.model)）生成口语精讲…")
                         .font(.system(size: 13))
                         .foregroundStyle(Brand.muted)
+                        .multilineTextAlignment(.center)
                 }
-                .frame(maxWidth: .infinity, minHeight: 140)
+                .frame(maxWidth: .infinity, minHeight: 150)
                 .contentSurface(padding: 18, radius: 18)
             } else if let entry {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text(entry.content)
-                        .font(.system(size: 15))
-                        .foregroundStyle(Brand.ink)
-                        .lineSpacing(6)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
+                VStack(alignment: .leading, spacing: 14) {
+                    AILessonMarkdownBody(content: entry.content)
                     Divider().overlay(Brand.line)
-                    HStack {
+                    HStack(spacing: 10) {
                         Text(entry.source == "bundled" ? "来自随课预置精讲（离线可用）" : "已缓存至本机，离线可随时回看")
                             .font(.system(size: 11))
                             .foregroundStyle(Brand.muted)
+                            .lineLimit(1)
                         Spacer()
+                        Button(copied ? "已复制" : "复制") {
+                            UIPasteboard.general.string = entry.content
+                            copied = true
+                            Haptics.selection()
+                            Task {
+                                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                                copied = false
+                            }
+                        }
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Brand.muted)
+
                         Button("重新生成") {
                             Task { await load(force: true) }
                         }
@@ -280,9 +392,9 @@ struct AILessonSheetView: View {
             } else if let error = service.lastError {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(spacing: 8) {
-                        Image(systemName: "sparkles.slash")
-                            .foregroundStyle(Brand.amber)
-                        Text("暂未获取到在线精讲")
+                        Image(systemName: service.needsLLMConfig ? "key.fill" : "sparkles.slash")
+                            .foregroundStyle(service.needsLLMConfig ? Brand.violet : Brand.amber)
+                        Text(service.needsLLMConfig ? "需要配置大模型密钥" : "暂未获取到 AI 精讲")
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(Brand.ink)
                     }
@@ -291,10 +403,22 @@ struct AILessonSheetView: View {
                         .foregroundStyle(Brand.muted)
                         .lineSpacing(4)
                         .fixedSize(horizontal: false, vertical: true)
-                    Button("重试在线精讲") {
-                        Task { await load(force: true) }
+
+                    NavigationLink {
+                        LLMSettingsView {
+                            Task { await load(force: true) }
+                        }
+                    } label: {
+                        Text(service.needsLLMConfig ? "前往配置大模型密钥（DeepSeek / 千问 / 豆包）" : "检查大模型配置与密钥")
                     }
-                    .buttonStyle(SecondaryButtonStyle())
+                    .buttonStyle(PrimaryButtonStyle(accent: Brand.violet))
+
+                    if !service.needsLLMConfig {
+                        Button("重试生成精讲") {
+                            Task { await load(force: true) }
+                        }
+                        .buttonStyle(SecondaryButtonStyle())
+                    }
                 }
                 .contentSurface(padding: 16, radius: 18)
             }

@@ -8,6 +8,7 @@ struct ProfileView: View {
     @EnvironmentObject private var sync: CloudSyncManager
     @EnvironmentObject private var srs: FSRS6Store
     @ObservedObject private var reminder = ReminderManager.shared
+    @ObservedObject private var llmConfig = LLMConfigStore.shared
     @Environment(\.appReduceMotion) private var reduceMotion
     @Binding var tab: AppTab
 
@@ -59,7 +60,18 @@ struct ProfileView: View {
                 }
             }
 
-            groupSection("本地语音模型") {
+            groupSection("AI 精讲与语音") {
+                NavigationLink { LLMSettingsView() } label: {
+                    settingsRow(
+                        icon: "sparkles",
+                        tint: Brand.violet,
+                        title: "大模型 AI 精讲配置",
+                        value: llmConfig.summaryValue,
+                        subtitle: "OpenAI 协议 · 支持 DeepSeek / 千问 / 豆包",
+                        valueColor: llmConfig.isConfigured ? Brand.success : Brand.amber
+                    )
+                }
+                rowDivider
                 LocalSpeechModelSection()
             }
 
@@ -82,9 +94,9 @@ struct ProfileView: View {
                     HStack(spacing: 12) {
                         iconBadge(icon: "info.circle.fill", tint: Brand.muted)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("鹦鹉跟读 iOS 2.3")
+                            Text("鹦鹉跟读 iOS 2.4")
                                 .font(.system(size: 15, weight: .semibold)).foregroundStyle(Brand.ink)
-                            Text("版本 2.3.2 · 跨端同步、FSRS-6、AI 精讲与手势体验")
+                            Text("版本 2.4.0 · 大模型 AI 精讲、跨端同步与 FSRS-6")
                                 .font(.system(size: 12)).foregroundStyle(Brand.muted)
                         }
                         Spacer()
