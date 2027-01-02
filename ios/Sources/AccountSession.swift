@@ -6,18 +6,19 @@ import UIKit
 enum AccountTokenVault {
     private static let service = "com.kael.shadowingtalk.ios.account"
     private static let account = "access-token"
+    private static let cloudAccount = "cloud-token"
 
-    private static var query: [String: Any] {
+    private static func query(for key: String) -> [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: account
+            kSecAttrAccount as String: key
         ]
     }
 
-    static func read() -> String? {
+    private static func readKey(_ key: String) -> String? {
         var item: CFTypeRef?
-        var q = query
+        var q = query(for: key)
         q[kSecReturnData as String] = true
         q[kSecMatchLimit as String] = kSecMatchLimitOne
         let status = SecItemCopyMatching(q as CFDictionary, &item)
@@ -26,16 +27,22 @@ enum AccountTokenVault {
     }
 
     @discardableResult
-    static func save(_ token: String?) -> Bool {
-        let deleteStatus = SecItemDelete(query as CFDictionary)
-        guard let token, !token.isEmpty else {
+    private static func saveKey(_ key: String, value: String?) -> Bool {
+        let deleteStatus = SecItemDelete(query(for: key) as CFDictionary)
+        guard let value, !value.isEmpty else {
             return deleteStatus == errSecSuccess || deleteStatus == errSecItemNotFound
         }
-        var q = query
-        q[kSecValueData as String] = Data(token.utf8)
+        var q = query(for: key)
+        q[kSecValueData as String] = Data(value.utf8)
         q[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         return SecItemAdd(q as CFDictionary, nil) == errSecSuccess
     }
+
+    static func read() -> String? { readKey(account) }
+    @discardableResult static func save(_ token: String?) -> Bool { saveKey(account, value: token) }
+
+    static func readCloudToken() -> String? { readKey(cloudAccount) }
+    @discardableResult static func saveCloudToken(_ token: String?) -> Bool { saveKey(cloudAccount, value: token) }
 }
 
 /// Reserved iOS account session. Login/register and account API checks work
@@ -47,6 +54,7 @@ final class AccountSession: ObservableObject {
 
     @Published var baseURL: String
     @Published private(set) var token: String?
+    @Published private(set) var cloudToken: String?
     @Published private(set) var user: AccountUser?
     @Published var loading = false
     @Published var error: String?
@@ -56,17 +64,30 @@ final class AccountSession: ObservableObject {
     private let defaults = UserDefaults.standard
     private let baseKey = "account.baseURL"
     private let userKey = "account.user"
+    private static let syncDateFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateStyle = .medium
+        f.timeStyle = .short
+        return f
+    }()
 
     init() {
         let saved = defaults.string(forKey: baseKey)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         baseURL = saved.isEmpty ? Self.defaultBaseURL : saved
         token = AccountTokenVault.read()
+        cloudToken = AccountTokenVault.readCloudToken()
         if let data = defaults.data(forKey: userKey) {
             user = try? JSONDecoder().decode(AccountUser.self, from: data)
         }
     }
 
     var isLoggedIn: Bool { token != nil }
+    /// Automatic per-user cloud access token bound to the logged-in account.
+    var activeCloudToken: String? {
+        if let cloudToken, !cloudToken.isEmpty { return cloudToken }
+        if let token, !token.isEmpty { return token }
+        return nil
+    }
     var accountLabel: String {
         guard let user else { return "未登录" }
         return user.username.isEmpty ? user.email : user.username
@@ -128,13 +149,30 @@ final class AccountSession: ObservableObject {
             await AccountClient(baseURL: baseURL).logout(token: token)
         }
         token = nil
+        cloudToken = nil
         user = nil
         lastPull = nil
         cloudInfo = nil
         error = nil
         AccountTokenVault.save(nil)
+        AccountTokenVault.saveCloudToken(nil)
         defaults.removeObject(forKey: userKey)
         loading = false
+    }
+
+    func ensureCloudToken() async {
+        guard let token else { return }
+        if let existing = cloudToken, !existing.isEmpty { return }
+        do {
+            let response = try await AccountClient(baseURL: baseURL).meSession(token: token)
+            cacheUser(response.user)
+            if let ct = response.cloudToken, !ct.isEmpty {
+                cloudToken = ct
+                AccountTokenVault.saveCloudToken(ct)
+            }
+        } catch {
+            // Keep existing session token as fallback; background reconnect handles transient offline state.
+        }
     }
 
     func refreshMe() async {
@@ -143,8 +181,12 @@ final class AccountSession: ObservableObject {
         error = nil
         defer { loading = false }
         do {
-            let fetched = try await AccountClient(baseURL: baseURL).me(token: token)
-            cacheUser(fetched)
+            let response = try await AccountClient(baseURL: baseURL).meSession(token: token)
+            cacheUser(response.user)
+            if let ct = response.cloudToken, !ct.isEmpty {
+                cloudToken = ct
+                AccountTokenVault.saveCloudToken(ct)
+            }
         } catch {
             self.error = error.localizedDescription
         }
@@ -160,11 +202,8 @@ final class AccountSession: ObservableObject {
             lastPull = response
             if response.hasData {
                 let date = Date(timeIntervalSince1970: response.updatedAt)
-                let formatter = DateFormatter()
-                formatter.dateStyle = .medium
-                formatter.timeStyle = .short
                 let platform = (response.platform?.isEmpty == false ? response.platform : nil) ?? "未知设备"
-                cloudInfo = "云端已有学习进度快照 · revision \(response.revision) · \(platform) · \(formatter.string(from: date))"
+                cloudInfo = "云端已有学习进度快照 · revision \(response.revision) · \(platform) · \(Self.syncDateFormatter.string(from: date))"
             } else {
                 cloudInfo = "云端暂无学习进度快照。"
             }
@@ -197,6 +236,13 @@ final class AccountSession: ObservableObject {
     private func apply(_ response: AccountAuthResponse) {
         token = response.token
         let saved = AccountTokenVault.save(response.token)
+        if let ct = response.cloudToken, !ct.isEmpty {
+            cloudToken = ct
+            AccountTokenVault.saveCloudToken(ct)
+        } else {
+            cloudToken = nil
+            AccountTokenVault.saveCloudToken(nil)
+        }
         cacheUser(response.user)
         error = saved ? nil : "登录成功，但令牌未能保存到钥匙串，重启后需要重新登录。"
         cloudInfo = nil

@@ -28,7 +28,9 @@ struct AccountView: View {
             Picker("账号方式", selection: $mode) {
                 Text("登录").tag(0)
                 Text("注册").tag(1)
-            }.pickerStyle(.segmented)
+            }
+            .pickerStyle(.segmented)
+            .onChange(of: mode) { _, _ in account.clearError() }
             PaperCard {
                 VStack(spacing: 12) {
                     if mode == 1 {
@@ -75,10 +77,10 @@ struct AccountView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     HStack(spacing: 12) {
                         ZStack {
-                            Circle().fill(Brand.green.opacity(0.16))
+                            Circle().fill(Brand.cyan.opacity(0.14))
                             Text(String((user.username.isEmpty ? user.email : user.username).prefix(1)).uppercased())
                                 .font(.system(size: 20, weight: .bold, design: .rounded))
-                                .foregroundStyle(Brand.green)
+                                .foregroundStyle(Brand.cyan)
                         }.frame(width: 52, height: 52)
                         VStack(alignment: .leading, spacing: 4) {
                             Text(user.username.isEmpty ? user.email : user.username)
@@ -86,7 +88,7 @@ struct AccountView: View {
                             Text(user.email).font(.footnote).foregroundStyle(Brand.muted)
                         }
                         Spacer(minLength: 8)
-                        Badge("已登录", color: Brand.green)
+                        Badge("已登录", color: Brand.success)
                     }
                 }
             }
@@ -98,7 +100,7 @@ struct AccountView: View {
                             .listSub().foregroundStyle(Brand.muted)
                             .fixedSize(horizontal: false, vertical: true).lineSpacing(4)
                         if let info = account.cloudInfo {
-                            Text(info).font(.footnote.weight(.medium)).foregroundStyle(Brand.green)
+                            Text(info).font(.footnote.weight(.medium)).foregroundStyle(Brand.success)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         Button {

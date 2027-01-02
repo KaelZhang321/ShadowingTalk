@@ -20,7 +20,7 @@ actor NaturalSpeechRenderer {
 
     func warmUpIfAvailable() async {
         guard manager == nil else { return }
-        if NeuralSpeechSafety.isCrashProne() { return }
+        if !NeuralSpeechSafety.canRunKokoro { return }
         let generation = loadGeneration
         do {
             let engine = try await ensureManager()
@@ -73,6 +73,8 @@ actor NaturalSpeechRenderer {
         try Task.checkCancellation()
         busy = true
         defer { busy = false }
+        NeuralSpeechSafety.beginKokoroOperation()
+        defer { NeuralSpeechSafety.endKokoroOperation() }
         let data = try await engine.synthesize(text: value, voice: resolvedVoice.rawValue, speed: Float(speed))
         try Task.checkCancellation()
         if data.count <= 12 * 1024 * 1024 {
@@ -115,7 +117,7 @@ actor NaturalSpeechRenderer {
     }
 
     private func loadEngine() async throws -> (KokoroAneManager, URL) {
-        guard !NeuralSpeechSafety.isCrashProne() else {
+        guard NeuralSpeechSafety.canRunKokoro else {
             throw NSError(domain: "NaturalSpeech", code: 4, userInfo: [NSLocalizedDescriptionKey: NeuralSpeechSafety.warning ?? "当前 iOS 版本存在 Kokoro Core ML 已知崩溃风险，已使用系统语音回退。"])
         }
         guard let root = SpeechModelStorage.activeCompleteRoot() else {
@@ -128,6 +130,8 @@ actor NaturalSpeechRenderer {
         if FileManager.default.fileExists(atPath: SpeechModelStorage.voicePackURL(root: root, voice: .michael).path) {
             preload.insert(NeuralSpeechVoice.michael.rawValue)
         }
+        NeuralSpeechSafety.beginKokoroOperation()
+        defer { NeuralSpeechSafety.endKokoroOperation() }
         let engine = KokoroAneManager(variant: .english, defaultVoice: NeuralSpeechVoice.heart.rawValue, directory: root)
         try await engine.initialize(preloadVoices: preload)
         return (engine, root)
@@ -174,7 +178,7 @@ final class NaturalSpeechService {
         let systemLanguage = SpeechPolicy.systemLanguage(text: value, language: language)
         let lower = language.lowercased()
         let usEnglish = lower.hasPrefix("en-us") || lower == "en"
-        let canUseNeural = systemLanguage == nil && usEnglish && !NeuralSpeechSafety.isCrashProne()
+        let canUseNeural = systemLanguage == nil && usEnglish && NeuralSpeechSafety.canRunKokoro
 
         task = Task { @MainActor [weak self] in
             var data: Data?
@@ -217,10 +221,118 @@ final class NaturalSpeechService {
     }
 }
 
+/// Shared system speech engine: reuses a single AVSpeechSynthesizer and caches ranked voices off the main thread,
+/// eliminating 300-1500ms synchronous XPC stalls from repeated `AVSpeechSynthesizer()` and `speechVoices()` calls.
 @MainActor
-private final class SpeechPlayback: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDelegate {
+final class SystemSpeechPool: NSObject, AVSpeechSynthesizerDelegate {
+    static let shared = SystemSpeechPool()
+
+    private let synthesizer = AVSpeechSynthesizer()
+    private var cachedVoicesByLang: [String: AVSpeechSynthesisVoice] = [:]
+    private var voicesWarmStarted = false
+    private var activeToken: UUID?
+    private var activeCompletion: (() -> Void)?
+
+    private override init() {
+        super.init()
+        synthesizer.delegate = self
+    }
+
+    /// Pre-rank all installed voices on a background utility thread so the main thread never calls `speechVoices()`.
+    func warmUp() {
+        guard !voicesWarmStarted else { return }
+        voicesWarmStarted = true
+        Task.detached(priority: .utility) {
+            let voices = AVSpeechSynthesisVoice.speechVoices()
+            func score(_ voice: AVSpeechSynthesisVoice) -> Int {
+                switch voice.quality {
+                case .premium: return 3
+                case .enhanced: return 2
+                case .default: return 1
+                @unknown default: return 0
+                }
+            }
+            var bestByKey: [String: (voice: AVSpeechSynthesisVoice, score: Int)] = [:]
+            for v in voices {
+                let s = score(v)
+                let exact = v.language.lowercased()
+                if bestByKey[exact] == nil || s > bestByKey[exact]!.score {
+                    bestByKey[exact] = (v, s)
+                }
+                if let prefix = exact.split(separator: "-").first.map(String.init) {
+                    if bestByKey[prefix] == nil || s > bestByKey[prefix]!.score {
+                        bestByKey[prefix] = (v, s)
+                    }
+                }
+            }
+            let resolved = bestByKey.mapValues(\.voice)
+            await MainActor.run {
+                SystemSpeechPool.shared.cachedVoicesByLang = resolved
+            }
+        }
+    }
+
+    private func preferredVoice(for language: String) -> AVSpeechSynthesisVoice? {
+        warmUp()
+        let lower = language.lowercased()
+        if let exact = cachedVoicesByLang[lower] { return exact }
+        if let prefix = lower.split(separator: "-").first.map(String.init),
+           let broad = cachedVoicesByLang[prefix] { return broad }
+        return AVSpeechSynthesisVoice(language: language)
+    }
+
+    func speak(text: String, language: String, rate: Int, completion: @escaping () -> Void) -> UUID {
+        stopCurrent(invokeCompletion: false)
+        let token = UUID()
+        activeToken = token
+        activeCompletion = completion
+
+        let utterance = AVSpeechUtterance(string: text)
+        utterance.voice = preferredVoice(for: language)
+        let scale = max(0.55, min(1.35, Double(rate) / 165.0))
+        utterance.rate = Float(max(0.3, min(0.65, 0.45 * scale)))
+        synthesizer.speak(utterance)
+        return token
+    }
+
+    func stop(token: UUID) {
+        guard activeToken == token else { return }
+        stopCurrent(invokeCompletion: false)
+    }
+
+    private func stopCurrent(invokeCompletion: Bool) {
+        let cb = activeCompletion
+        activeToken = nil
+        activeCompletion = nil
+        if synthesizer.isSpeaking || synthesizer.isPaused {
+            synthesizer.stopSpeaking(at: .immediate)
+        }
+        if invokeCompletion { cb?() }
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        Task { @MainActor in
+            let cb = self.activeCompletion
+            self.activeToken = nil
+            self.activeCompletion = nil
+            cb?()
+        }
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+        Task { @MainActor in
+            let cb = self.activeCompletion
+            self.activeToken = nil
+            self.activeCompletion = nil
+            cb?()
+        }
+    }
+}
+
+@MainActor
+private final class SpeechPlayback: NSObject, AVAudioPlayerDelegate {
     private var audio: AVAudioPlayer?
-    private var synthesizer: AVSpeechSynthesizer?
+    private var systemToken: UUID?
     private let completion: () -> Void
     private var fallbackText = ""
     private var fallbackLanguage = "en-US"
@@ -247,33 +359,13 @@ private final class SpeechPlayback: NSObject, AVAudioPlayerDelegate, AVSpeechSyn
     }
 
     private func startSystemSpeech() {
-        let utterance = AVSpeechUtterance(string: fallbackText)
-        utterance.voice = preferredVoice(for: fallbackLanguage)
-        let scale = max(0.55, min(1.35, Double(fallbackRate) / 165.0))
-        utterance.rate = Float(max(0.3, min(0.65, 0.45 * scale)))
-        let synth = AVSpeechSynthesizer()
-        synth.delegate = self
-        synthesizer = synth
-        synth.speak(utterance)
-    }
-
-    private func preferredVoice(for language: String) -> AVSpeechSynthesisVoice? {
-        let voices = AVSpeechSynthesisVoice.speechVoices().filter {
-            $0.language.caseInsensitiveCompare(language) == .orderedSame ||
-            $0.language.lowercased().hasPrefix(language.lowercased())
+        systemToken = SystemSpeechPool.shared.speak(
+            text: fallbackText,
+            language: fallbackLanguage,
+            rate: fallbackRate
+        ) { [weak self] in
+            self?.finish()
         }
-        let ranked = voices.sorted { lhs, rhs in
-            func score(_ voice: AVSpeechSynthesisVoice) -> Int {
-                switch voice.quality {
-                case .premium: return 3
-                case .enhanced: return 2
-                case .default: return 1
-                @unknown default: return 0
-                }
-            }
-            return score(lhs) > score(rhs)
-        }
-        return ranked.first ?? AVSpeechSynthesisVoice(language: language)
     }
 
     func stop() {
@@ -282,10 +374,9 @@ private final class SpeechPlayback: NSObject, AVAudioPlayerDelegate, AVSpeechSyn
         audio?.stop()
         audio?.delegate = nil
         audio = nil
-        if let synthesizer {
-            synthesizer.stopSpeaking(at: .immediate)
-            synthesizer.delegate = nil
-            self.synthesizer = nil
+        if let token = systemToken {
+            systemToken = nil
+            SystemSpeechPool.shared.stop(token: token)
         }
     }
 
@@ -295,8 +386,7 @@ private final class SpeechPlayback: NSObject, AVAudioPlayerDelegate, AVSpeechSyn
         audio?.stop()
         audio?.delegate = nil
         audio = nil
-        synthesizer?.delegate = nil
-        synthesizer = nil
+        systemToken = nil
         completion()
     }
 
@@ -319,13 +409,5 @@ private final class SpeechPlayback: NSObject, AVAudioPlayerDelegate, AVSpeechSyn
             self.audio = nil
             self.startSystemSpeech()
         }
-    }
-
-    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-        Task { @MainActor [weak self] in self?.finish() }
-    }
-
-    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
-        Task { @MainActor [weak self] in self?.finish() }
     }
 }

@@ -10,6 +10,9 @@ import re
 import socket
 import sys
 import threading
+import time
+import urllib.error
+import urllib.request
 import uuid
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -283,11 +286,55 @@ class Library:
 class CloudServer(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, address, library, token):
+    def __init__(self, address, library, token, auth_url=""):
         if not isinstance(token, str) or len(token) < 32:
             raise ValueError("SHADOW_CLOUD_TOKEN must contain at least 32 characters")
         self.library, self.token = library, token.encode("utf-8")
+        self.auth_url = str(auth_url or "").strip()
+        self._auth_cache = {}
+        self._auth_cache_lock = threading.Lock()
+        self._auth_opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         super().__init__(address, Handler)
+
+    def authorize(self, authorization_header):
+        supplied = str(authorization_header or "").encode("utf-8")
+        if hmac.compare_digest(supplied, b"Bearer " + self.token):
+            return True
+        if not self.auth_url:
+            return False
+        if not str(authorization_header or "").startswith("Bearer "):
+            return False
+        raw_token = str(authorization_header)[7:].strip()
+        if len(raw_token) < 16 or len(raw_token) > 256:
+            return False
+        cache_key = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+        now = time.monotonic()
+        with self._auth_cache_lock:
+            cached = self._auth_cache.get(cache_key)
+            if cached is not None and cached > now:
+                return True
+        req = urllib.request.Request(
+            self.auth_url,
+            headers={
+                "Authorization": f"Bearer {raw_token}",
+                "Accept": "application/json",
+            },
+            method="GET",
+        )
+        try:
+            with self._auth_opener.open(req, timeout=3) as resp:
+                if resp.status != 200:
+                    return False
+                data = json.loads(resp.read(4096).decode("utf-8"))
+                if not isinstance(data, dict) or not data.get("ok"):
+                    return False
+        except (urllib.error.URLError, TimeoutError, ValueError, OSError):
+            return False
+        with self._auth_cache_lock:
+            if len(self._auth_cache) > 512:
+                self._auth_cache = {k: v for k, v in self._auth_cache.items() if v > now}
+            self._auth_cache[cache_key] = now + 30.0
+        return True
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -340,8 +387,7 @@ class Handler(BaseHTTPRequestHandler):
             path = urlsplit(self.path).path
             if path != PREFIX and not path.startswith(PREFIX + "/"):
                 fail(404, "not_found", "Not found")
-            supplied = self.headers.get("Authorization", "").encode("utf-8")
-            if not hmac.compare_digest(supplied, b"Bearer " + self.server.token):
+            if not self.server.authorize(self.headers.get("Authorization", "")):
                 fail(401, "unauthorized", "Bearer authentication required")
             if self.command == "POST" and path == PREFIX + "/soe/evaluate":
                 self.soe_evaluate()
@@ -596,6 +642,7 @@ def main():
     parser.add_argument("--data-dir", required=True)
     parser.add_argument("--max-media-bytes", type=int, default=500 * 1024**2)
     parser.add_argument("--max-storage-bytes", type=int, default=5 * 1024**3)
+    parser.add_argument("--auth-url", default=os.environ.get("SHADOW_AUTH_URL", ""))
     args = parser.parse_args()
     token = os.environ.get("SHADOW_CLOUD_TOKEN", "")
     if len(token) < 32:
@@ -604,7 +651,7 @@ def main():
         parser.error("Byte limits must be positive")
     try:
         library = Library(args.data_dir, args.max_media_bytes, args.max_storage_bytes)
-        server = CloudServer((args.host, args.port), library, token)
+        server = CloudServer((args.host, args.port), library, token, auth_url=args.auth_url)
     except (ValueError, OSError):
         parser.error(
             "Cannot initialize library safely; inspect configuration or restore backup"

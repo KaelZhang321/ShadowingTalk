@@ -1,33 +1,6 @@
 import Foundation
 import Security
 
-enum TokenVault {
-    private static let service = "com.shadowingtalk.ios.private-library"
-    static func read() -> String {
-        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service, kSecAttrAccount as String: "access-token",
-            kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
-        var result: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
-              let data = result as? Data else { return "" }
-        return String(data: data, encoding: .utf8) ?? ""
-    }
-    static func save(_ token: String) throws {
-        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service, kSecAttrAccount as String: "access-token"]
-        if token.isEmpty { SecItemDelete(query as CFDictionary); return }
-        let attributes: [String: Any] = [kSecValueData as String: Data(token.utf8),
-            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
-        let status = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
-        if status == errSecItemNotFound {
-            let added = SecItemAdd(query.merging(attributes) { _, new in new } as CFDictionary, nil)
-            guard added == errSecSuccess else { throw LibraryError.message("无法安全保存访问令牌（Keychain \(added)）。") }
-        } else if status != errSecSuccess {
-            throw LibraryError.message("无法更新访问令牌（Keychain \(status)）。")
-        }
-    }
-}
-
 struct CloudConfiguration {
     let baseURL: URL
     let token: String
@@ -49,7 +22,7 @@ struct CloudConfiguration {
             throw LibraryError.message("默认要求 HTTPS。HTTP 只允许显式启用的局域网开发地址；不支持公网明文服务。")
         }
         guard !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw LibraryError.message("请填写私人资料库访问令牌。")
+            throw LibraryError.message("请先登录账号以访问云端课程。")
         }
         self.baseURL = url.appendingPathComponent("")
         self.token = token.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -121,7 +94,7 @@ enum CloudAPI {
             case "soe_not_configured", "soe_disabled":
                 throw LibraryError.message(detail?.error.message ?? "服务端尚未配置腾讯云口语评测密钥。")
             case "invalid_audio": throw LibraryError.message("录音格式无法识别，请重新录制。")
-            case "unauthorized", "forbidden": throw LibraryError.message("访问被拒绝，请检查资料库令牌。")
+            case "unauthorized", "forbidden": throw LibraryError.message("登录状态已失效，请重新登录账号。")
             default:
                 throw LibraryError.message(detail?.error.message ?? "评分服务返回 HTTP \(http.statusCode)，请稍后重试。")
             }
@@ -134,7 +107,7 @@ enum CloudAPI {
         guard let http = response as? HTTPURLResponse else { throw LibraryError.message("未收到有效服务响应。") }
         guard (200...299).contains(http.statusCode) else {
             switch http.statusCode {
-            case 401, 403: throw LibraryError.message("访问被拒绝，请检查资料库令牌与服务权限。")
+            case 401, 403: throw LibraryError.message("登录状态已失效，请重新登录账号。")
             case 404: throw LibraryError.message("资料不存在或媒体尚未上传完成。")
             default: throw LibraryError.message("服务返回 HTTP \(http.statusCode)，请稍后重试。")
             }

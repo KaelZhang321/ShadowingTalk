@@ -1,14 +1,84 @@
 import Foundation
 import Combine
 
+struct DailyTrendPoint: Identifiable, Equatable {
+    let id: String
+    let label: String
+    let seconds: Int
+    let isToday: Bool
+}
+
+struct LocalStudyStats: Codable, Equatable {
+    var dailySeconds: [String: Int] = [:]
+    var dailySentences: [String: Int] = [:]
+    var completedCourseIds: [String] = []
+
+    private static let dayFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.calendar = Calendar(identifier: .gregorian)
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd"
+        return f
+    }()
+
+    private static let shortWeekdayFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = "E"
+        return f
+    }()
+
+    static func dayKey(_ date: Date = Date()) -> String {
+        dayFormatter.string(from: date)
+    }
+
+    var todaySeconds: Int { dailySeconds[Self.dayKey()] ?? 0 }
+    var todaySentences: Int { dailySentences[Self.dayKey()] ?? 0 }
+    var completedCoursesCount: Int { completedCourseIds.count }
+
+    func last7Days() -> [DailyTrendPoint] {
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: Date())
+        return (0..<7).reversed().compactMap { offset -> DailyTrendPoint? in
+            guard let date = cal.date(byAdding: .day, value: -offset, to: today) else { return nil }
+            let key = Self.dayKey(date)
+            let label = offset == 0 ? "今" : Self.shortWeekdayFormatter.string(from: date).replacingOccurrences(of: "周", with: "")
+            return DailyTrendPoint(id: key, label: label, seconds: dailySeconds[key] ?? 0, isToday: offset == 0)
+        }
+    }
+
+    var streakDays: Int {
+        let cal = Calendar.current
+        var streak = 0
+        var cursor = cal.startOfDay(for: Date())
+        let todayKey = Self.dayKey(cursor)
+        let hasToday = (dailySeconds[todayKey] ?? 0) > 0 || (dailySentences[todayKey] ?? 0) > 0
+        if !hasToday {
+            guard let yesterday = cal.date(byAdding: .day, value: -1, to: cursor) else { return 0 }
+            cursor = yesterday
+        }
+        while true {
+            let key = Self.dayKey(cursor)
+            if (dailySeconds[key] ?? 0) > 0 || (dailySentences[key] ?? 0) > 0 {
+                streak += 1
+                guard let prev = cal.date(byAdding: .day, value: -1, to: cursor) else { break }
+                cursor = prev
+            } else {
+                break
+            }
+        }
+        return streak
+    }
+}
+
 @MainActor final class LibraryStore: ObservableObject {
-    @Published var address = UserDefaults.standard.string(forKey: "cloud.address") ?? ""
-    @Published var localHTTP = UserDefaults.standard.bool(forKey: "cloud.localHTTP")
-    @Published var token = TokenVault.read()
+    @Published var address = AccountClient.defaultBaseURL
+    @Published var localHTTP = false
+    @Published var token = AccountTokenVault.readCloudToken() ?? AccountTokenVault.read() ?? ""
     @Published var materials: [Material] = []
     @Published var offline: [OfflineItem] = []
     @Published var loading = false
-    @Published var status = "尚未连接"
+    @Published var status = "登录后自动连接"
     @Published var connected = false
     @Published var connectionError: String?
     @Published var error: String?
@@ -17,11 +87,13 @@ import Combine
     @Published var downloadErrors: [String: String] = [:]
     @Published var progress: [String: LocalProgress] = [:]
     @Published var lastMaterial: Material?
-    private var savedToken = TokenVault.read()
+    @Published private(set) var studyStats = LocalStudyStats()
+    @Published private(set) var favoriteCourseIds: Set<String> = []
     private var jobs: [String: Task<Void, Never>] = [:]
     private var retryTask: Task<Void, Never>?
     private let root: URL
-    var serverKey: String { (try? configuration().key) ?? "unconfigured" }
+    private let persistQueue = DispatchQueue(label: "com.shadowingtalk.ios.persist", qos: .utility)
+    var serverKey: String { (try? configuration().key) ?? FileIntegrity.key(AccountClient.defaultBaseURL + "/") }
     var visibleOffline: [OfflineItem] {
         offline.filter { $0.serverKey == serverKey }.sorted { $0.downloadedAt > $1.downloadedAt }
     }
@@ -45,6 +117,13 @@ import Combine
                 let last = try JSONDecoder().decode(OfflineItem.self, from: data)
                 if last.serverKey == serverKey || last.material.isDemo { lastMaterial = last.material }
             }
+            if let data = try? Data(contentsOf: root.appendingPathComponent("study_stats.json")) {
+                studyStats = (try? JSONDecoder().decode(LocalStudyStats.self, from: data)) ?? LocalStudyStats()
+            }
+            if let data = try? Data(contentsOf: root.appendingPathComponent("favorites.json")),
+               let ids = try? JSONDecoder().decode([String].self, from: data) {
+                favoriteCourseIds = Set(ids)
+            }
         } catch { self.error = "本地资料读取失败：\(error.localizedDescription)" }
         if configured {
             Task { @MainActor [weak self] in await self?.refresh() }
@@ -53,45 +132,54 @@ import Combine
     func configuration() throws -> CloudConfiguration {
         try CloudConfiguration(address: address, token: token, allowLocalHTTP: localHTTP)
     }
-    func saveConnection() throws {
-        _ = try configuration()
-        let old = UserDefaults.standard.string(forKey: "cloud.address") ?? ""
-        try TokenVault.save(token)
-        UserDefaults.standard.set(address, forKey: "cloud.address")
-        UserDefaults.standard.set(localHTTP, forKey: "cloud.localHTTP")
-        if old != address || savedToken != token {
-            for task in jobs.values { task.cancel() }
-            materials = []; lastMaterial = nil
-            downloads = [:]; verifying = []; downloadErrors = [:]
-            connected = false; connectionError = nil
-            status = "配置已更换，请重新连接"
+    /// Automatically binds cloud library access to the logged-in user's per-user token.
+    func bindAccountToken(_ cloudToken: String?) {
+        let next = (cloudToken ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        address = AccountClient.defaultBaseURL
+        localHTTP = false
+        if next == token && (connected || loading || next.isEmpty) {
+            return
         }
-        savedToken = token
+        for task in jobs.values { task.cancel() }
+        jobs = [:]
         retryTask?.cancel()
         retryTask = nil
-        if configured {
+        downloads = [:]; verifying = []; downloadErrors = [:]
+        token = next
+        connected = false
+        connectionError = nil
+        if next.isEmpty {
+            materials = []
+            status = "登录后自动连接"
+        } else {
+            status = "正在连接云端课程…"
             Task { @MainActor [weak self] in await self?.refresh() }
         }
     }
     func refresh() async {
         guard !loading else { return }
+        guard configured else {
+            connected = false
+            status = "登录后自动连接"
+            return
+        }
         loading = true; error = nil; connectionError = nil
         defer { loading = false }
         do {
             let config = try configuration()
             let health = try await CloudAPI.get(CloudHealth.self, configuration: config, path: ["health"])
-            guard health.status == "ok", health.version == "1" else { throw LibraryError.message("服务不是兼容的 Cloud v1。") }
+            guard health.status == "ok", health.version == "1" else { throw LibraryError.message("云端服务版本不兼容。") }
             let result = try await CloudAPI.get(MaterialList.self, configuration: config, path: ["materials"])
             guard config.key == serverKey else { return }
             materials = result.items
             connected = true
-            status = "已连接私人资料库 · \(result.items.count) 门"
+            status = "云端课程已连接 · \(result.items.count) 门"
             retryTask?.cancel()
             retryTask = nil
         } catch {
             connected = false
             connectionError = error.localizedDescription
-            status = "连接失败 · 离线资料仍可使用"
+            status = "云端连接重试中 · 离线课程仍可用"
             scheduleRetry()
         }
     }
@@ -128,7 +216,7 @@ import Combine
     }
     func download(_ material: Material) {
         guard connected else {
-            downloadErrors[material.id] = "正在连接私人资料库，会自动重试；本机资料仍可使用。"
+            downloadErrors[material.id] = configured ? "云端连接中，会自动重试；离线课程仍可使用。" : "请先登录账号后再下载课程。"
             return
         }
         guard jobs[material.id] == nil else { return }
@@ -196,13 +284,44 @@ import Combine
     func progressKey(_ material: Material, scope: String) -> String {
         (material.isDemo ? "demo" : serverKey) + ":" + material.id + ":" + scope
     }
+    func isFavorite(_ materialId: String) -> Bool {
+        favoriteCourseIds.contains(materialId)
+    }
+    func toggleFavorite(_ materialId: String) {
+        if favoriteCourseIds.contains(materialId) {
+            favoriteCourseIds.remove(materialId)
+        } else {
+            favoriteCourseIds.insert(materialId)
+        }
+        persistAsync(Array(favoriteCourseIds), "favorites.json")
+    }
     func saveProgress(_ value: LocalProgress, material: Material, scope: String) {
         progress[progressKey(material, scope: scope)] = value
         lastMaterial = material
-        do {
-            try persist(progress, "progress.json")
-            try persist(OfflineItem(material: material, serverKey: serverKey, relativeFile: "", downloadedAt: Date()), "last.json")
-        } catch { self.error = "学习位置未保存：\(error.localizedDescription)" }
+        let progressSnapshot = progress
+        let lastSnapshot = OfflineItem(material: material, serverKey: serverKey, relativeFile: "", downloadedAt: Date())
+        persistAsync(progressSnapshot, "progress.json")
+        persistAsync(lastSnapshot, "last.json")
+    }
+    func recordPractice(seconds: Int = 0, sentences: Int = 0, completedMaterialId: String? = nil) {
+        let key = LocalStudyStats.dayKey()
+        if seconds > 0 {
+            studyStats.dailySeconds[key, default: 0] += seconds
+        }
+        if sentences > 0 {
+            studyStats.dailySentences[key, default: 0] += sentences
+        }
+        if let completedMaterialId, !studyStats.completedCourseIds.contains(completedMaterialId) {
+            studyStats.completedCourseIds.append(completedMaterialId)
+        }
+        persistAsync(studyStats, "study_stats.json")
+    }
+    private func persistAsync<T: Encodable & Sendable>(_ value: T, _ name: String) {
+        let target = root.appendingPathComponent(name)
+        persistQueue.async {
+            guard let data = try? JSONEncoder().encode(value) else { return }
+            try? data.write(to: target, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        }
     }
     private func persist<T: Encodable>(_ value: T, _ name: String) throws {
         let data = try JSONEncoder().encode(value)

@@ -77,6 +77,22 @@ class TestAccountStore(unittest.TestCase):
         self.assertTrue(p3['accepted'])
         self.assertEqual(self.store.get_progress(uid)['payload']['progress']['scores'], [3])
 
+    def test_per_user_cloud_token_and_migration(self):
+        u1 = self.store.register('a@example.com', 'secret123', 'A')
+        u2 = self.store.register('b@example.com', 'secret123', 'B')
+        self.assertTrue(len(u1['cloudToken']) >= 32)
+        self.assertTrue(len(u2['cloudToken']) >= 32)
+        self.assertNotEqual(u1['cloudToken'], u2['cloudToken'])
+
+        # Login returns the same persistent per-user cloudToken
+        login1 = self.store.login('a@example.com', 'secret123')
+        self.assertEqual(login1['cloudToken'], u1['cloudToken'])
+
+        # verify_cloud_token accepts cloudToken and active session token, rejects invalid
+        self.assertEqual(self.store.verify_cloud_token(u1['cloudToken'])['id'], u1['user']['id'])
+        self.assertEqual(self.store.verify_cloud_token(login1['token'])['id'], u1['user']['id'])
+        self.assertIsNone(self.store.verify_cloud_token('invalid-token-value-1234567890'))
+
 
 if __name__ == '__main__':
     unittest.main()

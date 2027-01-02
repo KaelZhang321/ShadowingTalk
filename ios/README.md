@@ -1,6 +1,26 @@
-# 鹦鹉跟读 iOS · 原生开发预览 0.11.2
+# 鹦鹉跟读 iOS · Parrot Shadowing 2.0（v2.0.0）
 
-iOS 17+，SwiftUI / AVPlayer / AVFoundation / URLSession / Keychain，无第三方依赖。产品重设计 02 与 03 的移动端视觉、交互已落地到原生界面：四 Tab「今天 / 课程 / 复习 / 我的」、设计规格 [PRODUCT_DESIGN.md](../docs/ios/PRODUCT_DESIGN.md) 的视觉与交互，以及 0.4 的 Mac 真实课程库（服务器 + 局域网）、词级高亮、连读/弱读/变音标注与 App 图标。0.5 增加字幕独立开关、句中英步进器、97 遍单句循环累计与腾讯云 SOE 发音评分（服务端代理）。**0.6 已签名安装到真机 Luna_iphone（同包名升级）；宿主机没有 Simulator runtime，真机 UI/音频仍需人工验收。** 复盘见 [RETROSPECTIVE_03.md](../docs/ios/RETROSPECTIVE_03.md)、[RETROSPECTIVE_04.md](../docs/ios/RETROSPECTIVE_04.md) 与 [RETROSPECTIVE_05.md](../docs/ios/RETROSPECTIVE_05.md)。 0.6 进一步完成练习页视觉升级：中英字幕合并为一张卡片并共用一个上一句/下一句切换、录音改为按住说话松手结束并放大录音按钮、重听缩小，同时增加卡片层次、渐变、阴影与克制动效（详见 `RETROSPECTIVE_06.md`）。 0.7 进一步把点词页升级为有道词典（释义、双语例句、短语搭配、近义词、同根词、词形变化、词源，失败时回退本机词库），顶部 X 改为直接保存并退出，并整体重构了首页。 0.8 起采用 Nexus 深空暗色界面：首页/跟读/学习库/我的四个底部入口、跟读工作室入口、Shadowing Library 素材库与固定底部开始按钮，并新增浅色外观切换。
+iOS 17+，原生 SwiftUI / AVPlayer / AVFoundation / ActivityKit / AppIntents / Keychain，集成裁剪版 FluidAudio（Kokoro-82M CoreML 离线神经语音）。
+
+## 2.0.0 真机实拍截图（build 39）
+
+| 浅色首页（Light Edition） | 深色首页（Dark Mode） | 跟读工作台入口 |
+|:---:|:---:|:---:|
+| ![Today Light](docs/screenshots-v2.0/01_today_light.png) | ![Today Dark](docs/screenshots-v2.0/02_today_dark.png) | ![Practice Studio](docs/screenshots-v2.0/03_practice_studio.png) |
+| **学习库（3:4 海报网格）** | **沉浸式训练台（97 遍分段）** | **个人中心与 Kokoro 模型** |
+| ![Library](docs/screenshots-v2.0/04_library_grid.png) | ![Workbench](docs/screenshots-v2.0/05_workbench.png) | ![Profile](docs/screenshots-v2.0/06_profile.png) |
+
+### v2.0.0 核心升级（build 27–39）
+- **完整双主题设计系统**：`AppTheme.swift` 统一 Light Edition（雾白 `#F5F7FA` + 青绿 `#0891A5` + 柔和紫 `#8B7CF6`）与 Dark Mode（深空 `#080B12`），支持高对比度与减少动效。
+- **沉浸式训练台与动效体系**：`PracticeViewModel` 架构解耦、高频 `PlaybackClock` / `RecorderMeter` 叶子化隔离；新增可拖动液态透镜进度条、36 柱真实音频波形 + 一键 A/B 连播对比、97 遍全文/分段切换、100LS 遍数达标提醒与单遍重听、SOE 取消评测、七步 7 套视觉特征。
+- **物理动效与零卡顿**：升级 Bézier 缓动与弹簧曲线（`AppMotion`）、`RollingNumberText` 滚动数字、`SlidingPillBar` 弹簧滑动胶囊、表达回顾卡片堆叠拖拽与阈值触感、12MB 词库后台预加载 + O(1) 索引、`SystemSpeechPool` 单例复用。
+- **账号自动绑定云库**：移除手动“私人资料库”配置，登录后自动获取每用户专属 `cloud_token`；注册 `shadowingtalk://practice` 灵动岛直达与 4 条 Siri AppIntents 快捷指令。
+- **本地 Kokoro-82M 离线语音**：支持 HuggingFace 官方源与国内镜像 `hf-mirror.com` 自动探测、补齐 `KokoroVocoder_v2.mlmodelc` 校验；iOS 27 提供实验性开启开关 + 崩溃自动熔断保护。
+- **后续产品规划**：详见 [IOS_ROADMAP_PRD.md](../docs/ios/IOS_ROADMAP_PRD.md)（v2.1 P0 跨端进度与收藏同步 → v2.2 P1 FSRS-6 / AI 精讲 / 视频画面 → v2.3 P2 后台续传 / 提醒 / 设备管理）。
+
+---
+
+## 历史演进记录（0.4 – 0.11.2）
 
 ## 1. 生成并打开工程
 

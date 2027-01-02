@@ -81,10 +81,10 @@ do {
     precondition(LinkageEnvironment.current == .localOnly && LinkageEnvironment.copy(for: conflict) == conflict.headline)
     precondition(LinkageStatus.allCasesForCheck.filter(\.isImplemented) == [.localOnly])
     precondition(LinkageCapability.allCases.count == 10)
-    precondition(LinkageCapability.sendToPhone.stateLabel == "上传与下载可用 · Mac 按钮待开发")
-    precondition(LinkageCapability.pairing.stateLabel == "P1 待开发")
-    precondition(LinkageCapability.reviewSync.stateLabel == "P2 待开发")
-    precondition(LinkageCapability.recording.stateLabel == "P3 待开发")
+    precondition(LinkageCapability.recording.stateLabel == "已上线")
+    precondition(LinkageCapability.progress.stateLabel.contains("v2.1"))
+    precondition(LinkageCapability.reviewSync.stateLabel.contains("v2.2"))
+    precondition(LinkageCapability.sendToPhone.stateLabel.contains("v2.3"))
     precondition(LinkageCapability.allCases.allSatisfy { !$0.detail.isEmpty && !$0.title.isEmpty })
     let annotated = """
     {"id":"mac-course","title":"Mac 课程","version":2,"updatedAt":"2027-01-01T00:00:00Z","media":null,

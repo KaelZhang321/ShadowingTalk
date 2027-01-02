@@ -2,7 +2,7 @@
 
 [![Latest Release](https://img.shields.io/github/v/release/KaelZhang321/ShadowingTalk?label=release)](https://github.com/KaelZhang321/ShadowingTalk/releases/latest) [![Downloads](https://img.shields.io/github/downloads/KaelZhang321/ShadowingTalk/total)](https://github.com/KaelZhang321/ShadowingTalk/releases)
 
-[English](#overview) | [简体中文](#简体中文) · [Project Site](https://KaelZhang321.github.io/ShadowingTalk/) · [Latest Release](https://github.com/KaelZhang321/ShadowingTalk/releases/latest) · **Mac 版 ShadowingTalk v2.2.1**：[说明文档](mac/README.md) · [DMG](https://github.com/KaelZhang321/ShadowingTalk/releases/download/mac-v2.2.1/ShadowingTalk-v2.2.1-macOS-arm64.dmg) · [ZIP](https://github.com/KaelZhang321/ShadowingTalk/releases/download/mac-v2.2.1/ShadowingTalk-v2.2.1-macOS-arm64.zip) · **iOS 版 ShadowingTalk v0.10.4**：[iOS 说明](ios/README.md) · [iOS 页面](https://KaelZhang321.github.io/ShadowingTalk/ios.html) · [Release](https://github.com/KaelZhang321/ShadowingTalk/releases/tag/ios-v0.10.4)
+[English](#overview) | [简体中文](#简体中文) · [Project Site](https://KaelZhang321.github.io/ShadowingTalk/) · [Latest Release](https://github.com/KaelZhang321/ShadowingTalk/releases/latest) · **Mac 版 ShadowingTalk v2.2.1**：[说明文档](mac/README.md) · [DMG](https://github.com/KaelZhang321/ShadowingTalk/releases/download/mac-v2.2.1/ShadowingTalk-v2.2.1-macOS-arm64.dmg) · [ZIP](https://github.com/KaelZhang321/ShadowingTalk/releases/download/mac-v2.2.1/ShadowingTalk-v2.2.1-macOS-arm64.zip) · **iOS 版 ShadowingTalk v2.0.0**：[iOS 说明](ios/README.md) · [iOS 页面](https://KaelZhang321.github.io/ShadowingTalk/ios.html) · [Release](https://github.com/KaelZhang321/ShadowingTalk/releases/tag/ios-v2.0.0)
 
 ## Overview
 
@@ -73,17 +73,28 @@ adb install -r tv/dist/shadowing-tv.apk
 
 Requires JDK 17+, Android SDK 35 + build-tools 35, Python 3, `yt-dlp`, and (for full-catalog sync) Node 18+ and Chrome. Full guide: [tv/docs/README.md](tv/docs/README.md) · HTTP API: [tv/docs/API.md](tv/docs/API.md).
 
-## iOS app · ShadowingTalk for iPhone
+## iOS app · ShadowingTalk 2.0 for iPhone
 
-A native SwiftUI iPhone app with the **Nexus** dark-first design system: four tabs (首页 / 跟读 / 学习库 / 我的), a full-screen practice workbench, and real course data exported from the Mac library.
+A native SwiftUI iPhone app completely rebuilt around **Parrot Shadowing 2.0** — featuring full adaptive **Light Edition** (fog white `#F5F7FA` + teal `#0891A5`) and **Dark Mode** (`#080B12` + electric cyan `#55D6E8` + violet `#A78BFA`), spatial Audio Core, real waveform pronunciation comparison, offline Kokoro-82M neural TTS, and refined spring/bezier micro-interactions.
 
-- **Real Mac library** — courses, sections, sentence timing, word timing and liaison/weak-form annotations imported from the private Mac library service; supported on remote HTTPS or LAN.
-- **Training** — 7-step shadowing and 100LS five-stage workflow, merged EN/CN subtitle card with one shared sentence stepper, independent EN/CN toggles, single-sentence loop (including 97-pass per-sentence counts), automatic follow-along countdown in the 片段听说循环 step.
-- **Pronunciation & dictionary** — press-and-hold 16 kHz recording with Tencent Cloud SOE scoring, 原声 vs 我的录音 comparison, and Youdao dictionary cards (definitions, examples, collocations, synonyms, word forms, etymology) with bundled Mac lexicon fallback.
-- **Offline & system** — foreground downloads with SHA-256 verification, offline playback, Lock Screen Now Playing, Dynamic Island / Live Activity via the `ShadowingLiveActivity` widget extension, light / dark / follow-system appearance, large text and reduced motion.
-- **Accounts** — login/register against the account service, Keychain session token, and reserved `GET/POST /api/sync/progress` snapshot schema (`docs/ACCOUNT_SYNC_API.md`); cross-device progress mapping is reserved for a later release.
+### iOS 2.0 Screenshots / 真机实拍截图
 
-> **v0.10.4 (build 18)** is installed on a personal test device. A public signed IPA is not distributed because Apple Developer signing requires the owner's device UDIDs; build from source with Xcode 27+ / iOS 17+ and `xcodegen generate --spec ios/project.yml`. See [ios/README.md](ios/README.md), [docs/ios/PRODUCT_DESIGN.md](docs/ios/PRODUCT_DESIGN.md), and the [iOS page](https://KaelZhang321.github.io/ShadowingTalk/ios.html). Account / SOE / Youdao features require network and server-side configuration.
+Real captures from **iOS v2.0.0 (build 39)** on iPhone (click any screenshot for full resolution; originals in [`ios/docs/screenshots-v2.0/`](ios/docs/screenshots-v2.0/)):
+
+| | | |
+|:---:|:---:|:---:|
+| <a href="ios/docs/screenshots-v2.0/01_today_light.png"><img src="assets/screens/ios-v2.0-01_today_light.jpg" width="240" alt="iOS 2.0 Today Light Edition"></a><br>**Today · Light Edition**<br>浅色首页与每日进度环 | <a href="ios/docs/screenshots-v2.0/02_today_dark.png"><img src="assets/screens/ios-v2.0-02_today_dark.jpg" width="240" alt="iOS 2.0 Today Dark Mode"></a><br>**Today · Dark Mode**<br>深空暗色首页与 7 日趋势 | <a href="ios/docs/screenshots-v2.0/03_practice_studio.png"><img src="assets/screens/ios-v2.0-03_practice_studio.jpg" width="240" alt="iOS 2.0 Practice Studio"></a><br>**Practice Studio**<br>7 Steps & 100LS 动态声波入口 |
+| <a href="ios/docs/screenshots-v2.0/04_library_grid.png"><img src="assets/screens/ios-v2.0-04_library_grid.jpg" width="240" alt="iOS 2.0 Library 3:4 Poster Grid"></a><br>**Library · 3:4 Posters**<br>流媒体海报学习库与收藏筛选 | <a href="ios/docs/screenshots-v2.0/05_workbench.png"><img src="assets/screens/ios-v2.0-05_workbench.jpg" width="240" alt="iOS 2.0 Immersive Training Workbench"></a><br>**Immersive Studio**<br>100LS 97 遍分段盲跟与液态进度条 | <a href="ios/docs/screenshots-v2.0/06_profile.png"><img src="assets/screens/ios-v2.0-06_profile.jpg" width="240" alt="iOS 2.0 Profile & Offline Kokoro Neural Speech"></a><br>**Profile & Kokoro TTS**<br>个人中心与离线神经语音模型 |
+
+### Key Highlights (v2.0.0)
+
+- **Dual Adaptive Themes & Motion System** — Dedicated Light Edition & Dark Mode token system (`AppTheme.swift`), custom Bézier & spring physics (`AppMotion`), `RollingNumberText` slot-machine counters, `SlidingPillBar` spring indicators, Liquid Glass specular rim dock & scrubbing time lens, and tactile card-stack drag review.
+- **Immersive Training Workbench** — 7-Step Shadowing (with 7 stage-specific acoustic visuals) & 100LS 5-stage workflow; 10/20/30/40 loop selector with automatic follow countdown & single-play-after-goal; 97-round section picker (`全文 / 第 1 段 / 第 2 段…`); interactive seek slider, pause/resume/stop, single-sentence loop, and instant zero-jank sentence stepping.
+- **Real Waveform SOE & A/B Compare** — Press-and-hold 16 kHz recording with Tencent Cloud SOE-N scoring, 36-bar real audio waveform envelopes with live playhead sweep, one-tap **A/B 连播对比**, word-level phoneme details, and cancelable evaluation.
+- **Offline Kokoro-82M Neural Speech & Dictionary** — Bundled 12MB Mac lexicon (async preloaded with O(1) index) + Youdao online dictionary with auto-pronunciation, US/UK phonetic audio, example playback, FluidAudio/Kokoro-82M CoreML offline model management (auto HuggingFace / `hf-mirror` fallback + iOS 27 experimental toggle with crash circuit breaker).
+- **Zero-Config Account Cloud Binding & System Integration** — Logging in automatically binds a per-user `cloud_token` (no manual server/token setup); SHA-256 verified offline downloads, Dynamic Island & Lock Screen Live Activity (`shadowingtalk://practice`), and 4 native Siri AppIntents shortcuts.
+
+> **v2.0.0 (build 39)** is verified and installed on a personal test iPhone. A public signed IPA is not distributed because Apple Developer signing requires the owner's device UDIDs; build from source with Xcode / iOS 17+ and `xcodegen generate --spec ios/project.yml`. See [ios/README.md](ios/README.md), [docs/ios/IOS_ROADMAP_PRD.md](docs/ios/IOS_ROADMAP_PRD.md), and the [iOS page](https://KaelZhang321.github.io/ShadowingTalk/ios.html).
 
 
 

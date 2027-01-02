@@ -127,6 +127,10 @@ struct AccountClient {
         return response.user
     }
 
+    func meSession(token: String) async throws -> AccountMeResponse {
+        try await request(AccountMeResponse.self, path: "/api/auth/me", token: token, timeout: 10)
+    }
+
     func pullProgress(token: String) async throws -> AccountSyncPullResponse {
         try await request(AccountSyncPullResponse.self, path: "/api/sync/progress", token: token, timeout: 25)
     }

@@ -59,12 +59,14 @@ public struct AccountUser: Codable, Equatable, Identifiable, Sendable {
 public struct AccountAuthResponse: Codable, Equatable, Sendable {
     public var ok: Bool?
     public var token: String
+    public var cloudToken: String?
     public var expiresAt: Double?
     public var user: AccountUser
 
-    public init(ok: Bool? = true, token: String, expiresAt: Double? = nil, user: AccountUser) {
+    public init(ok: Bool? = true, token: String, cloudToken: String? = nil, expiresAt: Double? = nil, user: AccountUser) {
         self.ok = ok
         self.token = token
+        self.cloudToken = cloudToken
         self.expiresAt = expiresAt
         self.user = user
     }
@@ -73,10 +75,12 @@ public struct AccountAuthResponse: Codable, Equatable, Sendable {
 public struct AccountMeResponse: Codable, Equatable, Sendable {
     public var ok: Bool?
     public var user: AccountUser
+    public var cloudToken: String?
 
-    public init(ok: Bool? = true, user: AccountUser) {
+    public init(ok: Bool? = true, user: AccountUser, cloudToken: String? = nil) {
         self.ok = ok
         self.user = user
+        self.cloudToken = cloudToken
     }
 }
 

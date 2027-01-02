@@ -24,13 +24,33 @@ def _auth_user(handler, store):
     return user, token
 
 
+def _is_direct_loopback(handler):
+    host = (handler.client_address[0] if getattr(handler, 'client_address', None) else '') or ''
+    if host not in ('127.0.0.1', '::1'):
+        return False
+    if handler.headers.get('X-Forwarded-For') or handler.headers.get('X-Real-IP'):
+        return False
+    return True
+
+
 def handle_get(handler, path, query, store):
-    """处理 GET /api/auth/me 与 GET /api/sync/progress。返回 HTTP code。"""
+    """处理 GET /api/auth/me、/api/auth/verify-cloud-token 与 GET /api/sync/progress。返回 HTTP code。"""
+    if path == '/api/auth/verify-cloud-token':
+        if not _is_direct_loopback(handler):
+            handler._send(403, {'ok': False, 'error': 'forbidden', 'detail': 'internal only'})
+            return 403
+        token = _bearer(handler)
+        user = store.verify_cloud_token(token) if token else None
+        if user is None:
+            handler._send(401, {'ok': False, 'error': 'unauthorized', 'detail': 'invalid cloud token'})
+            return 401
+        handler._send(200, {'ok': True, 'user': user})
+        return 200
     if path == '/api/auth/me':
         user, _ = _auth_user(handler, store)
         if user is None:
             return 401
-        handler._send(200, {'ok': True, 'user': user})
+        handler._send(200, {'ok': True, 'user': user, 'cloudToken': store.get_cloud_token(user['id'])})
         return 200
     if path == '/api/sync/progress':
         user, _ = _auth_user(handler, store)

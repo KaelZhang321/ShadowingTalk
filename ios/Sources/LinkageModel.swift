@@ -52,43 +52,46 @@ enum LinkageStatus: Equatable {
 }
 
 enum LinkageCapability: String, CaseIterable, Identifiable {
-    case pairing, sendToPhone, annotations, progress, reviewSync, expressions, handoff, push, lan, recording
+    case recording, annotations, pairing, progress, expressions, reviewSync, sendToPhone, push, handoff, lan
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .pairing: return "配对与设备令牌"
-        case .sendToPhone: return "从 Mac 发送到手机"
-        case .annotations: return "精讲与连读标注随课"
-        case .progress: return "学习进度续学与冲突选择"
-        case .reviewSync: return "FSRS 复习同步"
-        case .expressions: return "生词、短语与收藏同步"
-        case .handoff: return "Handoff"
-        case .push: return "后台推送"
-        case .lan: return "局域网快传"
         case .recording: return "录音与发音评估"
+        case .annotations: return "连读标注、词典与 AI 精讲"
+        case .pairing: return "账号凭据与多设备管理"
+        case .progress: return "学习进度跨端续学与冲突选择"
+        case .expressions: return "生词、短语与收藏双向同步"
+        case .reviewSync: return "FSRS-6 科学复习同步"
+        case .sendToPhone: return "从 Mac 一键发送到手机"
+        case .push: return "学习与复习提醒推送"
+        case .handoff: return "Handoff 跨设备接力"
+        case .lan: return "局域网快传"
         }
     }
     var stateLabel: String {
         switch self {
-        case .sendToPhone: return "上传与下载可用 · Mac 按钮待开发"
-        case .pairing, .annotations, .progress: return "P1 待开发"
-        case .reviewSync, .expressions: return "P2 待开发"
-        case .handoff, .push, .lan, .recording: return "P3 待开发"
+        case .recording: return "已上线"
+        case .annotations: return "连读/词典已上线 · AI 精讲 v2.2"
+        case .pairing: return "账号自动绑定已上线 · 设备管理 v2.3"
+        case .progress, .expressions: return "v2.1 规划中（P0）"
+        case .reviewSync: return "v2.2 规划中（P1）"
+        case .sendToPhone, .push: return "v2.3 规划中（P2）"
+        case .handoff, .lan: return "v2.4 规划中（P3）"
         }
     }
     var detail: String {
         switch self {
-        case .pairing: return "Mac 展示二维码，手机扫码换取可撤销设备令牌（当前仅静态单令牌）。"
-        case .sendToPhone: return "云库上传工具可传课程与字幕，手机可下载；Mac 内「发送到手机」按钮尚未实现。"
-        case .annotations: return "Cloud v1 字幕尚不含精讲、连读与词义字段，暂无可随课下载的标注。"
-        case .progress: return "当前学习位置只保存在本机；与 Mac 合并、冲突选择尚未实现。"
-        case .reviewSync: return "Mac 已有 FSRS 接口；手机尚未接入，也未做多用户隔离。"
-        case .expressions: return "本机收藏不上传，双向同步与删除传播尚未实现。"
-        case .handoff: return "需要同一 Apple ID，规划为辅助入口，不是主同步方式。"
-        case .push: return "课程更新与复习提醒推送尚未实现。"
-        case .lan: return "同局域网 Bonjour 快速传输尚未实现。"
-        case .recording: return "手机不录音、不评分；录音对比与发音评估规划在后续阶段。"
+        case .recording: return "已支持按住录音、腾讯云 SOE-N 实时评分、36 柱真实声波包络、一键 A/B 连播对比与逐词音素分析。"
+        case .annotations: return "已支持随课连读/弱读/变音标注、12MB 本机词库与有道词典查词发音；AI 句型精讲规划在 v2.2 接入。"
+        case .pairing: return "登录账号已自动绑定个人专属云端凭据，无需扫码或手动填令牌；多设备会话查看与吊销规划在 v2.3。"
+        case .progress: return "服务端同步接口与快照结构已就绪，iOS 学习进度合并、自动续学与冲突选择规划在 v2.1 落地。"
+        case .expressions: return "当前生词、短语与整句保存在本机；跨端双向同步与软删除传播规划在 v2.1 落地。"
+        case .reviewSync: return "Mac 与服务端已运行 21 参数 FSRS-6 模型；iOS 间隔排期调度与跨端到期队列规划在 v2.2 落地。"
+        case .sendToPhone: return "云端课程上传与手机离线 SHA-256 下载已可用；Mac 端原生界面「一键发送到手机」按钮规划在 v2.3。"
+        case .push: return "每日学习/复习本地提醒规划在 v2.3，课程更新远程 APNs 推送规划在 v2.4。"
+        case .handoff: return "同 Apple ID 下从 Mac 一键接力到 iPhone 继续训练，规划在 v2.4。"
+        case .lan: return "同局域网 Bonjour 直传大视频与音频，规划在 v2.4。"
         }
     }
 }

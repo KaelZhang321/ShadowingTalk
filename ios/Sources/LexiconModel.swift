@@ -62,9 +62,45 @@ struct Lexicon: Decodable {
 }
 
 enum LexiconStore {
-    private static let loaded: Lexicon = loadBundled()
+    private static let lock = NSLock()
+    private static var cachedLexicon: Lexicon?
+    private static var cachedLemmaIndex: [String: String] = [:]
+    private static var preloadStarted = false
 
-    static var shared: Lexicon { loaded }
+    static var shared: Lexicon {
+        lock.lock()
+        let existing = cachedLexicon
+        lock.unlock()
+        if let existing { return existing }
+        preloadAsync()
+        return .empty
+    }
+
+    /// Loads the bundled 12MB lexicon and builds an O(1) lemma index on a background thread.
+    static func preloadAsync() {
+        lock.lock()
+        if preloadStarted {
+            lock.unlock()
+            return
+        }
+        preloadStarted = true
+        lock.unlock()
+
+        DispatchQueue.global(qos: .utility).async {
+            let value = loadBundled()
+            var index: [String: String] = [:]
+            index.reserveCapacity(value.words.count)
+            for (k, word) in value.words where !word.lemma.isEmpty {
+                if index[word.lemma] == nil {
+                    index[word.lemma] = k
+                }
+            }
+            lock.lock()
+            cachedLexicon = value
+            cachedLemmaIndex = index
+            lock.unlock()
+        }
+    }
 
     static func load(data: Data) throws -> Lexicon {
         try JSONDecoder().decode(Lexicon.self, from: data)
@@ -91,9 +127,30 @@ enum LexiconStore {
         return a < b ? String(chars[a..<b]) : ""
     }
 
-    static func lookup(_ raw: String, in lexicon: Lexicon = LexiconStore.shared) -> Lexicon.Word? {
+    static func lookup(_ raw: String) -> Lexicon.Word? {
         let key = normalize(raw)
         guard !key.isEmpty else { return nil }
+        lock.lock()
+        let lexicon = cachedLexicon
+        let lemmaIndex = cachedLemmaIndex
+        lock.unlock()
+        guard let lexicon else {
+            preloadAsync()
+            return nil
+        }
+        if let direct = lookupCandidates(key, in: lexicon) { return direct }
+        if let mappedKey = lemmaIndex[key] { return lexicon.words[mappedKey] }
+        return nil
+    }
+
+    static func lookup(_ raw: String, in lexicon: Lexicon) -> Lexicon.Word? {
+        let key = normalize(raw)
+        guard !key.isEmpty else { return nil }
+        if let direct = lookupCandidates(key, in: lexicon) { return direct }
+        return lexicon.words.values.first { $0.lemma == key }
+    }
+
+    private static func lookupCandidates(_ key: String, in lexicon: Lexicon) -> Lexicon.Word? {
         if let direct = lexicon.words[key] { return direct }
         let candidates: [String] = [
             key.hasSuffix("'s") ? String(key.dropLast(2)) : key,
@@ -103,9 +160,9 @@ enum LexiconStore {
             key.hasSuffix("ing") ? String(key.dropLast(3)) : key,
             key.hasSuffix("ed") ? String(key.dropLast(2)) : key
         ]
-        for candidate in candidates {
+        for candidate in candidates where candidate != key {
             if let found = lexicon.words[candidate] { return found }
         }
-        return lexicon.words.values.first { $0.lemma == key }
+        return nil
     }
 }

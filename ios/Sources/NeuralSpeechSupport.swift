@@ -56,15 +56,64 @@ enum NeuralVoicePreferences {
 }
 
 enum NeuralSpeechSafety {
+    static let experimentalKey = "shadow.speech.allowExperimentalOS27"
+    static let inFlightKey = "shadow.speech.kokoroInFlight"
+    static let circuitTrippedKey = "shadow.speech.kokoroCircuitTripped"
+
     /// Matches FluidAudio's documented crash-prone OS lines for Kokoro Core ML.
     static func isCrashProne(_ version: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) -> Bool {
         if version.majorVersion >= 27 { return true }
         if version.majorVersion == 26 && version.minorVersion >= 4 { return true }
         return false
     }
+
+    static var isExperimentalEnabled: Bool {
+        get { UserDefaults.standard.bool(forKey: experimentalKey) }
+        set {
+            UserDefaults.standard.set(newValue, forKey: experimentalKey)
+            if newValue {
+                UserDefaults.standard.set(false, forKey: circuitTrippedKey)
+            }
+        }
+    }
+
+    static var didTripCircuitBreaker: Bool {
+        UserDefaults.standard.bool(forKey: circuitTrippedKey)
+    }
+
+    /// True when Kokoro Core ML synthesis is allowed to run (always on safe OS; opt-in with crash breaker on iOS 26.4+/27).
+    static var canRunKokoro: Bool {
+        !isCrashProne() || isExperimentalEnabled
+    }
+
+    /// Detects if a prior uncatchable native crash occurred inside Kokoro Core ML and trips the circuit breaker.
+    static func checkCrashGuardOnLaunch() {
+        let defaults = UserDefaults.standard
+        if defaults.bool(forKey: inFlightKey) {
+            defaults.set(false, forKey: inFlightKey)
+            defaults.set(false, forKey: experimentalKey)
+            defaults.set(true, forKey: circuitTrippedKey)
+        }
+    }
+
+    static func beginKokoroOperation() {
+        UserDefaults.standard.set(true, forKey: inFlightKey)
+    }
+
+    static func endKokoroOperation() {
+        UserDefaults.standard.set(false, forKey: inFlightKey)
+    }
+
     static var warning: String? {
         guard isCrashProne() else { return nil }
-        return "当前 iOS 版本（\(ProcessInfo.processInfo.operatingSystemVersion.majorVersion).\(ProcessInfo.processInfo.operatingSystemVersion.minorVersion)）存在 Kokoro Core ML 已知崩溃风险，已自动使用系统语音回退；模型仍可下载，待系统版本修复后启用。"
+        let ver = "\(ProcessInfo.processInfo.operatingSystemVersion.majorVersion).\(ProcessInfo.processInfo.operatingSystemVersion.minorVersion)"
+        if didTripCircuitBreaker {
+            return "检测到上次本地神经语音在 iOS \(ver) 触发了系统底层异常，已自动熔断并切回系统语音。"
+        }
+        if isExperimentalEnabled {
+            return "已在 iOS \(ver) 实验性开启本地 Kokoro（无 Metal 路径）；若遇系统底层偶发闪退，下次启动将自动熔断切回系统语音。"
+        }
+        return "当前 iOS \(ver) 存在 Apple Core ML/BNNS 已知偶发崩溃风险，默认使用系统语音；下载模型后可在下方实验性开启并附带自动熔断保护。"
     }
 }
 
@@ -169,10 +218,17 @@ final class LocalSpeechModelManager: ObservableObject {
         if let root = SpeechModelStorage.activeCompleteRoot() {
             activeDirectory = root
             isUsingLegacyDirectory = root != directory
-            let bytes = SpeechModelStorage.directorySize(root)
             let verified = FileManager.default.fileExists(atPath: root.appendingPathComponent("shadow-installation.json").path) && !isUsingLegacyDirectory
-            phase = .ready(bytes: bytes, verified: verified)
-            statusDetail = "本地 Kokoro 模型已安装 · \(SpeechModelStorage.formatBytes(bytes))\(verified ? " · 已校验" : "")"
+            phase = .ready(bytes: 0, verified: verified)
+            statusDetail = "本地 Kokoro 模型已安装\(verified ? " · 已校验" : "")"
+            Task.detached(priority: .utility) {
+                let bytes = SpeechModelStorage.directorySize(root)
+                await MainActor.run { [weak self] in
+                    guard let self, self.downloadTask == nil, self.activeDirectory == root else { return }
+                    self.phase = .ready(bytes: bytes, verified: verified)
+                    self.statusDetail = "本地 Kokoro 模型已安装 · \(SpeechModelStorage.formatBytes(bytes))\(verified ? " · 已校验" : "")"
+                }
+            }
         } else {
             activeDirectory = nil
             isUsingLegacyDirectory = false
@@ -184,46 +240,79 @@ final class LocalSpeechModelManager: ObservableObject {
     func startDownload() {
         guard downloadTask == nil else { return }
         if phase.isReady && !isUsingLegacyDirectory { return }
-        phase = .downloading(progress: 0)
-        statusDetail = "正在准备语音资源…"
+        phase = .downloading(progress: 1)
+        statusDetail = "正在检测最快模型下载源…"
         downloadTask = Task { [weak self] in
             guard let self else { return }
             do {
                 try FileManager.default.createDirectory(at: self.directory, withIntermediateDirectories: true)
                 let previousOffline = ModelHub.offlineMode
+                let previousBaseURL = ModelRegistry.baseURL
                 ModelHub.offlineMode = false
-                defer { ModelHub.offlineMode = previousOffline }
+                defer {
+                    ModelHub.offlineMode = previousOffline
+                    ModelRegistry.baseURL = previousBaseURL
+                }
 
-                try await KokoroAneResourceDownloader.ensureModels(directory: self.directory) { [weak self] progress in
-                    let percent = min(100, max(0, Int(progress.fractionCompleted * 100)))
+                let (baseURL, sourceLabel) = try await Self.resolveReachableRegistry()
+                try Task.checkCancellation()
+                ModelRegistry.baseURL = baseURL
+
+                self.applyProgress(4, stage: "正在下载核心语音模型（\(sourceLabel)）")
+                try await KokoroAneResourceDownloader.ensureModels(
+                    directory: self.directory,
+                    additionalModelNames: [ModelNames.KokoroAne.vocoderFloat32]
+                ) { [weak self] progress in
+                    // ModelHub reserves 0.0-0.5 for network download and 0.5-1.0 for CoreML compile.
+                    let normalized = min(1.0, max(0.0, progress.fractionCompleted * 2.0))
+                    let percent = 4 + Int((normalized * 68.0).rounded())
                     Task { @MainActor [weak self] in
-                        self?.applyProgress(percent)
+                        self?.applyProgress(percent, stage: "正在下载核心语音模型（\(sourceLabel)）")
                     }
                 }
                 try Task.checkCancellation()
-                try await KokoroAneResourceDownloader.ensureG2PAssets(directory: self.directory)
-                _ = await KokoroAneResourceDownloader.ensureEnglishLexicon(directory: self.directory)
+
+                self.applyProgress(73, stage: "正在下载 G2P 音素引擎（\(sourceLabel)）")
+                try await KokoroAneResourceDownloader.ensureG2PAssets(directory: self.directory) { [weak self] progress in
+                    let normalized = min(1.0, max(0.0, progress.fractionCompleted * 2.0))
+                    let percent = 73 + Int((normalized * 15.0).rounded())
+                    Task { @MainActor [weak self] in
+                        self?.applyProgress(percent, stage: "正在下载 G2P 音素引擎（\(sourceLabel)）")
+                    }
+                }
                 try Task.checkCancellation()
+
+                self.applyProgress(89, stage: "正在下载美式音标词典（\(sourceLabel)）")
+                _ = try await KokoroAneResourceDownloader.ensureLexiconCache("us_lexicon_cache.json", directory: self.directory)
+                try Task.checkCancellation()
+
                 let repoDir = self.directory.appendingPathComponent("kokoro-82m-coreml/ANE", isDirectory: true)
-                for voice in NeuralSpeechVoice.allCases {
+                for (idx, voice) in NeuralSpeechVoice.allCases.enumerated() {
+                    self.applyProgress(93 + idx * 3, stage: "正在下载 \(voice.shortName) 声线")
                     try await KokoroAneResourceDownloader.ensureVoicePack(voice.rawValue, repoDirectory: repoDir)
                 }
                 try Task.checkCancellation()
+
                 self.phase = .verifying
-                self.statusDetail = "正在校验模型文件…"
+                self.statusDetail = "正在校验模型完整性…"
                 let missing = SpeechModelStorage.missingRelativePaths(in: self.directory)
                 guard missing.isEmpty else {
                     throw NSError(domain: "LocalSpeechModel", code: 1, userInfo: [NSLocalizedDescriptionKey: "模型文件不完整：缺少 \(missing.prefix(3).joined(separator: ", "))"])
                 }
                 var verified = false
-                if !NeuralSpeechSafety.isCrashProne() {
+                if NeuralSpeechSafety.canRunKokoro {
+                    NeuralSpeechSafety.beginKokoroOperation()
+                    defer { NeuralSpeechSafety.endKokoroOperation() }
                     let engine = KokoroAneManager(variant: .english, defaultVoice: "af_heart", directory: self.directory)
                     try await engine.initialize(preloadVoices: Set(NeuralSpeechVoice.allCases.map(\.rawValue)))
                     await engine.cleanup()
                     verified = true
                 }
                 try Task.checkCancellation()
-                let bytes = SpeechModelStorage.directorySize(self.directory)
+                let targetDir = self.directory
+                let bytes = await Task.detached(priority: .utility) {
+                    SpeechModelStorage.directorySize(targetDir)
+                }.value
                 let manifest: [String: Any] = [
                     "formatVersion": 1,
                     "verifiedAt": ISO8601DateFormatter().string(from: Date()),
@@ -238,27 +327,76 @@ final class LocalSpeechModelManager: ObservableObject {
                 self.phase = .ready(bytes: bytes, verified: verified)
                 self.statusDetail = verified
                     ? "本地神经语音已就绪（CoreML 离线）· \(SpeechModelStorage.formatBytes(bytes)) · 已校验"
-                    : "模型已下载 · \(SpeechModelStorage.formatBytes(bytes)) · 当前 iOS 版本使用系统语音回退"
-                if !NeuralSpeechSafety.isCrashProne() {
+                    : "模型已下载 · \(SpeechModelStorage.formatBytes(bytes)) · 可在下方实验性开启或使用系统语音"
+                if NeuralSpeechSafety.canRunKokoro {
                     await NaturalSpeechRenderer.shared.reloadModels()
                     await NaturalSpeechRenderer.shared.warmUpIfAvailable()
                 }
             } catch is CancellationError {
                 self.phase = .notInstalled
-                self.statusDetail = "已取消下载；当前使用系统语音回退"
+                self.statusDetail = "已取消下载；已下载分片已保留，可继续下载"
             } catch {
                 self.phase = .failed(error.localizedDescription)
-                self.statusDetail = "下载或校验失败：\(error.localizedDescription)"
+                self.statusDetail = "下载失败：\(error.localizedDescription)"
             }
             self.downloadTask = nil
             self.objectWillChange.send()
         }
     }
 
-    private func applyProgress(_ percent: Int) {
+    private static func resolveReachableRegistry() async throws -> (baseURL: String, label: String) {
+        let candidates: [(base: String, label: String)] = [
+            ("https://huggingface.co", "HuggingFace 官方源"),
+            ("https://hf-mirror.com", "国内镜像源")
+        ]
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 6
+        config.timeoutIntervalForResource = 8
+        config.waitsForConnectivity = false
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+
+        let results: [(index: Int, base: String, label: String, ok: Bool)] = await withTaskGroup(of: (Int, String, String, Bool).self) { group in
+            for (idx, item) in candidates.enumerated() {
+                group.addTask {
+                    guard let url = URL(string: "\(item.base)/api/models/FluidInference/kokoro-82m-coreml/tree/main/ANE") else {
+                        return (idx, item.base, item.label, false)
+                    }
+                    var req = URLRequest(url: url)
+                    req.timeoutInterval = 6
+                    do {
+                        let (data, resp) = try await session.data(for: req)
+                        guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
+                              let first = data.first(where: { $0 != 0x20 && $0 != 0x0A && $0 != 0x0D && $0 != 0x09 }),
+                              first == UInt8(ascii: "[") else {
+                            return (idx, item.base, item.label, false)
+                        }
+                        return (idx, item.base, item.label, true)
+                    } catch {
+                        return (idx, item.base, item.label, false)
+                    }
+                }
+            }
+            var collected: [(Int, String, String, Bool)] = []
+            for await r in group { collected.append(r) }
+            return collected.sorted { $0.0 < $1.0 }
+        }
+
+        if let best = results.first(where: { $0.ok }) {
+            return (best.base, best.label)
+        }
+        throw NSError(
+            domain: "LocalSpeechModel",
+            code: 2,
+            userInfo: [NSLocalizedDescriptionKey: "无法连接模型服务器（HuggingFace 官方源与国内镜像源均不可达），请检查网络后重试。"]
+        )
+    }
+
+    private func applyProgress(_ percent: Int, stage: String) {
         guard case .downloading = phase else { return }
-        phase = .downloading(progress: max(phaseProgress, percent))
-        statusDetail = "正在下载语音模型 \(max(phaseProgress, percent))%…"
+        let next = min(99, max(phaseProgress, percent))
+        phase = .downloading(progress: next)
+        statusDetail = "\(stage) \(next)%…"
     }
     private var phaseProgress: Int {
         if case .downloading(let value) = phase { return value }
@@ -282,25 +420,65 @@ final class LocalSpeechModelManager: ObservableObject {
 }
 
 struct LocalSpeechModelSection: View {
-    @StateObject private var manager = LocalSpeechModelManager.shared
+    @ObservedObject private var manager = LocalSpeechModelManager.shared
     @AppStorage(NeuralVoicePreferences.key) private var selectedVoiceRaw = NeuralSpeechVoice.heart.rawValue
+    @AppStorage(NeuralSpeechSafety.experimentalKey) private var experimentalEnabled = false
+    @AppStorage(NeuralSpeechSafety.circuitTrippedKey) private var circuitTripped = false
+    private let previewOwner = UUID()
+
+    private var activeEngineLabel: String {
+        if manager.phase.isReady && NeuralSpeechSafety.canRunKokoro {
+            return "Kokoro 离线神经语音"
+        }
+        return "iOS 系统语音"
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 12) {
                 iconTile
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("本地神经语音模型").font(.subheadline.weight(.semibold)).foregroundStyle(Brand.ink)
+                    HStack(spacing: 6) {
+                        Text("本地神经语音模型").font(.subheadline.weight(.semibold)).foregroundStyle(Brand.ink)
+                        Spacer(minLength: 4)
+                        Badge(activeEngineLabel, color: manager.phase.isReady && NeuralSpeechSafety.canRunKokoro ? Brand.success : Brand.muted)
+                    }
                     Text(manager.statusDetail.isEmpty ? "尚未下载；当前使用系统语音回退" : manager.statusDetail)
-                        .font(.caption).foregroundStyle(Brand.muted)
+                        .font(.caption)
+                        .foregroundStyle(isFailedPhase ? Brand.red : Brand.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
             }
             if let warning = NeuralSpeechSafety.warning {
-                Label(warning, systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption2).foregroundStyle(Brand.amber)
+                Label(warning, systemImage: circuitTripped ? "bolt.trianglebadge.exclamationmark.fill" : "exclamationmark.triangle.fill")
+                    .font(.caption2)
+                    .foregroundStyle(circuitTripped ? Brand.red : Brand.amber)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            if NeuralSpeechSafety.isCrashProne() && manager.phase.isReady {
+                Toggle(isOn: Binding(
+                    get: { experimentalEnabled },
+                    set: { value in
+                        experimentalEnabled = value
+                        if value { circuitTripped = false }
+                        Task {
+                            await NaturalSpeechRenderer.shared.reloadModels()
+                            if value { await NaturalSpeechRenderer.shared.warmUpIfAvailable() }
+                        }
+                        Haptics.selection()
+                    }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("实验性启用本地 Kokoro")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Brand.ink)
+                        Text("开启后点词与例句使用离线神经音色，含崩溃自动熔断")
+                            .font(.caption2)
+                            .foregroundStyle(Brand.muted)
+                    }
+                }
+                .tint(Brand.cyan)
             }
             Picker("神经语音音色", selection: $selectedVoiceRaw) {
                 ForEach(NeuralSpeechVoice.allCases) { voice in
@@ -323,20 +501,31 @@ struct LocalSpeechModelSection: View {
                 if manager.phase.isBusy {
                     Button("取消下载") { manager.cancelDownload() }.buttonStyle(SecondaryButtonStyle())
                 } else if manager.phase.isReady {
+                    Button {
+                        NaturalSpeechService.shared.speak("Practice makes progress. Keep speaking every day.", language: "en-US", owner: previewOwner)
+                        Haptics.selection()
+                    } label: {
+                        Label("试听", systemImage: "speaker.wave.2.fill")
+                    }
+                    .buttonStyle(GhostButtonStyle())
                     Button("移除模型") { manager.uninstall() }.buttonStyle(SecondaryButtonStyle())
                     Button("重新检查") { manager.refresh() }.buttonStyle(GhostButtonStyle())
                 } else {
                     Button("下载语音模型") { manager.startDownload() }.buttonStyle(PrimaryButtonStyle())
                 }
             }
-            Text("Kokoro-82M CoreML 离线语音模型（Heart / Michael）；下载需要网络，下载后离线可用。未安装时自动回退系统英语语音。")
+            Text("Kokoro-82M CoreML 离线语音模型（Heart / Michael）；下载支持 HuggingFace 官方源与国内镜像自动切换，未安装或关闭时自动回退系统英语语音。")
                 .font(.caption2).foregroundStyle(Brand.muted)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(14)
-        .background(Brand.surface.opacity(0.92), in: RoundedRectangle(cornerRadius: AppMetrics.radiusCard))
-        .overlay(RoundedRectangle(cornerRadius: AppMetrics.radiusCard).stroke(Brand.line.opacity(0.8), lineWidth: AppMetrics.hairline))
+        .padding(.vertical, 14)
+        .onDisappear { NaturalSpeechService.shared.stop(owner: previewOwner) }
+    }
+
+    private var isFailedPhase: Bool {
+        if case .failed = manager.phase { return true }
+        return false
     }
 
     private var iconTile: some View {

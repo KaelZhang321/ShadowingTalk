@@ -79,6 +79,7 @@ class AccountStore:
                 password_salt TEXT NOT NULL,
                 password_hash TEXT NOT NULL,
                 password_iter INTEGER NOT NULL,
+                cloud_token TEXT NOT NULL DEFAULT '',
                 created_at REAL NOT NULL,
                 updated_at REAL NOT NULL
             );
@@ -104,7 +105,39 @@ class AccountStore:
             );
             CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
             ''')
+            self._migrate_cloud_tokens()
             self.conn.commit()
+
+    def _migrate_cloud_tokens(self):
+        cols = {row['name'] for row in self.conn.execute('PRAGMA table_info(users)').fetchall()}
+        if 'cloud_token' not in cols:
+            self.conn.execute("ALTER TABLE users ADD COLUMN cloud_token TEXT NOT NULL DEFAULT ''")
+        self.conn.execute('CREATE INDEX IF NOT EXISTS idx_users_cloud_token ON users(cloud_token)')
+        missing = self.conn.execute("SELECT id FROM users WHERE cloud_token IS NULL OR cloud_token = ''").fetchall()
+        for row in missing:
+            self.conn.execute('UPDATE users SET cloud_token = ? WHERE id = ?', (secrets.token_urlsafe(32), row['id']))
+
+    def get_cloud_token(self, user_id):
+        with self.lock:
+            row = self.conn.execute('SELECT cloud_token FROM users WHERE id = ?', (user_id,)).fetchone()
+            if row is None:
+                return ''
+            tok = str(row['cloud_token'] or '').strip()
+            if not tok:
+                tok = secrets.token_urlsafe(32)
+                self.conn.execute('UPDATE users SET cloud_token = ? WHERE id = ?', (tok, user_id))
+                self.conn.commit()
+            return tok
+
+    def verify_cloud_token(self, token):
+        tok = str(token or '').strip()
+        if len(tok) < 16:
+            return None
+        with self.lock:
+            row = self.conn.execute('SELECT * FROM users WHERE cloud_token = ? LIMIT 1', (tok,)).fetchone()
+            if row is not None and hmac.compare_digest(str(row['cloud_token'] or ''), tok):
+                return _public_user(row)
+        return self.authenticate(tok)
 
     def _issue_session(self, user_id, platform='', device=''):
         token = secrets.token_urlsafe(32)
@@ -132,18 +165,19 @@ class AccountStore:
         uid = 'usr_' + secrets.token_hex(12)
         salt = secrets.token_bytes(16)
         pw_hash = _hash_password(password, salt)
+        cloud_token = secrets.token_urlsafe(32)
         now = _now()
         with self.lock:
             try:
                 self.conn.execute(
-                    'INSERT INTO users(id,email,username,password_salt,password_hash,password_iter,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)',
-                    (uid, email, username, salt.hex(), pw_hash, PBKDF2_ITERATIONS, now, now))
+                    'INSERT INTO users(id,email,username,password_salt,password_hash,password_iter,cloud_token,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)',
+                    (uid, email, username, salt.hex(), pw_hash, PBKDF2_ITERATIONS, cloud_token, now, now))
                 self.conn.commit()
             except sqlite3.IntegrityError:
                 raise AccountError('该邮箱已注册，请直接登录', 'email_taken', 409)
             row = self.conn.execute('SELECT * FROM users WHERE id = ?', (uid,)).fetchone()
         token, expires = self._issue_session(uid, platform=platform, device=device)
-        return {'token': token, 'expiresAt': expires, 'user': _public_user(row)}
+        return {'token': token, 'cloudToken': cloud_token, 'expiresAt': expires, 'user': _public_user(row)}
 
     def login(self, email, password, platform='', device=''):
         email = _norm_email(email)
@@ -158,7 +192,8 @@ class AccountStore:
         if not hmac.compare_digest(calc, row['password_hash']):
             raise AccountError('邮箱或密码不正确', 'invalid_credentials', 401)
         token, expires = self._issue_session(row['id'], platform=platform, device=device)
-        return {'token': token, 'expiresAt': expires, 'user': _public_user(row)}
+        cloud_token = self.get_cloud_token(row['id'])
+        return {'token': token, 'cloudToken': cloud_token, 'expiresAt': expires, 'user': _public_user(row)}
 
     def logout(self, token):
         if not token:
