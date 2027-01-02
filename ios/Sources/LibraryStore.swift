@@ -173,12 +173,15 @@ import Combine
                 let file = self.root.appendingPathComponent(UUID().uuidString + ".part")
                 staging = file
                 self.downloads[id] = 0
-                let downloader = ForegroundDownload(staging: file) { fraction in
-                    Task { @MainActor in self.downloads[id] = fraction }
-                }
                 var request = config.request(["materials", id, "media"])
                 request.setValue("*/*", forHTTPHeaderField: "Accept")
-                let downloaded = try await downloader.start(request: request)
+                let downloaded = try await BackgroundDownloadManager.shared.download(
+                    materialId: id,
+                    request: request,
+                    staging: file
+                ) { fraction in
+                    Task { @MainActor in self.downloads[id] = fraction }
+                }
                 try Task.checkCancellation()
                 self.downloads[id] = nil
                 self.verifying.insert(id)
@@ -203,13 +206,17 @@ import Combine
             catch { self.downloadErrors[id] = error.localizedDescription }
         }
     }
-    func cancelDownload(_ id: String) { jobs[id]?.cancel() }
+    func cancelDownload(_ id: String) {
+        jobs[id]?.cancel()
+        BackgroundDownloadManager.shared.cancel(materialId: id)
+    }
     func remove(_ item: OfflineItem) {
         do {
             let remaining = offline.filter { $0.id != item.id }
             try persist(remaining, "offline.json")
             offline = remaining
             downloadErrors[item.material.id] = nil
+            BackgroundDownloadManager.shared.clearResumeData(for: item.material.id)
             guard item.relativeFile == URL(fileURLWithPath: item.relativeFile).lastPathComponent else { return }
             try FileManager.default.removeItem(at: root.appendingPathComponent(item.relativeFile))
         } catch { self.error = "清理本机文件失败：\(error.localizedDescription)" }

@@ -1,14 +1,27 @@
-# 鹦鹉跟读 iOS · Parrot Shadowing 2.0（v2.0.0）
+# 鹦鹉跟读 iOS · Parrot Shadowing 2.3（v2.3.0）
 
-iOS 17+，原生 SwiftUI / AVPlayer / AVFoundation / ActivityKit / AppIntents / Keychain，集成裁剪版 FluidAudio（Kokoro-82M CoreML 离线神经语音）。
+iOS 17+，原生 SwiftUI / AVPlayer / AVKit (PiP) / AVFoundation / ActivityKit / AppIntents / UserNotifications / Keychain，集成裁剪版 FluidAudio（Kokoro-82M CoreML 离线神经语音）。
 
-## 2.0.0 真机实拍截图（build 39）
+## 2.0+ 真机实拍截图
 
 | 浅色首页（Light Edition） | 深色首页（Dark Mode） | 跟读工作台入口 |
 |:---:|:---:|:---:|
 | ![Today Light](docs/screenshots-v2.0/01_today_light.png) | ![Today Dark](docs/screenshots-v2.0/02_today_dark.png) | ![Practice Studio](docs/screenshots-v2.0/03_practice_studio.png) |
 | **学习库（3:4 海报网格）** | **沉浸式训练台（97 遍分段）** | **个人中心与 Kokoro 模型** |
 | ![Library](docs/screenshots-v2.0/04_library_grid.png) | ![Workbench](docs/screenshots-v2.0/05_workbench.png) | ![Profile](docs/screenshots-v2.0/06_profile.png) |
+
+### v2.1 – v2.3.0 路线图全面落地（P0 + P1 + P2）
+- **v2.3.0（P2 · build 42）**：
+  - **后台断点续传下载**（`BackgroundDownloadManager`）：`URLSessionConfiguration.background` + `resumeData` 持久化断点恢复 + 字节长度/SHA-256 强制校验。
+  - **每日本地智能提醒**（`ReminderManager`）：`UNUserNotificationCenter` 定时提醒，当日达标且 FSRS 到期为 0 时自动跳过不打扰。
+  - **多设备会话与令牌轮换**：服务端新增 `GET /api/auth/sessions`、`POST /api/auth/sessions/revoke`、`POST /api/auth/rotate-cloud-token`，iOS 账号页支持查看已登录设备、单台/全部下线与云端访问令牌轮换。
+  - **Mac 端一键「发送到手机」**（`SendToPhoneService`）：Mac 课程详情页新增「发送到手机」按钮，一键上传字幕、词级时间、连读标注、预置 AI 精讲与媒体文件至 Cloud v1。
+- **v2.2.0（P1 · build 41）**：
+  - **FSRS-6 科学复习与跨端同步**：完整移植 Mac/服务端 21 参数 FSRS-6 算法；复习页支持「今日到期 (FSRS)」与「全部自由回顾」切换、三档间隔预览与跨端队列同步。
+  - **iOS AI 精讲**（`AIService`）：优先读取随课预置精讲，支持在线 `POST /api/ai` 生成句型与单词语境拆解并本机离线缓存（无客户端 API Key）。
+  - **MP4 原视频画面与画中画（PiP）**（`VideoStageView`）：视频课程支持「音频核心 / 视频与画中画」无缝切换，支持 `UIBackgroundModes: audio` 与系统原生 PiP。
+- **v2.1.0（P0 · build 40）**：
+  - **跨端双向同步与冲突选择**（`CloudSyncEngine` + `CloudSyncManager`）：接入 `GET/POST /api/sync/progress`，无损保留 Mac 进度字段，100LS 累计遍数取最大值不回退，支持 30 天删除墓碑与首页/账号页多设备进度差异选择。
 
 ### v2.0.0 核心升级（build 27–39）
 - **完整双主题设计系统**：`AppTheme.swift` 统一 Light Edition（雾白 `#F5F7FA` + 青绿 `#0891A5` + 柔和紫 `#8B7CF6`）与 Dark Mode（深空 `#080B12`），支持高对比度与减少动效。

@@ -7,6 +7,7 @@ struct AccountView: View {
     @State private var email = ""
     @State private var password = ""
     @State private var username = ""
+    @State private var confirmRotateToken = false
 
     var body: some View {
         PageScroll(spacing: 20) {
@@ -22,6 +23,19 @@ struct AccountView: View {
         .navigationTitle("账号")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
+        .task(id: account.isLoggedIn) {
+            if account.isLoggedIn {
+                await account.loadSessions()
+            }
+        }
+        .confirmationDialog("轮换个人云端访问令牌？", isPresented: $confirmRotateToken) {
+            Button("立即轮换", role: .destructive) {
+                Task { await account.rotateCloudToken() }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("轮换后将生成新的专属云端访问令牌，旧令牌立即失效；其他已登录设备将在下次启动时自动刷新。")
+        }
     }
 
     private var loggedOutContent: some View {
@@ -161,6 +175,95 @@ struct AccountView: View {
                         }
                         .buttonStyle(SecondaryButtonStyle())
                         .disabled(sync.isSyncing || account.loading)
+                    }
+                }
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("已登录设备与安全").sectionTitle().foregroundStyle(Brand.ink)
+                    Spacer()
+                    Button {
+                        Task { await account.loadSessions() }
+                    } label: {
+                        Text(account.sessionsLoading ? "刷新中…" : "刷新")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Brand.cyan)
+                    }
+                    .disabled(account.sessionsLoading)
+                }
+                PaperCard {
+                    VStack(alignment: .leading, spacing: 12) {
+                        if account.sessions.isEmpty {
+                            Text(account.sessionsLoading ? "正在读取已登录设备…" : "暂无设备会话记录，点右上角刷新。")
+                                .font(.footnote)
+                                .foregroundStyle(Brand.muted)
+                        } else {
+                            ForEach(Array(account.sessions.enumerated()), id: \.element.id) { idx, item in
+                                HStack(spacing: 10) {
+                                    Image(systemName: item.platform.lowercased().contains("mac") ? "laptopcomputer" : "iphone")
+                                        .font(.system(size: 15, weight: .semibold))
+                                        .foregroundStyle(item.current ? Brand.cyan : Brand.muted)
+                                        .frame(width: 28)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        HStack(spacing: 6) {
+                                            Text(item.device.isEmpty ? item.platform : item.device)
+                                                .font(.subheadline.weight(.semibold))
+                                                .foregroundStyle(Brand.ink)
+                                            if item.current {
+                                                Badge("本机", color: Brand.cyan)
+                                            }
+                                        }
+                                        Text("\(item.platform.isEmpty ? "设备" : item.platform) · 最近活跃 \(Date(timeIntervalSince1970: item.lastSeenAt).formatted(date: .abbreviated, time: .shortened))")
+                                            .font(.caption)
+                                            .foregroundStyle(Brand.muted)
+                                    }
+                                    Spacer()
+                                    if !item.current {
+                                        Button("下线") {
+                                            Task { await account.revokeSession(id: item.id) }
+                                        }
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(Brand.red)
+                                        .padding(.horizontal, 10)
+                                        .frame(minHeight: 30)
+                                        .background(Brand.red.opacity(0.10), in: Capsule())
+                                        .buttonStyle(.plain)
+                                        .disabled(account.sessionsLoading)
+                                    }
+                                }
+                                if idx < account.sessions.count - 1 {
+                                    Divider().overlay(Brand.line)
+                                }
+                            }
+                        }
+                        if let note = account.securityMessage {
+                            Text(note)
+                                .font(.footnote)
+                                .foregroundStyle(Brand.cyan)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Divider().overlay(Brand.line)
+                        HStack(spacing: 10) {
+                            Button("下线其他设备") {
+                                Task { await account.revokeSession(othersOnly: true) }
+                            }
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Brand.ink)
+                            .frame(maxWidth: .infinity, minHeight: 38)
+                            .background(Brand.surface2, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                            .buttonStyle(PressScaleButtonStyle(scale: 0.97))
+                            .disabled(account.sessionsLoading || account.sessions.filter { !$0.current }.isEmpty)
+
+                            Button("轮换云端令牌") {
+                                confirmRotateToken = true
+                            }
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Brand.cyan)
+                            .frame(maxWidth: .infinity, minHeight: 38)
+                            .background(Brand.selection, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                            .buttonStyle(PressScaleButtonStyle(scale: 0.97))
+                            .disabled(account.sessionsLoading)
+                        }
                     }
                 }
             }

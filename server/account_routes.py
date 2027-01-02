@@ -52,6 +52,12 @@ def handle_get(handler, path, query, store):
             return 401
         handler._send(200, {'ok': True, 'user': user, 'cloudToken': store.get_cloud_token(user['id'])})
         return 200
+    if path == '/api/auth/sessions':
+        user, token = _auth_user(handler, store)
+        if user is None:
+            return 401
+        handler._send(200, {'ok': True, 'items': store.list_sessions(user['id'], current_token=token)})
+        return 200
     if path == '/api/sync/progress':
         user, _ = _auth_user(handler, store)
         if user is None:
@@ -89,6 +95,32 @@ def handle_post(handler, path, store):
             if token:
                 store.logout(token)
             handler._send(200, {'ok': True})
+            return 200
+        if path == '/api/auth/sessions/revoke':
+            user, token = _auth_user(handler, store)
+            if user is None:
+                return 401
+            body = handler._read_json(limit=8192)
+            if not isinstance(body, dict):
+                raise AccountError('请求体需为 JSON 对象', 'bad_request', 400)
+            revoked = store.revoke_session(
+                user['id'],
+                session_id=body.get('sessionId'),
+                current_token=token,
+                others_only=bool(body.get('othersOnly'))
+            )
+            handler._send(200, {
+                'ok': True,
+                'revoked': revoked,
+                'items': store.list_sessions(user['id'], current_token=token)
+            })
+            return 200
+        if path == '/api/auth/rotate-cloud-token':
+            user, _ = _auth_user(handler, store)
+            if user is None:
+                return 401
+            new_cloud_token = store.rotate_cloud_token(user['id'])
+            handler._send(200, {'ok': True, 'cloudToken': new_cloud_token})
             return 200
         if path == '/api/sync/progress':
             user, _ = _auth_user(handler, store)

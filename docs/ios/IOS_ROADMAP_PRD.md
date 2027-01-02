@@ -1,5 +1,11 @@
 # 鹦鹉跟读 iOS · 待开发能力盘点与后续版本产品 PRD（v2.1 – v2.4）
 
+> **最新交付状态（2027-01-02 · v2.3.0 / build 42）**：
+> - ✅ **v2.1.0（P0）已落地**：跨端双向学习进度同步（无损保留 Mac 字段 + 100LS 最大值合并 + 多设备冲突选择）+ 生词/短语/整句/课程收藏双向同步与 30 天删除墓碑传播。
+> - ✅ **v2.2.0（P1）已落地**：21 参数 FSRS-6 科学复习与跨端队列同步 + 随课/在线 `/api/ai` 句型与单词精讲（含离线缓存）+ MP4 原视频画面与画中画（PiP）。
+> - ✅ **v2.3.0（P2）已落地**：后台断点续传下载（`URLSessionConfiguration.background` + `resumeData` + SHA-256 校验）+ 每日本地智能提醒 + 多设备会话查看/下线与云端令牌轮换（服务端 + iOS）+ Mac 端课程详情页一键「发送到手机」。
+> - ⏳ **v2.4（P3）保留规划**：Handoff 接力、局域网 Bonjour 快传、APNs 远程推送。
+
 > 编写基准：**iOS 2.0.0（build 38）**  
 > 对照来源：`ios/Sources/LinkageModel.swift`（App「关于与能力说明」）、`docs/ios/IOS_UI_UX_SPEC.md`、`docs/ACCOUNT_SYNC_API.md`、2.0 产品重构 PRD、`server/srs_store.py` & `server/account_routes.py`  
 > 文档目标：清理 App 中已经过时的旧能力描述，精准标出真正待开发的能力清单，并给出可直接进入排期与研发的完整 PRD。

@@ -148,4 +148,20 @@ struct AccountClient {
             "force": force
         ], timeout: 45)
     }
+
+    func sessions(token: String) async throws -> [AccountDeviceSession] {
+        let response = try await request(AccountSessionsResponse.self, path: "/api/auth/sessions", token: token, timeout: 12)
+        return response.items
+    }
+
+    func revokeSession(token: String, sessionId: String? = nil, othersOnly: Bool = false) async throws -> AccountRevokeSessionsResponse {
+        var body: [String: Any] = ["othersOnly": othersOnly]
+        if let sessionId { body["sessionId"] = sessionId }
+        return try await request(AccountRevokeSessionsResponse.self, path: "/api/auth/sessions/revoke", method: "POST", token: token, body: body, timeout: 12)
+    }
+
+    func rotateCloudToken(token: String) async throws -> String {
+        let response = try await request(AccountRotateCloudTokenResponse.self, path: "/api/auth/rotate-cloud-token", method: "POST", token: token, body: [:], timeout: 12)
+        return response.cloudToken
+    }
 }

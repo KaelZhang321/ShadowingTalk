@@ -7,6 +7,7 @@ struct ProfileView: View {
     @EnvironmentObject private var account: AccountSession
     @EnvironmentObject private var sync: CloudSyncManager
     @EnvironmentObject private var srs: FSRS6Store
+    @ObservedObject private var reminder = ReminderManager.shared
     @Environment(\.appReduceMotion) private var reduceMotion
     @Binding var tab: AppTab
 
@@ -65,6 +66,8 @@ struct ProfileView: View {
             groupSection("训练与外观") {
                 dailyGoalSelector
                 rowDivider
+                dailyReminderSection
+                rowDivider
                 defaultSpeedSelector
                 rowDivider
                 appearanceSelector
@@ -79,9 +82,9 @@ struct ProfileView: View {
                     HStack(spacing: 12) {
                         iconBadge(icon: "info.circle.fill", tint: Brand.muted)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("鹦鹉跟读 iOS 2.2")
+                            Text("鹦鹉跟读 iOS 2.3")
                                 .font(.system(size: 15, weight: .semibold)).foregroundStyle(Brand.ink)
-                            Text("版本 2.2.0 · 跨端同步、FSRS-6 与 AI 精讲")
+                            Text("版本 2.3.0 · 跨端同步、FSRS-6、AI 精讲与离线加速")
                                 .font(.system(size: 12)).foregroundStyle(Brand.muted)
                         }
                         Spacer()
@@ -214,6 +217,82 @@ struct ProfileView: View {
             }
         }
         .padding(.vertical, 12)
+    }
+
+    private var dailyReminderSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                iconBadge(icon: "bell.badge.fill", tint: Brand.amber)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("每日跟读与复习提醒")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Brand.ink)
+                    Text("本地定时提醒；当日达标且无到期卡时自动跳过")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Brand.muted)
+                }
+                Spacer(minLength: 8)
+                Toggle("", isOn: Binding(
+                    get: { reminder.enabled },
+                    set: { next in
+                        Task {
+                            await reminder.setEnabled(
+                                next,
+                                dueCount: srs.dueCount,
+                                todaySeconds: store.studyStats.todaySeconds,
+                                goalMinutes: dailyGoalMinutes
+                            )
+                        }
+                    }
+                ))
+                .labelsHidden()
+                .tint(Brand.cyan)
+            }
+            if reminder.enabled {
+                HStack {
+                    Text("提醒时间")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Brand.muted)
+                    Spacer()
+                    DatePicker(
+                        "",
+                        selection: Binding(
+                            get: { reminder.reminderDate },
+                            set: { date in
+                                Task {
+                                    await reminder.setTime(
+                                        from: date,
+                                        dueCount: srs.dueCount,
+                                        todaySeconds: store.studyStats.todaySeconds,
+                                        goalMinutes: dailyGoalMinutes
+                                    )
+                                }
+                            }
+                        ),
+                        displayedComponents: .hourAndMinute
+                    )
+                    .labelsHidden()
+                    .tint(Brand.cyan)
+                }
+                .padding(.leading, 46)
+            }
+            if let note = reminder.statusNote {
+                HStack(spacing: 8) {
+                    Text(note)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Brand.amber)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if reminder.authorizationStatus == .denied {
+                        Button("去设置") { reminder.openSystemSettings() }
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Brand.cyan)
+                    }
+                }
+                .padding(.leading, 46)
+            }
+        }
+        .padding(.vertical, 10)
+        .task { await reminder.refreshAuthorizationStatus() }
     }
 
     private var defaultSpeedSelector: some View {
@@ -426,7 +505,7 @@ struct StorageView: View {
                 }
             }
             if !store.downloads.isEmpty || !store.verifying.isEmpty {
-                Notice(text: "有前台下载或校验进行中，请保持 App 打开。")
+                Notice(text: "支持后台下载与断点续传；下载完成后将自动执行字节长度与 SHA-256 校验。")
             }
             Text("离线课程").sectionTitle()
             if store.visibleOffline.isEmpty {

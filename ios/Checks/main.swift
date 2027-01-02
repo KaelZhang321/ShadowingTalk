@@ -83,10 +83,12 @@ do {
     precondition(LinkageCapability.allCases.count == 10)
     precondition(LinkageCapability.recording.stateLabel == "已上线")
     precondition(LinkageCapability.annotations.stateLabel == "已上线")
+    precondition(LinkageCapability.pairing.stateLabel == "已上线")
     precondition(LinkageCapability.progress.stateLabel == "已上线")
     precondition(LinkageCapability.expressions.stateLabel == "已上线")
     precondition(LinkageCapability.reviewSync.stateLabel == "已上线")
-    precondition(LinkageCapability.sendToPhone.stateLabel.contains("v2.3"))
+    precondition(LinkageCapability.sendToPhone.stateLabel == "已上线")
+    precondition(LinkageCapability.push.stateLabel.contains("本地提醒已上线"))
     precondition(LinkageCapability.allCases.allSatisfy { !$0.detail.isEmpty && !$0.title.isEmpty })
     let annotated = """
     {"id":"mac-course","title":"Mac 课程","version":2,"updatedAt":"2027-01-01T00:00:00Z","media":null,
@@ -208,5 +210,17 @@ do {
     let mergedSRS = FSRS6SyncBridge.merge(local: [srsCardLocal.id: srsCardLocal], remoteJSON: remoteSRSJSON)
     precondition(mergedSRS["word:resilient"]?.reps == 2 && mergedSRS["word:resilient"]?.dueDay == laterGood.dueDay)
 
-print("PASS: URL/root/HTTP credential rules; request contract; draft decoding; six original themes; length and SHA-256 integrity; full-unit training credit policy; subtitle rules; offline states; saved-expression migration; review reinsertion; linkage status copy and capability boundaries; Mac annotation manifest decoding; Mac lexicon lookup; SOE result decoding; CloudSyncEngine bidirectional merge & conflict detection; FSRS-6 21-param engine & SRS sync bridge")
+    // P2: Account multi-device sessions & cloud-token rotation decoding
+    let sessionsJSON = """
+    {"ok":true,"items":[{"id":"abcd1234ef567890","platform":"iOS","device":"Luna_iphone","createdAt":100,"lastSeenAt":200,"expiresAt":999,"current":true}]}
+    """
+    let decodedSessions = try JSONDecoder().decode(AccountSessionsResponse.self, from: Data(sessionsJSON.utf8))
+    precondition(decodedSessions.items.count == 1 && decodedSessions.items[0].current && decodedSessions.items[0].device == "Luna_iphone")
+    let rotateJSON = """
+    {"ok":true,"cloudToken":"new-rotated-cloud-token-12345678901234567890"}
+    """
+    let decodedRotate = try JSONDecoder().decode(AccountRotateCloudTokenResponse.self, from: Data(rotateJSON.utf8))
+    precondition(decodedRotate.cloudToken.count >= 32)
+
+print("PASS: URL/root/HTTP credential rules; request contract; draft decoding; six original themes; length and SHA-256 integrity; full-unit training credit policy; subtitle rules; offline states; saved-expression migration; review reinsertion; linkage status copy and capability boundaries; Mac annotation manifest decoding; Mac lexicon lookup; SOE result decoding; CloudSyncEngine bidirectional merge & conflict detection; FSRS-6 21-param engine & SRS sync bridge; P2 multi-device sessions & token rotation")
 } catch { fatalError(error.localizedDescription) }

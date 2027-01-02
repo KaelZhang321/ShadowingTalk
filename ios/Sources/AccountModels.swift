@@ -105,6 +105,32 @@ public struct AccountSyncPushResponse: Codable, Equatable, Sendable {
     public var detail: String?
 }
 
+public struct AccountDeviceSession: Codable, Equatable, Identifiable, Sendable {
+    public var id: String
+    public var platform: String
+    public var device: String
+    public var createdAt: Double
+    public var lastSeenAt: Double
+    public var expiresAt: Double
+    public var current: Bool
+}
+
+public struct AccountSessionsResponse: Codable, Equatable, Sendable {
+    public var ok: Bool?
+    public var items: [AccountDeviceSession]
+}
+
+public struct AccountRevokeSessionsResponse: Codable, Equatable, Sendable {
+    public var ok: Bool?
+    public var revoked: Int
+    public var items: [AccountDeviceSession]
+}
+
+public struct AccountRotateCloudTokenResponse: Codable, Equatable, Sendable {
+    public var ok: Bool?
+    public var cloudToken: String
+}
+
 /// Shared cross-device snapshot schema (docs/ACCOUNT_SYNC_API.md, v1).
 /// Nested fields use JSONValue so Mac/TV payloads round-trip losslessly while
 /// iOS prepares its own field mapping in a later version.

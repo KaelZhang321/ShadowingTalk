@@ -10,6 +10,7 @@ struct CourseDetailView: View {
     @State private var showRenameSheet = false
     @State private var localAudioTracks: [LocalVideoAudioTrackInfo] = []
     @State private var settingsSheetTab: Int? = nil
+    @State private var sendingToPhone = false
 
     private struct SettingsTabItem: Identifiable {
         var tab: Int
@@ -247,6 +248,39 @@ struct CourseDetailView: View {
                             .tint(Theme.brandGreenDark)
                             .help("修改本地导入课程名称")
                         }
+                        Button {
+                            guard !sendingToPhone else { return }
+                            sendingToPhone = true
+                            Task {
+                                defer { sendingToPhone = false }
+                                do {
+                                    let msg = try await SendToPhoneService.shared.send(
+                                        course: course,
+                                        aiLessons: aiLessons,
+                                        accountServerBase: app.accountServerBase,
+                                        accountToken: app.accountToken
+                                    )
+                                    app.showToast(msg)
+                                } catch {
+                                    app.showToast("发送到手机失败：\(error.localizedDescription)")
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                if sendingToPhone {
+                                    ProgressView().controlSize(.mini)
+                                } else {
+                                    Image(systemName: "iphone.and.arrow.forward")
+                                }
+                                Text(sendingToPhone ? "发送中…" : "发送到手机")
+                            }
+                            .font(.system(size: 12, weight: .semibold))
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .tint(Theme.brandGreenDark)
+                        .disabled(sendingToPhone)
+                        .help("一键将本课字幕、连读标注、预置精讲与媒体上传到你的云端学习库，供 iPhone 离线跟读")
                         Button {
                             settingsSheetTab = 0
                         } label: {

@@ -60,6 +60,9 @@ final class AccountSession: ObservableObject {
     @Published var error: String?
     @Published var cloudInfo: String?
     @Published private(set) var lastPull: AccountSyncPullResponse?
+    @Published private(set) var sessions: [AccountDeviceSession] = []
+    @Published private(set) var sessionsLoading = false
+    @Published var securityMessage: String?
 
     private let defaults = UserDefaults.standard
     private let baseKey = "account.baseURL"
@@ -153,6 +156,8 @@ final class AccountSession: ObservableObject {
         user = nil
         lastPull = nil
         cloudInfo = nil
+        sessions = []
+        securityMessage = nil
         error = nil
         AccountTokenVault.save(nil)
         AccountTokenVault.saveCloudToken(nil)
@@ -230,6 +235,48 @@ final class AccountSession: ObservableObject {
         } catch {
             self.error = error.localizedDescription
             return nil
+        }
+    }
+
+    func loadSessions() async {
+        guard let token else { return }
+        sessionsLoading = true
+        defer { sessionsLoading = false }
+        do {
+            sessions = try await AccountClient(baseURL: baseURL).sessions(token: token)
+        } catch {
+            securityMessage = error.localizedDescription
+        }
+    }
+
+    func revokeSession(id: String? = nil, othersOnly: Bool = false) async {
+        guard let token else { return }
+        sessionsLoading = true
+        securityMessage = nil
+        defer { sessionsLoading = false }
+        do {
+            let res = try await AccountClient(baseURL: baseURL).revokeSession(token: token, sessionId: id, othersOnly: othersOnly)
+            sessions = res.items
+            securityMessage = othersOnly
+                ? (res.revoked > 0 ? "已下线 \(res.revoked) 台其他设备。" : "当前没有其他已登录设备。")
+                : (res.revoked > 0 ? "该设备会话已下线。" : "未找到该会话。")
+        } catch {
+            securityMessage = error.localizedDescription
+        }
+    }
+
+    func rotateCloudToken() async {
+        guard let token else { return }
+        sessionsLoading = true
+        securityMessage = nil
+        defer { sessionsLoading = false }
+        do {
+            let newCT = try await AccountClient(baseURL: baseURL).rotateCloudToken(token: token)
+            cloudToken = newCT
+            let ok = AccountTokenVault.saveCloudToken(newCT)
+            securityMessage = ok ? "已轮换个人云端访问令牌，旧令牌已立即失效。" : "云端令牌已轮换，但钥匙串写入失败。"
+        } catch {
+            securityMessage = error.localizedDescription
         }
     }
 

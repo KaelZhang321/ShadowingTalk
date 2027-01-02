@@ -93,6 +93,38 @@ class TestAccountStore(unittest.TestCase):
         self.assertEqual(self.store.verify_cloud_token(login1['token'])['id'], u1['user']['id'])
         self.assertIsNone(self.store.verify_cloud_token('invalid-token-value-1234567890'))
 
+    def test_sessions_list_revoke_and_rotate_cloud_token(self):
+        s1 = self.store.register('multi@example.com', 'secret123', 'Kael', platform='macOS', device='MacBook Pro')
+        uid = s1['user']['id']
+        s2 = self.store.login('multi@example.com', 'secret123', platform='iOS', device='Luna_iphone')
+        s3 = self.store.login('multi@example.com', 'secret123', platform='iOS', device='iPad')
+
+        items = self.store.list_sessions(uid, current_token=s2['token'])
+        self.assertEqual(len(items), 3)
+        current_items = [x for x in items if x['current']]
+        self.assertEqual(len(current_items), 1)
+        self.assertEqual(current_items[0]['device'], 'Luna_iphone')
+
+        # Revoke single session (iPad)
+        ipad = [x for x in items if x['device'] == 'iPad'][0]
+        self.assertEqual(self.store.revoke_session(uid, session_id=ipad['id']), 1)
+        self.assertIsNone(self.store.authenticate(s3['token']))
+        self.assertIsNotNone(self.store.authenticate(s2['token']))
+
+        # Revoke all others except current (Luna_iphone)
+        self.assertEqual(self.store.revoke_session(uid, current_token=s2['token'], others_only=True), 1)
+        self.assertIsNone(self.store.authenticate(s1['token']))
+        self.assertIsNotNone(self.store.authenticate(s2['token']))
+        self.assertEqual(len(self.store.list_sessions(uid, current_token=s2['token'])), 1)
+
+        # Rotate cloud token invalidates old cloudToken and activates new one
+        old_ct = s1['cloudToken']
+        new_ct = self.store.rotate_cloud_token(uid)
+        self.assertNotEqual(old_ct, new_ct)
+        self.assertTrue(len(new_ct) >= 32)
+        self.assertIsNone(self.store.verify_cloud_token(old_ct))
+        self.assertEqual(self.store.verify_cloud_token(new_ct)['id'], uid)
+
 
 if __name__ == '__main__':
     unittest.main()

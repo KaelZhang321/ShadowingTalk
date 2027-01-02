@@ -42,6 +42,14 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
         Self.orientationLock
     }
+
+    func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String, completionHandler: @escaping () -> Void) {
+        if identifier == BackgroundDownloadManager.sessionIdentifier {
+            BackgroundDownloadManager.shared.registerBackgroundCompletionHandler(completionHandler)
+        } else {
+            completionHandler()
+        }
+    }
 }
 
 enum OrientationLock {
@@ -150,6 +158,15 @@ struct RootView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active && account.isLoggedIn {
                 Task { await sync.syncNow(trigger: "foreground") }
+            } else if phase == .background {
+                let goal = max(5, UserDefaults.standard.integer(forKey: "settings.dailyGoalMinutes"))
+                Task {
+                    await ReminderManager.shared.reschedule(
+                        dueCount: srs.dueCount,
+                        todaySeconds: store.studyStats.todaySeconds,
+                        goalMinutes: goal == 0 ? 20 : goal
+                    )
+                }
             }
         }
         .onChange(of: saved.items) { _, newItems in

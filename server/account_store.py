@@ -297,6 +297,71 @@ class AccountStore:
             row = self.conn.execute('SELECT COUNT(*) AS n FROM users').fetchone()
             return int(row['n'] if row else 0)
 
+    def list_sessions(self, user_id, current_token=''):
+        now = _now()
+        current_hash = _hash_token(str(current_token)) if current_token else ''
+        with self.lock:
+            self.conn.execute('DELETE FROM sessions WHERE expires_at <= ?', (now,))
+            rows = self.conn.execute(
+                'SELECT token_hash, platform, device, created_at, last_seen_at, expires_at '
+                'FROM sessions WHERE user_id = ? ORDER BY last_seen_at DESC',
+                (user_id,)
+            ).fetchall()
+            self.conn.commit()
+        items = []
+        for r in rows:
+            th = str(r['token_hash'] or '')
+            items.append({
+                'id': th[:16],
+                'platform': r['platform'] or '',
+                'device': r['device'] or '',
+                'createdAt': float(r['created_at'] or 0),
+                'lastSeenAt': float(r['last_seen_at'] or 0),
+                'expiresAt': float(r['expires_at'] or 0),
+                'current': bool(current_hash and hmac.compare_digest(th, current_hash)),
+            })
+        return items
+
+    def revoke_session(self, user_id, session_id=None, current_token='', others_only=False):
+        with self.lock:
+            if others_only:
+                if not current_token:
+                    raise AccountError('缺少当前会话令牌', 'bad_request', 400)
+                cur_hash = _hash_token(str(current_token))
+                cur = self.conn.execute(
+                    'DELETE FROM sessions WHERE user_id = ? AND token_hash != ?',
+                    (user_id, cur_hash)
+                )
+                self.conn.commit()
+                return int(cur.rowcount)
+            sid = str(session_id or '').strip().lower()
+            if len(sid) < 8 or not re.match(r'^[0-9a-f]+$', sid):
+                raise AccountError('无效的会话标识', 'invalid_session_id', 400)
+            rows = self.conn.execute(
+                'SELECT token_hash FROM sessions WHERE user_id = ?',
+                (user_id,)
+            ).fetchall()
+            matched = [r['token_hash'] for r in rows if str(r['token_hash']).startswith(sid)]
+            if not matched:
+                return 0
+            for th in matched:
+                self.conn.execute('DELETE FROM sessions WHERE user_id = ? AND token_hash = ?', (user_id, th))
+            self.conn.commit()
+            return len(matched)
+
+    def rotate_cloud_token(self, user_id):
+        new_token = secrets.token_urlsafe(32)
+        now = _now()
+        with self.lock:
+            cur = self.conn.execute(
+                'UPDATE users SET cloud_token = ?, updated_at = ? WHERE id = ?',
+                (new_token, now, user_id)
+            )
+            self.conn.commit()
+            if cur.rowcount == 0:
+                raise AccountError('账号不存在', 'not_found', 404)
+        return new_token
+
     def close(self):
         with self.lock:
             try:

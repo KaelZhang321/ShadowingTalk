@@ -15,6 +15,7 @@ public struct AccountUser: Codable, Equatable, Identifiable {
 public struct AccountAuthResponse: Codable, Equatable {
     public var ok: Bool?
     public var token: String
+    public var cloudToken: String?
     public var expiresAt: Double?
     public var user: AccountUser
 }
@@ -22,6 +23,7 @@ public struct AccountAuthResponse: Codable, Equatable {
 public struct AccountMeResponse: Codable {
     public var ok: Bool?
     public var user: AccountUser
+    public var cloudToken: String?
 }
 
 public struct AccountSyncPullResponse: Codable {
