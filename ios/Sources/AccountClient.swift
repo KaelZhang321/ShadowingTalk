@@ -39,9 +39,11 @@ struct AccountClient {
     private func makeURL(path: String) throws -> URL {
         guard let url = URL(string: baseURL + path),
               let scheme = url.scheme?.lowercased(),
-              (scheme == "https" || scheme == "http"),
-              url.host != nil else {
-            throw AccountClientError.message("账号服务器地址无效：\(baseURL)")
+              scheme == "https",
+              url.host != nil,
+              url.user == nil, url.password == nil,
+              url.query == nil, url.fragment == nil else {
+            throw AccountClientError.message("账号服务器地址无效或未使用 HTTPS：\(baseURL)")
         }
         return url
     }
@@ -70,7 +72,7 @@ struct AccountClient {
         configuration.urlCache = nil
         configuration.timeoutIntervalForRequest = timeout
         configuration.timeoutIntervalForResource = timeout + 10
-        let session = URLSession(configuration: configuration)
+        let session = URLSession(configuration: configuration, delegate: SameOriginDelegate(), delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
 
         let data: Data
@@ -117,7 +119,6 @@ struct AccountClient {
     }
 
     func logout(token: String) async {
-        struct OKReply: Decodable { let ok: Bool? }
         _ = try? await request(AccountOKReply.self, path: "/api/auth/logout", method: "POST", token: token, timeout: 8)
     }
 

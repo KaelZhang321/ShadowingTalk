@@ -240,6 +240,7 @@ struct CoursesView: View {
         )
         .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Brand.line.opacity(0.9), lineWidth: AppMetrics.hairline))
         .shadow(color: Color.black.opacity(0.18), radius: 14, x: 0, y: 6)
+        .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 

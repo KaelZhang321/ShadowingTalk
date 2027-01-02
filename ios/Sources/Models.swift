@@ -129,6 +129,7 @@ enum TrainingPolicy {
     static let sevenTargets = [1, 2, 1, 0, 3, 0, 0]
     static let sevenSubtitles = [false, false, true, true, false, true, true]
     static let drillTarget = 10
+    static let drillTargetOptions = [10, 20, 30, 40]
     static let blindTarget = 97
 
     static func sevenAutomatic(track: LearningTrack, step: Int) -> Bool {

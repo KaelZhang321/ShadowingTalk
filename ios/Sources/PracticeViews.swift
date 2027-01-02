@@ -18,19 +18,14 @@ private struct StagePreview {
     var step: Int
 }
 
+@MainActor
 final class WordSpeaker: ObservableObject {
-    private let synthesizer = AVSpeechSynthesizer()
-    func speak(_ text: String) {
-        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !value.isEmpty else { return }
-        if synthesizer.isSpeaking { synthesizer.stopSpeaking(at: .immediate) }
-        let utterance = AVSpeechUtterance(string: value)
-        utterance.voice = AVSpeechSynthesisVoice(language: "en-US")
-        utterance.rate = 0.45
-        synthesizer.speak(utterance)
+    private let owner = UUID()
+    func speak(_ text: String, language: String = "en-US") {
+        NaturalSpeechService.shared.speak(text, language: language, owner: owner)
     }
     func stop() {
-        if synthesizer.isSpeaking { synthesizer.stopSpeaking(at: .immediate) }
+        NaturalSpeechService.shared.stop(owner: owner)
     }
 }
 
@@ -41,6 +36,7 @@ struct PracticeView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.appReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .largeTitle) private var lapNumberSize: CGFloat = 44
+    @AppStorage("settings.drillTarget") private var drillTargetSetting = 10
     let material: Material
     let section: Material.Section?
     let initialTrack: LearningTrack
@@ -59,6 +55,7 @@ struct PracticeView: View {
     @State private var sentencePassReady = false
     @State private var playbackArmed = false
     @State private var exit = false
+    @State private var confirmResetStage = false
     @State private var message: String?
     @State private var selectedWords: [Int] = []
     @State private var phraseMode = false
@@ -100,7 +97,6 @@ struct PracticeView: View {
     private var current: Material.Sentence? { sentences.isEmpty ? nil : sentences[index] }
     private var hundred: Bool { track == .hundred }
     private var fullUnit: Bool { track == .seven ? TrainingPolicy.sevenAutomatic(track: track, step: step) : TrainingPolicy.hundredRequiresFullPass(step: step) }
-    private var strict: Bool { hundred && [0, 1, 4].contains(step) }
     private var subtitleVisible: Bool { TrainingPolicy.subtitleVisible(track: track, step: step, reveal: reveal) }
     private var effectiveSubtitleVisible: Bool { subtitleVisible && !postureMode }
     private var englishAllowed: Bool { TrainingPolicy.englishAllowed(track: track, step: step, reveal: reveal) }
@@ -115,8 +111,16 @@ struct PracticeView: View {
     }
     private var canTrain: Bool { hasMedia && !sentences.isEmpty && preview == nil && !textOnly }
     private var allowedSentenceIndices: [Int] { !hundred && step == 5 ? hardSentences.sorted() : Array(sentences.indices) }
-    private var isPlaying: Bool { audio.playing || playbackArmed }
+    private var isPlaying: Bool { audio.playing || (playbackArmed && !audio.paused) }
+    private var isPaused: Bool { audio.paused && playbackArmed }
+    private var canStopPlayback: Bool { audio.playing || audio.paused || playbackArmed || followCountdown != nil }
+    private var isFullUnitActive: Bool { !manualSentencePlayback && (audio.playing || audio.paused || playbackArmed) }
     private var playDisabled: Bool { !hasMedia || (holdChinese && !audio.playing && !playbackArmed) || preview != nil }
+    private var playControlLabel: String {
+        if isPlaying { return "暂停播放" }
+        if isPaused { return "继续播放" }
+        return fullUnit || current == nil ? "播放完整学习单元" : "播放本句"
+    }
     private var loopActive: Bool { loopSentence || (postureMode && !fullUnit) }
     private var showEnglishSubtitle: Bool { !postureMode && subtitleOptions.contains(.english) }
     private var showChineseSubtitle: Bool { !postureMode && subtitleOptions.contains(.chinese) }
@@ -137,6 +141,9 @@ struct PracticeView: View {
         default: return []
         }
     }
+    private var effectiveDrillTarget: Int {
+        TrainingPolicy.drillTargetOptions.contains(drillTargetSetting) ? drillTargetSetting : TrainingPolicy.drillTarget
+    }
     private var speedLabel: String {
         if audio.speed == 1.0 { return "1.0×" }
         if audio.speed == 0.75 { return "0.75×" }
@@ -153,7 +160,7 @@ struct PracticeView: View {
     }
     private var stageMetricUnit: String {
         if hundred {
-            if step == 3 { return "/ \(TrainingPolicy.drillTarget) 遍" }
+            if step == 3 { return "/ \(effectiveDrillTarget) 遍" }
             if step == 4 { return "/ \(TrainingPolicy.blindTarget) 遍" }
             return "/ \(track.names.count) 步"
         }
@@ -166,19 +173,20 @@ struct PracticeView: View {
         if let remaining = followCountdown { return "跟读倒计时 \(remaining) 秒 · 完成后自动确认并重播" }
         if preview != nil { return "阶段预览 · 不计完成" }
         if textOnly { return "文本与阶段预览" }
+        if isPaused { return "已暂停 · 点播放继续，或点停止结束" }
         if holdChinese && !isPlaying { return "请等待中文字幕，或明确选择提前听声音。" }
         if !hasMedia { return "本机媒体不可用，请返回课程详情完成下载。" }
         if audio.playing && manualSentencePlayback { return "当前句试听中 · 点「完整单元」可恢复整段播放" }
         if audio.playing && loopActive {
             if hundred && step == 4 { return "单句循环中 · 每完成一遍自动计入 97 遍" }
-            return "单句循环中 · 再点播放停止（不计入完成遍数）"
+            return "单句循环中 · 点暂停或停止（不计入完成遍数）"
         }
-        if isPlaying { return "正在播放本遍 · 停止不计遍数" }
+        if isPlaying { return "正在播放本遍 · 暂停或停止不计遍数" }
         if fullUnit && manualSentencePlayback { return "当前句试听 · 点「完整单元」恢复整段播放" }
         if !hundred && target > 0 && progress.sevenLaps < target { return "本阶段还差 \(target - progress.sevenLaps) 遍。" }
         if !hundred && step == 6 { return "按住麦克风说话，松开自动评分。" }
         if hundred && step == 3 {
-            return sentencePassReady ? "准备跟读…" : "本句听说 \(progress.drillLaps[current?.id ?? ""] ?? 0) / \(TrainingPolicy.drillTarget) 遍"
+            return sentencePassReady ? "准备跟读…" : "本句听说 \(progress.drillLaps[current?.id ?? ""] ?? 0) / \(effectiveDrillTarget) 遍"
         }
         if hundred && step == 4 {
             if progress.blindRounds >= TrainingPolicy.blindTarget { return "97 遍已完成。" }
@@ -210,6 +218,10 @@ struct PracticeView: View {
             Button("保存本机位置并退出") { stopAndClear(); persist(); dismiss() }
             Button("继续练习", role: .cancel) {}
         } message: { Text("保存本机阶段与句子位置，不恢复秒级断点；未完成的整遍不会计数。") }
+        .confirmationDialog("重置当前学习阶段？", isPresented: $confirmResetStage) {
+            Button("重置当前阶段", role: .destructive) { resetCurrentStageProgress() }
+            Button("取消", role: .cancel) {}
+        } message: { Text("清除本阶段的本机进度与计数，不影响其他阶段与已下载课程。") }
         .alert("学习提示", isPresented: Binding(get: { message != nil || audio.error != nil }, set: { if !$0 { message = nil; audio.error = nil } })) {
             Button("好", role: .cancel) { message = nil; audio.error = nil }
         } message: { Text(message ?? audio.error ?? "") }
@@ -231,7 +243,15 @@ struct PracticeView: View {
             if value != .active {
                 if recorder.isRecording { _ = recorder.stop() }
                 recorder.stopPlayback()
-                stopAndClear(); persist()
+                if audio.playing {
+                    audio.pause()
+                    updateLiveActivity()
+                    persist()
+                } else if !audio.paused {
+                    stopAndClear(); persist()
+                } else {
+                    persist()
+                }
             }
         }
         .onChange(of: audio.position) { _, value in followPosition(value) }
@@ -243,9 +263,14 @@ struct PracticeView: View {
             }
         }
         .onChange(of: audio.interruptions) { _, _ in
-            stopAndClear()
+            if audio.paused {
+                interruptionNotice = "通话或耳机断开，已暂停在当前进度；点播放可继续。"
+            } else {
+                stopAndClear()
+                interruptionNotice = "通话或耳机断开，已停止；本遍不计完成。"
+            }
+            updateLiveActivity()
             persist()
-            interruptionNotice = "通话或耳机断开，已暂停并回到本句开头；本遍不计完成。"
             Haptics.warning()
         }
         .onChange(of: step) { _, _ in updateNowPlaying() }
@@ -254,10 +279,21 @@ struct PracticeView: View {
         .onChange(of: track) { _, _ in updateNowPlaying() }
         .onChange(of: progress.sentence) { _, _ in updateNowPlaying() }
         .onReceive(NotificationCenter.default.publisher(for: .playerRemotePlay)) { _ in
-            if !isPlaying { play() }
+            if isPaused {
+                audio.resume()
+                updateLiveActivity()
+            } else if !isPlaying {
+                play()
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: .playerRemotePause)) { _ in
-            if isPlaying { stopAndClear(); persist() }
+            if audio.playing {
+                audio.pause()
+                updateLiveActivity()
+                persist()
+            } else if isPlaying {
+                stopAndClear(); persist()
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: .playerRemoteNext)) { _ in changeSentence(1) }
         .onReceive(NotificationCenter.default.publisher(for: .playerRemotePrevious)) { _ in changeSentence(-1) }
@@ -273,12 +309,13 @@ struct PracticeView: View {
         .transaction { if reduceMotion { $0.animation = nil; $0.disablesAnimations = true } }
     }
 
+    private var hideStageHeader: Bool { hundred && step == 2 && preview == nil }
     private var topBlock: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             topBar
             progressDots
             if preview != nil { previewBanner }
-            stageHeader
+            if !hideStageHeader { stageHeader }
         }
     }
     private var topBar: some View {
@@ -302,6 +339,11 @@ struct PracticeView: View {
             Menu {
                 Button { sheet = .rules } label: { Label("训练规则", systemImage: "doc.text") }
                 Button { openStages() } label: { Label("切换阶段", systemImage: "list.bullet") }
+                Divider()
+                Button(role: .destructive) { confirmResetStage = true } label: {
+                    Label("重置当前阶段", systemImage: "arrow.counterclockwise")
+                }
+                .disabled(preview != nil || textOnly)
             } label: {
                 Image(systemName: "ellipsis").font(.system(size: 15, weight: .bold))
                     .foregroundStyle(Brand.ink)
@@ -346,25 +388,31 @@ struct PracticeView: View {
             }.frame(maxWidth: .infinity, alignment: .leading)
         }
     }
+    private var playbackFraction: Double {
+        let start = totalStart
+        guard let end = totalEnd, end > start else { return 0 }
+        return min(1, max(0, (audio.position - start) / (end - start)))
+    }
     private var focusStage: some View {
         ZStack(alignment: .topTrailing) {
             RoundedRectangle(cornerRadius: AppMetrics.radiusStage).fill(Brand.stage)
             RadialGradient(colors: [track.color.opacity(0.32), .clear], center: .topTrailing, startRadius: 0, endRadius: 240)
                 .clipShape(RoundedRectangle(cornerRadius: AppMetrics.radiusStage))
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     Text((fullUnit && !loopSentence) || sentences.isEmpty ? "完整学习单元" : "当前句")
                         .font(.caption2.weight(.bold)).tracking(0.8).foregroundStyle(Brand.stageText)
-                        .padding(.horizontal, 10).padding(.vertical, 5)
+                        .padding(.horizontal, 10).padding(.vertical, 4)
                         .background(Color.white.opacity(0.09), in: Capsule())
                     Spacer(minLength: 8)
                     Text(sentences.isEmpty ? "无字幕媒体" : "第 \(index + 1) / \(sentences.count) 句")
                         .font(.caption.weight(.medium)).monospacedDigit().foregroundStyle(Brand.stageSecondary)
+                        .contentTransition(.numericText())
                 }
                 HStack(alignment: .center, spacing: 16) {
                     HStack(alignment: .lastTextBaseline, spacing: 6) {
                         Text("\(stageMetricValue)")
-                            .font(.system(size: min(lapNumberSize, 57), weight: .bold, design: .rounded).monospacedDigit())
+                            .font(.system(size: min(lapNumberSize, 48), weight: .bold, design: .rounded).monospacedDigit())
                             .foregroundStyle(Brand.stageText)
                             .contentTransition(.numericText())
                         Text(stageMetricUnit).font(.subheadline.weight(.medium)).foregroundStyle(Brand.stageSecondary)
@@ -373,41 +421,62 @@ struct PracticeView: View {
                     WaveformBars(active: audio.playing)
                 }
                 if let remaining = followCountdown {
-                    FollowCountdownBadge(remaining: remaining, total: followCountdownTotal, tint: track.color)
+                    FollowCountdownBadge(remaining: remaining)
                 }
-                HStack(spacing: 8) {
-                    Circle().fill(audio.playing ? track.color : Brand.stageSecondary.opacity(0.7))
-                        .frame(width: 6, height: 6)
-                    Text(hasMedia ? (audio.playing ? (loopActive ? "单句循环播放中" : "正在播放本机媒体") : "已下载 · 离线可播") : "无可用音频")
-                        .font(.caption).foregroundStyle(Brand.stageSecondary)
-                    Spacer(minLength: 8)
-                    Text(clock(audio.position)).font(.caption.monospacedDigit()).foregroundStyle(Brand.stageSecondary)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        Circle().fill(audio.playing ? track.color : Brand.stageSecondary.opacity(0.7))
+                            .frame(width: 6, height: 6)
+                            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: audio.playing)
+                        Text(hasMedia ? (audio.playing ? (loopActive ? "单句循环播放中" : "正在播放本机媒体") : "已下载 · 离线可播") : "无可用音频")
+                            .font(.caption).foregroundStyle(Brand.stageSecondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Text(clock(audio.position)).font(.caption.monospacedDigit()).foregroundStyle(Brand.stageSecondary)
+                    }
+                    GeometryReader { proxy in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Color.white.opacity(0.12))
+                            Capsule()
+                                .fill(LinearGradient(colors: [track.color, track.color.opacity(0.72)], startPoint: .leading, endPoint: .trailing))
+                                .frame(width: max(0, min(1, playbackFraction)) * proxy.size.width)
+                        }
+                    }
+                    .frame(height: 4)
+                    .animation(reduceMotion ? nil : .linear(duration: 0.14), value: playbackFraction)
                 }
             }
-            .padding(20)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .clipShape(RoundedRectangle(cornerRadius: AppMetrics.radiusStage))
         .overlay(RoundedRectangle(cornerRadius: AppMetrics.radiusStage).stroke(Color.white.opacity(0.08), lineWidth: 1))
-        .shadow(color: track.color.opacity(0.22), radius: 22, x: 0, y: 10)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: stageMetricValue)
+        .shadow(color: track.color.opacity(0.22), radius: 18, x: 0, y: 8)
+        .animation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.86), value: stageMetricValue)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: audio.playing)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\((fullUnit && !loopSentence) || sentences.isEmpty ? "完整学习单元" : "当前句")，\(stageMetricValue) \(stageMetricUnit)")
+        .accessibilityLabel("\((fullUnit && !loopSentence) || sentences.isEmpty ? "完整学习单元" : "当前句")，\(stageMetricValue) \(stageMetricUnit)，\(clock(audio.position))")
     }
     private var chipsRow: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 if fullUnit && canTrain && preview == nil {
                     Button {
-                        manualSentencePlayback = false
-                        stopAndClear()
+                        if isFullUnitActive {
+                            stopAndClear()
+                            persist()
+                        } else {
+                            manualSentencePlayback = false
+                            stopAndClear()
+                            play()
+                        }
                         Haptics.selection()
                     } label: {
                         chipText("完整单元", active: !manualSentencePlayback)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("完整单元播放，\(manualSentencePlayback ? "当前为当前句试听" : "当前为完整单元")")
-                    .accessibilityHint("点按切回完整学习单元播放")
+                    .accessibilityLabel("完整单元播放，\(manualSentencePlayback ? "当前为当前句试听" : isFullUnitActive ? "正在播放，点按取消" : "当前为完整单元")")
+                    .accessibilityHint(isFullUnitActive ? "点按取消完整单元播放" : "点按开始或切回完整学习单元播放")
                 }
                 Button { toggleSubtitle(.english) } label: {
                     chipText("英", active: showEnglishSubtitle)
@@ -703,17 +772,85 @@ struct PracticeView: View {
             }
         }
         if preview == nil && hundred && step == 3 {
+            let done = currentDrillCount
+            let target = max(effectiveDrillTarget, 1)
+            let fraction = min(max(Double(done) / Double(target), 0), 1)
+            let percent = Int((fraction * 100).rounded())
             infoCard {
-                VStack(alignment: .leading, spacing: 9) {
-                    HStack {
-                        Text("本句听说 \(progress.drillLaps[current?.id ?? ""] ?? 0) / \(TrainingPolicy.drillTarget) 遍").font(.subheadline.weight(.semibold))
-                        Spacer()
-                        Image(systemName: "waveform.and.person.filled").font(.caption).foregroundStyle(Brand.violet)
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(alignment: .center, spacing: 12) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(Brand.violet.opacity(0.14))
+                            Image(systemName: "waveform.and.person.filled")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(Brand.violet)
+                        }
+                        .frame(width: 38, height: 38)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("本句听说")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(Brand.muted)
+                            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                                Text("\(done)")
+                                    .font(.system(size: 24, weight: .bold, design: .rounded))
+                                    .monospacedDigit()
+                                    .foregroundStyle(Brand.violet)
+                                    .contentTransition(.numericText())
+                                Text("/ \(target) 遍")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(Brand.muted)
+                            }
+                        }
+                        Spacer(minLength: 8)
+                        Text(sentencePassReady ? "准备跟读" : "\(percent)%")
+                            .font(.caption2.weight(.bold))
+                            .monospacedDigit()
+                            .foregroundStyle(sentencePassReady ? Brand.onPrimary : Brand.violet)
+                            .padding(.horizontal, 10).padding(.vertical, 6)
+                            .background(
+                                sentencePassReady ? AnyShapeStyle(Brand.buttonFill) : AnyShapeStyle(Brand.violet.opacity(0.12)),
+                                in: Capsule()
+                            )
+                            .overlay(Capsule().stroke(sentencePassReady ? Color.clear : Brand.violet.opacity(0.25), lineWidth: AppMetrics.hairline))
                     }
-                    progressBar(value: Double(progress.drillLaps[current?.id ?? ""] ?? 0) / Double(TrainingPolicy.drillTarget))
-                    Text("播放结束后自动进入跟读倒计时，10 遍完成自动停止。").footnoteText().foregroundStyle(Brand.muted)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("本句听说 \(done) / \(target) 遍")
+                    .accessibilityValue(sentencePassReady ? "准备跟读" : "已完成 \(percent)%")
+
+                    GeometryReader { proxy in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Brand.line.opacity(0.55))
+                            Capsule()
+                                .fill(LinearGradient(colors: [Brand.violet, Brand.violet.opacity(0.72)], startPoint: .leading, endPoint: .trailing))
+                                .frame(width: max(0, fraction) * proxy.size.width)
+                                .shadow(color: Brand.violet.opacity(fraction > 0 ? 0.35 : 0), radius: 4, x: 0, y: 2)
+                        }
+                    }
+                    .frame(height: 8)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.28), value: fraction)
+
+                    HStack(spacing: 8) {
+                        Text("每句遍数").font(.caption.weight(.semibold)).foregroundStyle(Brand.muted)
+                        Spacer(minLength: 4)
+                        ForEach(TrainingPolicy.drillTargetOptions, id: \.self) { value in
+                            let active = effectiveDrillTarget == value
+                            Button { updateDrillTarget(value) } label: {
+                                Text("\(value)").font(.system(size: 13, weight: .semibold)).monospacedDigit()
+                                    .foregroundStyle(active ? Brand.onPrimary : Brand.ink)
+                                    .frame(minWidth: 44, minHeight: 38)
+                                    .background(active ? Brand.buttonFill : Brand.surface2, in: Capsule())
+                                    .overlay(Capsule().stroke(active ? Color.clear : Brand.line.opacity(0.8), lineWidth: AppMetrics.hairline))
+                            }
+                            .buttonStyle(PressScaleButtonStyle(scale: 0.96))
+                            .disabled(isRecordingBusy)
+                            .accessibilityLabel("每句 \(value) 遍\(active ? "，已选择" : "")")
+                        }
+                    }
+                    Text("播放结束后自动进入跟读倒计时，完成自动确认并重播。").footnoteText().foregroundStyle(Brand.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.86), value: done)
             }
         }
         if preview == nil && hundred && step == 4 {
@@ -747,6 +884,16 @@ struct PracticeView: View {
             }
             Text("左右滑动切句 · 点词查义").font(.footnote).foregroundStyle(Brand.muted)
                 .fixedSize(horizontal: false, vertical: true)
+            if preview == nil && canTrain {
+                Button { confirmResetStage = true } label: {
+                    Label("重置本阶段", systemImage: "arrow.counterclockwise")
+                        .font(.footnote.weight(.medium)).foregroundStyle(Brand.muted)
+                        .frame(minHeight: 44)
+                }
+                .buttonStyle(.plain)
+                .disabled(isRecordingBusy)
+                .accessibilityHint("清除当前阶段的本机计数与句子位置")
+            }
         }
         if !hundred && step == 6 {
             Notice(text: "按住麦克风录制本句，松开即可获取发音评分。")
@@ -822,16 +969,13 @@ struct PracticeView: View {
                     }
                     Spacer(minLength: 8)
                     VStack(alignment: .trailing, spacing: 4) {
-                        Text("本句 \(min(currentDrillCount + 1, TrainingPolicy.drillTarget)) / \(TrainingPolicy.drillTarget) 遍")
+                        Text("本句 \(min(currentDrillCount + 1, effectiveDrillTarget)) / \(effectiveDrillTarget) 遍")
                             .font(.system(size: 12, weight: .bold))
                             .foregroundStyle(Brand.onPrimary)
-                        HStack(spacing: 3) {
-                            ForEach(0..<TrainingPolicy.drillTarget, id: \.self) { idx in
-                                Capsule()
-                                    .fill(idx < currentDrillCount ? Brand.onPrimary : Brand.onPrimary.opacity(0.25))
-                                    .frame(width: 3, height: 8)
-                            }
-                        }
+                        ProgressView(value: Double(currentDrillCount), total: Double(max(effectiveDrillTarget, 1)))
+                                .progressViewStyle(.linear)
+                                .tint(Brand.onPrimary)
+                                .frame(width: 70)
                     }
                 }
                 .padding(.horizontal, 14).padding(.vertical, 10)
@@ -843,7 +987,7 @@ struct PracticeView: View {
                 .shadow(color: Brand.buttonFill.opacity(0.40), radius: 16, x: 0, y: 6)
                 .frame(maxWidth: .infinity)
                 .accessibilityElement(children: .combine)
-                .accessibilityLabel("跟读倒计时 \(remaining) 秒，本句第 \(min(currentDrillCount + 1, TrainingPolicy.drillTarget)) / \(TrainingPolicy.drillTarget) 遍，完成后自动确认复诵并重播")
+                .accessibilityLabel("跟读倒计时 \(remaining) 秒，本句第 \(min(currentDrillCount + 1, effectiveDrillTarget)) / \(effectiveDrillTarget) 遍，完成后自动确认复诵并重播")
                 .transition(.scale.combined(with: .opacity))
             } else {
                 Text(dockHint)
@@ -854,23 +998,24 @@ struct PracticeView: View {
                     .background(Brand.surface.opacity(0.92), in: Capsule())
                     .overlay(Capsule().stroke(Brand.line.opacity(0.7), lineWidth: AppMetrics.hairline))
             }
-            HStack(alignment: .center, spacing: 8) {
+            HStack(alignment: .center, spacing: 4) {
                 dockAction("上一步", icon: "backward.end.fill", disabled: previousStepDisabled || isRecordingBusy) {
                     navigateStep(-1)
                 }
                 replayControl
                 playControl
+                stopControl
                 if canRecord { recordControl }
                 dockAction("下一步", icon: "forward.end.fill", disabled: nextStepDisabled || isRecordingBusy) {
                     navigateStep(1)
                 }
             }
-            .padding(.horizontal, 10).padding(.vertical, 8)
+            .padding(.horizontal, 8).padding(.vertical, 8)
             .background(Brand.surface, in: RoundedRectangle(cornerRadius: 28))
             .overlay(RoundedRectangle(cornerRadius: 28).stroke(Brand.line.opacity(0.9), lineWidth: AppMetrics.hairline))
             .shadow(color: Color.black.opacity(0.12), radius: 20, x: 0, y: 10)
         }
-        .padding(.horizontal, 14).padding(.top, 6).padding(.bottom, 4)
+        .padding(.horizontal, 10).padding(.top, 6).padding(.bottom, 4)
         .background(.ultraThinMaterial, ignoresSafeAreaEdges: .bottom)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: followCountdown)
     }
@@ -915,17 +1060,20 @@ struct PracticeView: View {
             Circle()
                 .fill(
                     LinearGradient(
-                        colors: isPlaying ? [loopActive ? track.color : Brand.buttonFillPressed, (loopActive ? track.color : Brand.buttonFillPressed).opacity(0.86)]
-                            : [Brand.buttonFill, Brand.buttonFillPressed],
+                        colors: isPlaying
+                            ? [loopActive ? track.color : Brand.buttonFillPressed, (loopActive ? track.color : Brand.buttonFillPressed).opacity(0.86)]
+                            : isPaused
+                                ? [track.color.opacity(0.9), track.color.opacity(0.72)]
+                                : [Brand.buttonFill, Brand.buttonFillPressed],
                         startPoint: .topLeading, endPoint: .bottomTrailing
                     )
                 )
-            Image(systemName: isPlaying ? "stop.fill" : "play.fill")
-                .font(.system(size: 25, weight: .semibold)).foregroundStyle(Color.white)
+            Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                .font(.system(size: 24, weight: .semibold)).foregroundStyle(Color.white)
         }
-        .frame(width: 68, height: 68)
+        .frame(width: 60, height: 60)
         .overlay(Circle().stroke(Color.white.opacity(0.18), lineWidth: 1))
-        .shadow(color: (isPlaying ? track.color : Brand.buttonFill).opacity(0.38), radius: 14, x: 0, y: 6)
+        .shadow(color: (isPlaying || isPaused ? track.color : Brand.buttonFill).opacity(0.38), radius: 14, x: 0, y: 6)
         .contentShape(Circle())
         .opacity((playDisabled || isRecordingBusy) ? 0.35 : 1)
         .scaleEffect(isPlaying ? 1.04 : 1)
@@ -935,10 +1083,30 @@ struct PracticeView: View {
         )
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isButton)
-        .accessibilityLabel(isPlaying ? "停止播放" : (fullUnit || current == nil ? "播放完整学习单元" : "播放本句"))
+        .accessibilityLabel(playControlLabel)
         .accessibilityHint("长按可单句循环")
         .accessibilityAction(named: "单句循环") { startLoop() }
         .accessibilityAction { togglePlay() }
+    }
+    private var stopControl: some View {
+        Button {
+            stopAndClear()
+            persist()
+            Haptics.selection()
+        } label: {
+            Image(systemName: "stop.fill")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Brand.ink)
+                .frame(width: 40, height: 40)
+                .background(Brand.paper.opacity(0.85), in: Circle())
+                .overlay(Circle().stroke(Brand.line, lineWidth: AppMetrics.hairline))
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressScaleButtonStyle())
+        .disabled(!canStopPlayback || isRecordingBusy)
+        .opacity((!canStopPlayback || isRecordingBusy) ? 0.35 : 1)
+        .accessibilityLabel("停止播放")
     }
 
     private var recordControl: some View {
@@ -1235,7 +1403,7 @@ struct PracticeView: View {
             HStack(spacing: 8) {
                 if !us.isEmpty {
                     Button {
-                        wordSpeaker.speak(glossaryDisplayWord); Haptics.selection()
+                        wordSpeaker.speak(glossaryDisplayWord, language: "en-US"); Haptics.selection()
                     } label: {
                         phoneticPill("美", us)
                     }.buttonStyle(PressScaleButtonStyle())
@@ -1243,7 +1411,7 @@ struct PracticeView: View {
                 }
                 if !uk.isEmpty {
                     Button {
-                        wordSpeaker.speak(glossaryDisplayWord); Haptics.selection()
+                        wordSpeaker.speak(glossaryDisplayWord, language: "en-GB"); Haptics.selection()
                     } label: {
                         phoneticPill("英", uk)
                     }.buttonStyle(PressScaleButtonStyle())
@@ -1251,7 +1419,23 @@ struct PracticeView: View {
                 }
             }
         } else if let ipa = glossaryIpa {
-            Text(ipa).font(.footnote).foregroundStyle(Brand.muted)
+            HStack(spacing: 6) {
+                Text(ipa).font(.footnote).foregroundStyle(Brand.muted)
+                Button {
+                    wordSpeaker.speak(glossaryDisplayWord); Haptics.selection()
+                } label: {
+                    Image(systemName: "speaker.wave.2.fill")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Brand.info)
+                        .frame(width: 36, height: 36)
+                        .background(Brand.surface, in: Circle())
+                        .overlay(Circle().stroke(Brand.line, lineWidth: AppMetrics.hairline))
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(PressScaleButtonStyle())
+                .accessibilityLabel("播放发音 \(glossaryDisplayWord)")
+            }
         }
     }
 
@@ -1259,11 +1443,15 @@ struct PracticeView: View {
         HStack(spacing: 5) {
             Text(label).font(.caption2.weight(.bold)).foregroundStyle(Brand.info)
             Text("/\(ipa)/").font(.footnote.weight(.medium)).foregroundStyle(Brand.ink)
+            Image(systemName: "speaker.wave.2.fill")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Brand.info)
         }
-        .padding(.horizontal, 9).padding(.vertical, 6)
+        .padding(.horizontal, 10).padding(.vertical, 6)
         .background(Brand.surface, in: Capsule())
         .overlay(Capsule().stroke(Brand.line, lineWidth: AppMetrics.hairline))
-        .frame(minHeight: 36)
+        .frame(minHeight: 44)
+        .contentShape(Capsule())
     }
 
     private func glossarySectionHeader(_ title: String, icon: String, color: Color) -> some View {
@@ -1326,17 +1514,35 @@ struct PracticeView: View {
                     glossarySectionHeader("双语例句", icon: "text.quote", color: Brand.info)
                     ForEach(examples.indices, id: \.self) { i in
                         let item = examples[i]
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(item.en)
-                                .scaledFont(size: 16, weight: .medium, design: .serif, relativeTo: .body)
-                                .foregroundStyle(Brand.ink).fixedSize(horizontal: false, vertical: true)
-                            if !item.zh.isEmpty {
-                                Text(item.zh).font(.subheadline).foregroundStyle(Brand.muted)
-                                    .fixedSize(horizontal: false, vertical: true)
+                        HStack(alignment: .top, spacing: 8) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(item.en)
+                                    .scaledFont(size: 16, weight: .medium, design: .serif, relativeTo: .body)
+                                    .foregroundStyle(Brand.ink).fixedSize(horizontal: false, vertical: true)
+                                if !item.zh.isEmpty {
+                                    Text(item.zh).font(.subheadline).foregroundStyle(Brand.muted)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                if !item.source.isEmpty {
+                                    Text(item.source).font(.caption2).foregroundStyle(Brand.muted.opacity(0.8))
+                                }
                             }
-                            if !item.source.isEmpty {
-                                Text(item.source).font(.caption2).foregroundStyle(Brand.muted.opacity(0.8))
+                            Spacer(minLength: 4)
+                            Button {
+                                wordSpeaker.speak(item.en, language: "en-US")
+                                Haptics.selection()
+                            } label: {
+                                Image(systemName: "speaker.wave.2.fill")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(Brand.info)
+                                    .frame(width: 40, height: 40)
+                                    .background(Brand.surface, in: Circle())
+                                    .overlay(Circle().stroke(Brand.line, lineWidth: AppMetrics.hairline))
+                                    .frame(minWidth: 44, minHeight: 44)
+                                    .contentShape(Rectangle())
                             }
+                            .buttonStyle(PressScaleButtonStyle())
+                            .accessibilityLabel("播放例句：\(item.en)")
                         }
                         if i < examples.count - 1 { Divider().overlay(Brand.line.opacity(0.6)) }
                     }
@@ -1692,8 +1898,8 @@ struct PracticeView: View {
             Text(track.names[step]).courseTitle()
             Text(track.hints[step]).listSub().foregroundStyle(Brand.muted).lineSpacing(4)
             Divider().overlay(Brand.line)
-            Notice(text: "七步自动步骤完整单元 1/2/1/3 遍；理解与难点手动推进。100LS 保留完整单元计数；片段每句 10 遍与最后 97 遍独立。")
-            Notice(text: "长按播放按钮或点「单句循环」可循环当前句；97 遍阶段单句循环每完成一遍自动计入 97 遍，并按句累计。100LS 第 4 步（片段听说循环）播放结束后自动进入跟读倒计时，倒计时完成自动确认并重播，本句 10 遍完成后停止。英语/中文字幕可独立开关；片段循环默认显示中英字幕。跟读姿势遮挡字幕、开启单句循环并使用 0.75×，手动修改后退出该模式并保留修改。")
+            Notice(text: "七步自动步骤完整单元 1/2/1/3 遍；理解与难点手动推进。100LS 保留完整单元计数；片段听说每句可选择 10/20/30/40 遍（默认 10），与最后 97 遍独立。")
+            Notice(text: "长按播放按钮或点「单句循环」可循环当前句；97 遍阶段单句循环每完成一遍自动计入 97 遍，并按句累计。100LS 第 4 步（片段听说循环）播放结束后自动进入跟读倒计时，倒计时完成自动确认并重播，本句 当前所选遍数完成后停止。英语/中文字幕可独立开关；片段循环默认显示中英字幕。跟读姿势遮挡字幕、开启单句循环并使用 0.75×，手动修改后退出该模式并保留修改。")
             Notice(text: "100LS 第 3/4/5 步与七步第 7 步可按住播放旁的麦克风说话，松开自动结束并录制本句，由腾讯云 SOE-N 给出评分；未配置密钥时不会伪造分数。")
         }
     }
@@ -1977,7 +2183,7 @@ struct PracticeView: View {
             translation: current?.translation,
             sentenceIndex: min(max(index + 1, 1), max(sentences.count, 1)),
             sentenceTotal: max(sentences.count, 1),
-            isPlaying: audio.playing || playbackArmed,
+            isPlaying: audio.playing,
             isRecording: recorder.isRecording,
             progress: Double(index + 1) / Double(max(sentences.count, 1)),
             updatedAt: Date()
@@ -1995,6 +2201,40 @@ struct PracticeView: View {
         audio.stop(); audio.completed = false
         fullPassReady = false; sentencePassReady = false
         updateLiveActivity()
+    }
+    private func updateDrillTarget(_ value: Int) {
+        guard TrainingPolicy.drillTargetOptions.contains(value), value != effectiveDrillTarget else { return }
+        guard !isRecordingBusy else { message = "请先结束录音与评分。"; return }
+        stopAndClear()
+        if value < effectiveDrillTarget {
+            let keys = progress.drillLaps.keys.filter { !$0.hasPrefix("blind:") }
+            for key in keys { progress.drillLaps[key] = min(progress.drillLaps[key] ?? 0, value) }
+        }
+        drillTargetSetting = value
+        sentencePassReady = false
+        persist()
+        updateLiveActivity()
+        Haptics.selection()
+    }
+    private func resetCurrentStageProgress() {
+        guard !isRecordingBusy else { message = "请先结束录音与评分。"; return }
+        stopAndClear()
+        reveal = false; earlyChinese = false; selectedWords = []; interruptionNotice = nil; hardSentences = []
+        progress.sentence = 0
+        if hundred {
+            if step == 3 {
+                progress.drillLaps = progress.drillLaps.filter { $0.key.hasPrefix("blind:") }
+            } else if step == 4 {
+                progress.blindRounds = 0
+                progress.drillLaps = progress.drillLaps.filter { !$0.key.hasPrefix("blind:") }
+            }
+        } else {
+            progress.sevenLaps = 0
+        }
+        fullPassReady = false; sentencePassReady = false; completionTitle = ""
+        persist()
+        Haptics.selection()
+        message = "已重置当前学习阶段。"
     }
     private func resetStage() {
         stopAndClear(); reveal = false; earlyChinese = false; progress.sevenLaps = 0
@@ -2041,7 +2281,19 @@ struct PracticeView: View {
     }
     private func togglePlay() {
         guard !isRecordingBusy else { message = "请先结束录音与评分。"; return }
-        if isPlaying { stopAndClear() } else { play() }
+        if audio.playing {
+            audio.pause()
+            Haptics.selection()
+            updateLiveActivity()
+        } else if isPaused {
+            audio.resume()
+            Haptics.selection()
+            updateLiveActivity()
+        } else if isPlaying {
+            stopAndClear()
+        } else {
+            play()
+        }
     }
     private func play() {
         guard !isRecordingBusy else { message = "请先结束录音与评分。"; return }
@@ -2159,6 +2411,7 @@ struct PracticeView: View {
         collectionFeedback = nil
         youdaoLookupToken += 1
         sheet = .glossary
+        wordSpeaker.speak(cleaned)
     }
     private var currentDrillCount: Int {
         guard let current else { return 0 }
@@ -2178,7 +2431,7 @@ struct PracticeView: View {
     }
 
     private func startFollowCountdown() {
-        guard hundred, step == 3, canTrain, current != nil, currentDrillCount < TrainingPolicy.drillTarget else { return }
+        guard hundred, step == 3, canTrain, current != nil, currentDrillCount < effectiveDrillTarget else { return }
         cancelFollowCountdown()
         let total = followCountdownTotal
         followCountdown = total
@@ -2222,12 +2475,13 @@ struct PracticeView: View {
                 sheet = .completion
             } else { Haptics.lap() }
         }
-        if hundred && step == 3 && canTrain && sentencePassReady && currentDrillCount < TrainingPolicy.drillTarget {
+        if hundred && step == 3 && canTrain && sentencePassReady && currentDrillCount < effectiveDrillTarget {
             startFollowCountdown()
         }
     }
     private func followPosition(_ value: Double) {
-        guard preview == nil, playbackArmed, fullUnit,
+        guard preview == nil, playbackArmed, audio.playing, !audio.paused, !loopSentence, fullUnit,
+              !(hundred && step == 3),
               let found = sentences.lastIndex(where: { Double($0.startMs) / 1000 <= value }), found != progress.sentence else { return }
         progress.sentence = found; reveal = false; earlyChinese = false
     }
@@ -2263,12 +2517,12 @@ struct PracticeView: View {
     private func confirmDrill() {
         guard canTrain, hundred, step == 3, sentencePassReady, let current else { return }
         let before = progress.drillLaps[current.id] ?? 0
-        let after = min(TrainingPolicy.drillTarget, before + 1)
+        let after = min(effectiveDrillTarget, before + 1)
         progress.drillLaps[current.id] = after
         sentencePassReady = false
         persist()
         updateLiveActivity()
-        if after >= TrainingPolicy.drillTarget {
+        if after >= effectiveDrillTarget {
             cancelFollowCountdown()
             Haptics.success()
         } else {
@@ -2287,7 +2541,7 @@ struct PracticeView: View {
             if TrainingPolicy.hundredRequiresFullPass(step: step) && !fullPassReady {
                 message = "需要完整学习单元实际播放结束，不能用单句替代。"; return
             }
-            if step == 3 && sentences.contains(where: { (progress.drillLaps[$0.id] ?? 0) < TrainingPolicy.drillTarget }) {
+            if step == 3 && sentences.contains(where: { (progress.drillLaps[$0.id] ?? 0) < effectiveDrillTarget }) {
                 message = "每句需完成 10 次听说，与最后 97 遍独立计数。"; return
             }
         }
@@ -2329,8 +2583,6 @@ struct PracticeView: View {
 
 private struct FollowCountdownBadge: View {
     let remaining: Int
-    let total: Int
-    let tint: Color
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -2353,8 +2605,6 @@ private struct FollowCountdownBadge: View {
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(Brand.onPrimary.opacity(0.78))
             }
-            ProgressView(value: Double(max(0, total - remaining)), total: Double(max(total, 1)))
-                .tint(Brand.onPrimary)
         }
         .padding(.horizontal, 12).padding(.vertical, 10)
         .background(

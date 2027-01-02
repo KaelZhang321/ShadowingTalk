@@ -1,4 +1,4 @@
-# 鹦鹉跟读 iOS · 原生开发预览 0.10.4
+# 鹦鹉跟读 iOS · 原生开发预览 0.11.2
 
 iOS 17+，SwiftUI / AVPlayer / AVFoundation / URLSession / Keychain，无第三方依赖。产品重设计 02 与 03 的移动端视觉、交互已落地到原生界面：四 Tab「今天 / 课程 / 复习 / 我的」、设计规格 [PRODUCT_DESIGN.md](../docs/ios/PRODUCT_DESIGN.md) 的视觉与交互，以及 0.4 的 Mac 真实课程库（服务器 + 局域网）、词级高亮、连读/弱读/变音标注与 App 图标。0.5 增加字幕独立开关、句中英步进器、97 遍单句循环累计与腾讯云 SOE 发音评分（服务端代理）。**0.6 已签名安装到真机 Luna_iphone（同包名升级）；宿主机没有 Simulator runtime，真机 UI/音频仍需人工验收。** 复盘见 [RETROSPECTIVE_03.md](../docs/ios/RETROSPECTIVE_03.md)、[RETROSPECTIVE_04.md](../docs/ios/RETROSPECTIVE_04.md) 与 [RETROSPECTIVE_05.md](../docs/ios/RETROSPECTIVE_05.md)。 0.6 进一步完成练习页视觉升级：中英字幕合并为一张卡片并共用一个上一句/下一句切换、录音改为按住说话松手结束并放大录音按钮、重听缩小，同时增加卡片层次、渐变、阴影与克制动效（详见 `RETROSPECTIVE_06.md`）。 0.7 进一步把点词页升级为有道词典（释义、双语例句、短语搭配、近义词、同根词、词形变化、词源，失败时回退本机词库），顶部 X 改为直接保存并退出，并整体重构了首页。 0.8 起采用 Nexus 深空暗色界面：首页/跟读/学习库/我的四个底部入口、跟读工作室入口、Shadowing Library 素材库与固定底部开始按钮，并新增浅色外观切换。
 
@@ -151,7 +151,7 @@ ios/.build/checks/model-checks
 - 我的页面精简：右上角账号胶囊显示当前登录账号（未登录显示「登录」），点击可进入账号页；移除「账号与同步」入口、顶部状态条、联动说明卡、冗长能力说明和底部提示，仅保留「同步」入口与核心设置/资料入口。
 - 连接失败自动恢复：私人资料库在后台自动重试连接（12 秒间隔），不再显示手动「重试」按钮；`ConnectionStatus` 仅显示自动连接中/已连接状态。
 - 验证：`xcodegen` 通过；模拟器与真机构建 `BUILD SUCCEEDED`；`swiftc` 模型检查 PASS；已安装 0.10.1 build 15 到 Luna_iphone（`com.kael.shadowingtalk.ios`）；`ShadowingLiveActivity.appex` 已嵌入；无真机交互自动化测试记录。
-- 复盘见 `docs/ios/RETROSPECTIVE_14.md`。 / [RETROSPECTIVE_15.md](RETROSPECTIVE_15.md) / [RETROSPECTIVE_16.md](RETROSPECTIVE_16.md) / [RETROSPECTIVE_17.md](RETROSPECTIVE_17.md)
+- 复盘见 `docs/ios/RETROSPECTIVE_14.md`。 / [RETROSPECTIVE_15.md](RETROSPECTIVE_15.md) / [RETROSPECTIVE_16.md](RETROSPECTIVE_16.md) / [RETROSPECTIVE_17.md](RETROSPECTIVE_17.md) / [RETROSPECTIVE_18.md](RETROSPECTIVE_18.md) / [RETROSPECTIVE_19.md](RETROSPECTIVE_19.md) / [RETROSPECTIVE_20.md](RETROSPECTIVE_20.md) / [RETROSPECTIVE_21.md](RETROSPECTIVE_21.md) / [RETROSPECTIVE_22.md](RETROSPECTIVE_22.md) / [RETROSPECTIVE_23.md](RETROSPECTIVE_23.md) / [RETROSPECTIVE_24.md](RETROSPECTIVE_24.md) / [RETROSPECTIVE_25.md](RETROSPECTIVE_25.md)
 
 ## 17. 0.10.2 更新（build 16，我的页面重设计）
 
@@ -177,3 +177,74 @@ ios/.build/checks/model-checks
 - 横幅带 scale+opacity 过渡（0.18s easeOut，尊重 Reduce Motion）与完整 VoiceOver 标签；focusStage 内原 FollowCountdownBadge 同步改用青蓝渐变 + onPrimary 深色文字、24pt 倒计时数字与 onPrimary 进度条。
 - 非倒计时状态 dockHint 胶囊样式保持不变；版本 0.10.4（build 18）；纯模型检查 PASS；模拟器与真机签名构建 BUILD SUCCEEDED；devicectl 安装成功（ShadowingLiveActivity.appex 保持嵌入）。
 - 限制：未做真机运行时视觉/动画回归，需在设备确认浅色/深色与 Reduce Motion 下的显示；iOS 本机进度同步映射仍为预留。
+
+## 20. 0.10.5 更新（build 19，片段听说遍数选择与重置阶段）
+
+- 片段听说循环（100LS 第 4 步）新增每句遍数选择：默认 10 遍，可选 10 / 20 / 30 / 40 遍；选择持久化在本机 `settings.drillTarget`，本句计数、自动跟读倒计时、确认复诵与进入下一句校验均使用所选遍数。
+- 调低遍数时自动把已有本句计数收束到新上限，并停止当前播放 / 倒计时；自动跟读倒计时条右侧改为可扩展进度条，适配 40 遍目标。
+- 新增「重置当前阶段」：右上角菜单与正文「重置本阶段」均可触发，带二次确认；仅清空当前阶段的本机计数、句子位置、倒计时与播放状态（片段仅清本句听说次数，97 步仅清盲跟与按句盲跟次数，七步仅清本步遍数），不影响其他阶段和已下载课程。
+- 版本 0.10.5（build 19）；纯模型检查 PASS；模拟器与真机签名构建均 BUILD SUCCEEDED；已通过 devicectl 安装到 Luna_iphone；ShadowingLiveActivity.appex 保持嵌入。
+- 限制：未做代理运行时的真机交互回归；iOS 本机学习进度快照字段映射与跨端同步仍为预留。
+
+## 21. 0.10.6 更新（build 20，播放暂停/停止分离与交互修复）
+
+- 播放控制拆分为「播放/暂停」+「停止」：主按钮点击在播放中暂停、暂停后从当前进度继续，保留独立停止按钮与长按单句循环；`PlayerModel` 新增 `paused` 状态与 `pause()` / `resume()`，暂停不重置 generation、观察者与播放区间，锁屏/耳机暂停、来电/路由中断与 App 进入后台也改为原地暂停，完整单元 97 遍恢复后从暂停位置继续。
+- 修复整页无法点击：`LibraryStore.refresh()` 后台自动重试失败不再写入全局 `store.error`，仅保留 `connectionError` 与状态文案；全局「需要留意」阻塞弹窗不再每 12 秒重复出现。已检查首页、课程列表、练习、我的与主题背景，无其他全屏阻塞层。
+- 跟读倒计时只保留底部 dock 横幅的线性进度条，移除训练舞台内 `FollowCountdownBadge` 的重复进度条。
+- 100LS 第 4 步「片段听说循环」句末不再自动跳到下一句：`followPosition` 仅在完整单元播放、非暂停、非循环且非片段听说阶段时推进句子；确认复诵/重播后保持在当前句。
+- 第 5 步「完整单元」胶囊改为可取消开关：完整单元播放/暂停中再次点击即停止并清除播放状态，也可使用新增停止按钮取消。
+- 版本 0.10.6（build 20）；纯模型检查 PASS；模拟器与真机签名构建均 BUILD SUCCEEDED；已通过 devicectl 安装到 Luna_iphone；ShadowingLiveActivity.appex 保持嵌入。
+- 限制：未做代理运行时的真机交互回归（暂停恢复、整页点击、第 4/5 步点击）；iOS 本机学习进度快照字段映射与跨端同步仍为预留。
+
+## 22. 0.10.7 更新（build 21，工程审计与稳定性/安全优化）
+
+- 清理冗余与无效代码：移除未使用的 `strict` 计算属性、`FollowCountdownBadge` 移除进度条后遗留的 `total`/`tint` 参数、`AccountClient.logout` 内未使用的本地 `OKReply` 结构。
+- 账号安全加固：`AccountClient.makeURL` 强制 HTTPS、拒绝带用户名/密码/查询参数/片段的地址；账号请求复用 `SameOriginDelegate` 阻止跨域重定向；`AccountTokenVault.save` 返回写入结果，Keychain 失败时在登录态显示明确提示而不是静默丢令牌；清理 `response.platform!` 强制解包。
+- 播放状态稳健性：`PlayerModel.resume()` 增加 `!seeking` 守卫，避免定位中恢复造成状态错乱；移除重复/无用参数与补丁层。
+- 工程配置：补齐 `UIInterfaceOrientationPortraitUpsideDown` 声明，消除真机构建方向警告（运行时仍由 `AppDelegate` 锁定竖屏/练习页全方向锁定策略控制）。
+- 版本 0.10.7（build 21）；纯模型检查 PASS；模拟器与真机签名构建均 BUILD SUCCEEDED；Info.plist 0.10.7 / 21；ShadowingLiveActivity.appex 保持嵌入；已通过 devicectl 安装到 Luna_iphone。
+- 限制：未做代理运行时的真机交互回归；iOS 本机学习进度快照字段映射与跨端同步仍为预留。
+
+## 23. 0.10.8 更新（build 22，整行可点击跳转）
+
+- 课程详情「也可以，从一小节开始」的小节行：整行加入 `contentShape(Rectangle())`，标题外空白、句数、右侧箭头都能点击进入对应小节。
+- 首页「本机表达回顾」与「最近课程」卡片：补齐全宽 frame 与圆角 `contentShape`，点击卡片内任意位置（空白、数字、缩略图、文字）都能跳转。
+- 跟读页课程列表与学习库课程卡片：为整行/NavigationLink label 补全 `frame(maxWidth: .infinity)` 与 `contentShape`，避免只有标题文字区域可点击。
+- 版本 0.10.8（build 22）；纯模型检查 PASS；模拟器与真机签名构建均 BUILD SUCCEEDED；Info.plist 0.10.8 / 22；PlugIns 保留 ShadowingLiveActivity.appex；已通过 devicectl 安装到 Luna_iphone。
+- 限制：未做代理运行时的真机点击区域交互回归；仅静态代码与构建验证。
+
+## 24. 0.10.9 更新（build 23，点词自动发音与例句/音标播放）
+
+- 点词页打开后自动播放当前单词发音，无需再点底部「播放发音」；关闭点词页仍会停止朗读。
+- 音标旁新增明确语音播放按钮：有道美式/英式音标胶囊尾部带扬声器图标，点击分别用 en-US/en-GB 朗读；本机词库回退音标旁也提供独立播放按钮。
+- 双语例句每句新增扬声器按钮，点击朗读该例句英文；与 Mac 词卡一样支持逐条例句播放。
+- 语音播放统一走 iOS 原生 `AVSpeechSynthesizer`，优先选择系统已安装的 premium/enhanced 英语语音，否则回退系统标准英语语音；Mac 的 Kokoro/FluidAudio 本地神经语音模型未随 iOS 包分发。
+- 版本 0.10.9（build 23）；xcodegen 通过；纯模型检查 PASS；模拟器与真机签名构建均 BUILD SUCCEEDED；Info.plist 0.10.9 / 23；PlugIns 保留 ShadowingLiveActivity.appex；已通过 devicectl 安装到 Luna_iphone。
+- 限制：未做代理运行时的真机播放交互与语音音色回归；点词自动播放与例句/音标按钮需人工试听确认。
+
+## 25. 0.11.0 更新（build 24，iOS 本地神经语音模型移植）
+
+- 新增 iOS 本地神经语音模型链路：引入裁剪后的 FluidAudio 本地 Swift Package（`ios/Vendor/FluidAudio`，保留 KokoroANECoreML/TTS/G2P 与下载器，移除仅 macOS 可用的 60MB `NemoTextProcessing.xcframework` 与依赖）。
+- 新增 `NeuralSpeechSupport.swift`：`SpeechModelStorage`（Application Support/ParrotShadowing/Models/Kokoro-v1.0，所需模型文件校验与体积统计）、`NeuralSpeechVoice`（Heart / Michael）、`NeuralVoicePreferences`、`LocalSpeechModelManager`（下载/取消/移除/重新校验/进度与错误状态）、`LocalSpeechModelSection` 设置 UI。
+- 新增 `NaturalSpeechService.swift`：`NaturalSpeechRenderer` 复用 `KokoroAneManager` 离线合成、voice pack 回退、缓存（24 条/32MB）、英文文本 2000 字上限与速度裁剪；`NaturalSpeechService` 按 owner/请求 token 管理单通道播放；`SpeechPlayback` 使用 `AVAudioPlayer` 播放合成 WAV，失败或非英文回退 `AVSpeechSynthesizer`（优先 premium/enhanced 系统语音）。
+- 点词页自动播放/音标/例句按钮全部改走新的 `WordSpeaker` → `NaturalSpeechService`；「我的」新增「本地语音模型」卡片，可查看状态、选择 Heart/Michael、下载/取消/移除模型。
+- **iOS 安全保护**：FluidAudio 注明 iOS 26.4+ / iOS 27 的 Kokoro CoreML 存在进程内不可捕获的 BNNS/MPSGraph 崩溃；当前真机 iOS 27.3 上主动禁用 Kokoro 合成并回退系统 TTS，模型下载/管理仍可用；仅在未命中该风险的系统版本且模型完整时启用本地神经语音。
+- 版本 0.11.0（build 24）；xcodegen 通过；纯模型检查 PASS；模拟器与真机签名构建均 BUILD SUCCEEDED；Info.plist 0.11.0 / 24；PlugIns 保留 ShadowingLiveActivity.appex；已通过 devicectl 安装到 Luna_iphone。
+- 限制：未做代理运行时的真机模型下载/语音播放交互回归；iOS 27.3 真机不会实际启用 Kokoro 合成（按安全保护回退系统语音），需在兼容系统或后续 Apple 修复后验证神经语音音色。
+
+## 26. 0.11.1 更新（build 25，英文字幕精学页面布局与动效优化）
+
+- 100LS 第 3 步「英文字幕精学」正式训练时隐藏重复的阶段标题/提示区域（「FOCUS ON THIS MOMENT / 英文字幕精学 / 仅显示英文，逐句理解与学习。」），顶部栏仍保留轨道、步数与阶段名；预览态仍显示阶段说明。
+- 下方深色训练舞台卡片整体收紧：纵向间距 16→10、外内边距 20→16×12、阶段数字上限 57→48、徽标内边距缩小、阴影半径 22→18。
+- 深色舞台内的音频状态区拉长并升级：状态行占满卡片宽度，底部新增 4pt 全宽播放进度条（按总单元时间计算），右侧保留当前时间；文字与时间不再被挤压。
+- 动效优化：阶段指标切换使用 spring，播放状态/圆点使用 easeOut，句子序号使用数字过渡，进度条使用 0.14s linear 动画，全部遵循减少动效设置。
+- 版本 0.11.1（build 25）；xcodegen 通过；纯模型检查 PASS；模拟器与真机签名构建均 BUILD SUCCEEDED；Info.plist 0.11.1 / 25；PlugIns 保留 ShadowingLiveActivity.appex；已通过 devicectl 安装到 Luna_iphone。
+- 限制：未做代理运行时的真机视觉与动效回归，需人工确认深色卡片高度、音频进度条与减少动效表现。
+
+## 27. 0.11.2 更新（build 26，「本句听说」进度行样式优化）
+
+- 片段听说循环（100LS 第 4 步）的「本句听说」卡片重新设计：左侧紫色圆角图标、主标题「本句听说」、24pt 圆角等宽当前遍数 + `/ 40 遍` 目标，以及右侧百分比/「准备跟读」状态胶囊。
+- 进度条升级为 8pt 圆角渐变进度条，完成时带紫色柔和阴影，进度变化使用 easeOut 动画并尊重「减少动效」；遍数变化使用 spring 弹性动画与数字过渡。
+- 10 / 20 / 30 / 40 遍选择按钮与说明文案保持不变。
+- 版本 0.11.2（build 26）；xcodegen 通过；纯模型检查 PASS；模拟器与真机签名构建均 BUILD SUCCEEDED；Info.plist 0.11.2 / 26；PlugIns 保留 ShadowingLiveActivity.appex；已通过 devicectl 安装到 Luna_iphone。
+- 限制：未做代理运行时的真机视觉与动效回归；需人工在真机确认浅色/深色与减少动效下的显示。

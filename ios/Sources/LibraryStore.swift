@@ -91,7 +91,6 @@ import Combine
         } catch {
             connected = false
             connectionError = error.localizedDescription
-            self.error = error.localizedDescription
             status = "连接失败 · 离线资料仍可使用"
             scheduleRetry()
         }

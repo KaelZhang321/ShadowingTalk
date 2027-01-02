@@ -129,6 +129,7 @@ struct MaterialDetail: View {
                         Spacer()
                         Image(systemName: availability.isUsable ? "chevron.right" : "lock").font(.caption).foregroundStyle(Brand.muted)
                     }.frame(maxWidth: .infinity, minHeight: 56, alignment: .leading).padding(.vertical, 6)
+                    .contentShape(Rectangle())
                 }.buttonStyle(.plain).disabled(!availability.isUsable)
                 Rectangle().fill(Brand.line).frame(height: AppMetrics.hairline)
             }

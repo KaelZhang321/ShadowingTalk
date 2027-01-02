@@ -13,6 +13,7 @@ extension Notification.Name {
     static let speeds: [Double] = [0.75, 1.0, 1.25]
     let player = AVPlayer()
     @Published var playing = false
+    @Published var paused = false
     @Published var position: Double = 0
     @Published var error: String?
     @Published var completed = false
@@ -99,12 +100,15 @@ extension Notification.Name {
               let reason = AVAudioSession.RouteChangeReason(rawValue: raw), reason == .oldDeviceUnavailable else { return }
         pauseForSystemInterruption()
     }
-    /// Phone call or headphone unplug: stop, return to current unit/sentence start, no lap credit.
+    /// Phone call or headphone unplug: pause in place so resume continues from the same position.
     private func pauseForSystemInterruption() {
         guard playing || seeking else { return }
-        let restart = rangeStart
-        stop()
-        position = restart
+        if seeking {
+            stop()
+            position = rangeStart
+        } else {
+            pause()
+        }
         interruptions &+= 1
         refreshNowPlaying(force: true)
     }
@@ -199,10 +203,35 @@ extension Notification.Name {
         loop = value && !fullPass
         isLooping = loop
     }
+    /// Pause at the current playback position without clearing range/loop/observer state.
+    func pause() {
+        guard playing, !seeking else { return }
+        player.pause()
+        playing = false
+        paused = true
+        refreshNowPlaying(force: true)
+    }
+    /// Resume from the paused position (not from the beginning of the unit/sentence).
+    func resume() {
+        guard paused, !seeking, let item = player.currentItem else { return }
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.playback, mode: .spokenAudio)
+            try session.setActive(true)
+        } catch { self.error = "音频会话无法启动：\(error.localizedDescription)"; return }
+        paused = false
+        playing = true
+        if observer == nil {
+            observePlayback(generation: generation, item: item)
+        }
+        player.playImmediately(atRate: Float(speed))
+        refreshNowPlaying(force: true)
+    }
     func stop() {
         generation &+= 1
         seeking = false
         playing = false
+        paused = false
         loop = false
         isLooping = false
         player.pause()

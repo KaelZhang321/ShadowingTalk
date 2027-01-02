@@ -25,13 +25,16 @@ enum AccountTokenVault {
         return String(data: data, encoding: .utf8)
     }
 
-    static func save(_ token: String?) {
-        SecItemDelete(query as CFDictionary)
-        guard let token, !token.isEmpty else { return }
+    @discardableResult
+    static func save(_ token: String?) -> Bool {
+        let deleteStatus = SecItemDelete(query as CFDictionary)
+        guard let token, !token.isEmpty else {
+            return deleteStatus == errSecSuccess || deleteStatus == errSecItemNotFound
+        }
         var q = query
         q[kSecValueData as String] = Data(token.utf8)
         q[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-        SecItemAdd(q as CFDictionary, nil)
+        return SecItemAdd(q as CFDictionary, nil) == errSecSuccess
     }
 }
 
@@ -160,7 +163,7 @@ final class AccountSession: ObservableObject {
                 let formatter = DateFormatter()
                 formatter.dateStyle = .medium
                 formatter.timeStyle = .short
-                let platform = response.platform?.isEmpty == false ? response.platform! : "未知设备"
+                let platform = (response.platform?.isEmpty == false ? response.platform : nil) ?? "未知设备"
                 cloudInfo = "云端已有学习进度快照 · revision \(response.revision) · \(platform) · \(formatter.string(from: date))"
             } else {
                 cloudInfo = "云端暂无学习进度快照。"
@@ -193,9 +196,9 @@ final class AccountSession: ObservableObject {
 
     private func apply(_ response: AccountAuthResponse) {
         token = response.token
-        AccountTokenVault.save(response.token)
+        let saved = AccountTokenVault.save(response.token)
         cacheUser(response.user)
-        error = nil
+        error = saved ? nil : "登录成功，但令牌未能保存到钥匙串，重启后需要重新登录。"
         cloudInfo = nil
     }
 

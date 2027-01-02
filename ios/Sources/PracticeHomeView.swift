@@ -155,9 +155,11 @@ struct PracticeHomeView: View {
                                 Spacer(minLength: 4)
                                 Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Brand.muted)
                             }
+                            .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(12)
                             .background(Brand.surface, in: RoundedRectangle(cornerRadius: AppMetrics.radiusCard))
                             .overlay(RoundedRectangle(cornerRadius: AppMetrics.radiusCard).stroke(Brand.line, lineWidth: AppMetrics.hairline))
+                            .contentShape(RoundedRectangle(cornerRadius: AppMetrics.radiusCard))
                         }.buttonStyle(PressScaleButtonStyle(scale: 0.98))
                     }
                 }

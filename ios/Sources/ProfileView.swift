@@ -64,6 +64,7 @@ struct ProfileView: View {
                 .buttonStyle(.plain)
             }
 
+            section("本地语音模型") { LocalSpeechModelSection() }
             section("外观与无障碍") {
                 VStack(spacing: 0) {
                     appearanceSelector
@@ -81,7 +82,7 @@ struct ProfileView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("能力说明")
                                 .font(.system(size: 16, weight: .medium)).foregroundStyle(Brand.ink)
-                            Text("当前版本 0.10.4 · Nexus 预览")
+                            Text("当前版本 0.11.2 · Nexus 预览")
                                 .font(.caption).foregroundStyle(Brand.muted)
                         }
                         Spacer(minLength: 8)

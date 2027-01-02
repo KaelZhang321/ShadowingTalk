@@ -11,6 +11,9 @@ settings:
     DEVELOPMENT_TEAM: AS9G43Y439
     GENERATE_INFOPLIST_FILE: NO
     SUPPORTS_MACCATALYST: NO
+packages:
+  FluidAudio:
+    path: Vendor/FluidAudio
 targets:
   ShadowingTalk:
     type: application
@@ -21,12 +24,13 @@ targets:
       - Resources
     dependencies:
       - target: ShadowingLiveActivity
+      - package: FluidAudio
     info:
       path: Info.plist
       properties:
         CFBundleDisplayName: 鹦鹉跟读
-        CFBundleShortVersionString: "0.10.4"
-        CFBundleVersion: "18"
+        CFBundleShortVersionString: "0.11.2"
+        CFBundleVersion: "26"
         UILaunchScreen: {}
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
@@ -37,6 +41,7 @@ targets:
           NSAllowsLocalNetworking: true
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
     settings:
@@ -44,8 +49,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.kael.shadowingtalk.ios
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         INFOPLIST_FILE: Info.plist
-        MARKETING_VERSION: "0.10.4"
-        CURRENT_PROJECT_VERSION: "18"
+        MARKETING_VERSION: "0.11.2"
+        CURRENT_PROJECT_VERSION: "26"
     scheme:
       testTargets: []
   ShadowingLiveActivity:
@@ -58,14 +63,14 @@ targets:
       path: LiveActivity/Info.plist
       properties:
         CFBundleDisplayName: 鹦鹉跟读
-        CFBundleShortVersionString: "0.10.4"
-        CFBundleVersion: "18"
+        CFBundleShortVersionString: "0.11.2"
+        CFBundleVersion: "26"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.kael.shadowingtalk.ios.ShadowingLiveActivity
         INFOPLIST_FILE: LiveActivity/Info.plist
-        MARKETING_VERSION: "0.10.4"
-        CURRENT_PROJECT_VERSION: "18"
+        MARKETING_VERSION: "0.11.2"
+        CURRENT_PROJECT_VERSION: "26"
         SKIP_INSTALL: YES

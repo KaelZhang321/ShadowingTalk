@@ -346,13 +346,14 @@ struct TodayView: View {
                 .frame(width: 28, height: 28)
             }
             .padding(16)
-            .frame(minHeight: 74)
+            .frame(maxWidth: .infinity, minHeight: 74)
             .background(
                 LinearGradient(colors: [Brand.surface, Brand.amber.opacity(0.07)], startPoint: .topLeading, endPoint: .bottomTrailing),
                 in: RoundedRectangle(cornerRadius: 20)
             )
             .overlay(RoundedRectangle(cornerRadius: 20).stroke(Brand.line.opacity(0.8), lineWidth: AppMetrics.hairline))
             .shadow(color: Color.black.opacity(0.035), radius: 10, x: 0, y: 4)
+            .contentShape(RoundedRectangle(cornerRadius: 20))
         }
         .buttonStyle(PressScaleButtonStyle(scale: 0.975))
         .accessibilityHint("打开本机表达回顾")
@@ -429,6 +430,7 @@ struct TodayView: View {
         .background(Brand.surface, in: RoundedRectangle(cornerRadius: 20))
         .overlay(RoundedRectangle(cornerRadius: 20).stroke(Brand.line.opacity(0.8), lineWidth: AppMetrics.hairline))
         .shadow(color: Color.black.opacity(0.03), radius: 8, x: 0, y: 3)
+        .contentShape(RoundedRectangle(cornerRadius: 20))
     }
 
     private func stateBadge(for material: Material) -> (String, Color) {

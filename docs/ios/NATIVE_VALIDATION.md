@@ -1,6 +1,82 @@
 # 原生 iOS 验证记录
 
-## 当前：0.10.4 跟读倒计时样式强化
+## 当前：0.11.2 「本句听说」进度行样式优化
+
+- 100LS 第 4 步「片段听说循环」的「本句听说」卡片改为结构化进度头部：38pt 紫色图标块 + 「本句听说」标签 + 24pt 圆角等宽数字（当前遍数，numericText 过渡）+ `/ 目标遍数 遍` + 右侧百分比胶囊（准备跟读时显示「准备跟读」）。
+- 进度条改为 8pt 高圆角渐变条，紫色填充带阴影，按完成比例自适应宽度；easeOut 0.28s 进度动画、spring 遍数动画均受 Reduce Motion 控制。遍数选择 10/20/30/40 按钮与说明不变。
+- 版本 0.11.2（build 26），app 与 widget extension 同步。
+- 验证：xcodegen exit 0；纯模型检查 PASS；模拟器 BUILD SUCCEEDED；真机签名构建 BUILD SUCCEEDED；Info.plist 0.11.2 / 26；PlugIns 包含 ShadowingLiveActivity.appex；devicectl 安装成功（Luna_iphone，com.kael.shadowingtalk.ios，installationURL file:///private/var/containers/Bundle/Application/AB01EA4B-BC2D-491A-AAC5-B1D3C1144218/ShadowingTalk.app/）。
+- 未验证：真机运行时浅色/深色、减少动效、遍数切换与进度动画的视觉回归；代理仅完成构建与静态修改验证。
+
+## 历史：0.11.1 英文字幕精学页面布局与动效优化
+
+- 隐藏 100LS 第 3 步「英文字幕精学」正式训练中的重复阶段标题/提示区（`hideStageHeader = hundred && step == 2 && preview == nil`）；顶栏仍显示 `100LS / 第 3 步 · 英文字幕精学`，预览态不受影响。
+- 收紧深色 `focusStage` 卡片：VStack spacing 16→10、padding 20→16×12、数值字号上限 57→48、徽标竖向 padding 5→4、阴影半径 22→18；卡片整体更矮。
+- 音频状态区拉长：底部状态行占满宽度，新增 4pt 全宽播放进度条（按 `audio.position` 相对 `totalStart...totalEnd` 计算）与右侧时间，音频信息不再局促。
+- 动效：阶段指标 spring（0.36/0.86）、播放状态与圆点 easeOut、句子序号 contentTransition numericText、进度条 0.14s linear；均受 `reduceMotion` 控制。
+- 版本 0.11.1（build 25）；xcodegen exit 0；纯模型检查 PASS；模拟器 BUILD SUCCEEDED；真机签名构建 BUILD SUCCEEDED；Info.plist 0.11.1 / 25；PlugIns 包含 ShadowingLiveActivity.appex；devicectl 安装成功（Luna_iphone，com.kael.shadowingtalk.ios，installationURL file:///private/var/containers/Bundle/Application/3DA2C99E-5473-48A8-B9AD-C888A7E8A2C3/ShadowingTalk.app/）。
+- 未验证：真机运行时英文字幕精学页面视觉/高度/进度条/动效回归；代理仅完成构建与安装验证。
+
+## 历史：0.11.0 本地神经语音模型移植
+
+- 新增 iOS 本地神经语音链路：裁剪引入 `ios/Vendor/FluidAudio`（仅 Sources/FluidAudio、LuxTtsG2pResources、FastClusterWrapper、MachTaskSelfWrapper；移除 60MB 仅 macOS 的 NemoTextProcessing.xcframework 及依赖），XcodeGen 本地 Swift Package 依赖 `FluidAudio`。
+- 新增 `NeuralSpeechSupport.swift`：`SpeechModelStorage`（Application Support/ParrotShadowing/Models/Kokoro-v1.0，模型路径/完整性/体积校验）、`NeuralSpeechVoice` Heart/Michael、`NeuralVoicePreferences`（UserDefaults key `shadow.speech.neuralVoice`）、`LocalSpeechModelManager`（下载/取消/移除/重新检查/进度状态）、`LocalSpeechModelSection`（我的页模型管理 UI）。
+- 新增 `NaturalSpeechService.swift`：`NaturalSpeechRenderer` 使用 `KokoroAneManager` 离线合成并缓存（24 条/32MB，音频 ≤12MB），文本 ≤2000 字、速度 0.55–1.35；`NaturalSpeechService` 管理 owner/请求 token 单通道与超时回退；`SpeechPlayback` 用 `AVAudioPlayer` 播放 WAV，解码/非英文/超时回退 `AVSpeechSynthesizer`（premium > enhanced > 默认语音）。
+- `WordSpeaker` 改为包装 `NaturalSpeechService.shared`（点词自动播放、音标 US/UK、本地 IPA、例句按钮均复用）；ProfileView 新增加 `本地语音模型` 分区。
+- iOS 安全保护：依据 FluidAudio `KokoroAneManager` 对 iOS 26.4+/iOS 27 Kokoro CoreML BNNS/MPSGraph 进程内崩溃的明确警告，`NeuralSpeechSafety.isCrashProne` 在 iOS 27.3 真机与 26.4+ 上禁用 Kokoro 初始化/合成，自动回退系统 TTS；仅在安全系统版本且模型完整时启用本地神经语音。模型可下载/管理，但 iOS 27.3 上不会运行不安全合成。
+- 版本 0.11.0（build 24），app 与 widget extension 同步。
+- 验证：xcodegen exit 0；纯模型检查 PASS；模拟器 BUILD SUCCEEDED；真机签名构建 BUILD SUCCEEDED；Info.plist 0.11.0 / 24；PlugIns 包含 ShadowingLiveActivity.appex；devicectl 安装成功（Luna_iphone，com.kael.shadowingtalk.ios，installationURL file:///private/var/containers/Bundle/Application/D2D15598-5947-4294-9C39-0DC8CD5EB12F/ShadowingTalk.app/）。
+- 未验证：真机运行时模型下载/进度/移除 UI、点词自动播放与本地神经语音音色回归；iOS 27.3 按安全保护禁用 Kokoro 合成，需在兼容 iOS 版本或 Apple 修复后验证神经语音输出。
+
+## 历史：0.10.9 点词自动发音与例句/音标播放
+
+- 点词页（glossary）打开即自动 `wordSpeaker.speak(cleaned)` 播放单词；`openGlossary` 先停止旧朗读再更新状态与打开 sheet，`glossary.onDisappear` 停止播放。
+- `WordSpeaker` 支持 `language` 参数（en-US / en-GB），优先 `.premium`、其次 `.enhanced` 英语语音，再回退系统 `AVSpeechSynthesisVoice(language:)`；统一使用英文语速 0.45。
+- 音标区：有道美/英音标胶囊末尾增加扬声器图标并分别用 en-US/en-GB 朗读；本机词库 IPA 回退路径新增独立 44pt 触控扬声器按钮。
+- 双语例句：每条例句右侧新增 44pt 圆形扬声器按钮，点击朗读该例句英文；播报前使用 Haptics 轻触反馈。
+- 说明：iOS 使用系统 `AVSpeechSynthesizer` 语音（含系统已安装的增强/优质音色），未移植 Mac 的 Kokoro/FluidAudio 本地神经语音模型与模型文件。
+- 版本 0.10.9（build 23），app 与 widget extension 同步。
+- 验证：xcodegen exit 0；纯模型检查 PASS；模拟器 BUILD SUCCEEDED；真机签名构建 BUILD SUCCEEDED；Info.plist 0.10.9 / 23；PlugIns 包含 ShadowingLiveActivity.appex；devicectl 安装成功（Luna_iphone，com.kael.shadowingtalk.ios，installationURL file:///private/var/containers/Bundle/Application/4F00AA35-B21E-4CDD-9AAD-394C36D287F4/ShadowingTalk.app/）。
+- 未验证：真机运行时点词自动播放、美/英音标按钮、例句按钮试听与打断/关闭停止行为的交互回归；代理仅完成构建与静态修改验证。
+
+## 历史：0.10.8 整行可点击跳转
+
+- 针对用户反馈「选择小节时不要点标题才能跳转，需要点击整行任意位置；首页也是」：为 MaterialDetail 小节行、TodayView 本机表达回顾/最近课程卡片、PracticeHomeView 课程列表行、CoursesView 学习库卡片补齐 `frame(maxWidth: .infinity)` 与 `contentShape(Rectangle()/RoundedRectangle)`，让标题外的空白、缩略图、状态文本与箭头区域都参与点击跳转。
+- 版本 0.10.8（build 22），app 与 widget extension 同步。
+- 验证：`xcodegen generate --spec ios/project.yml` exit 0；纯模型检查 PASS；模拟器 BUILD SUCCEEDED；真机签名构建 BUILD SUCCEEDED；Info.plist 0.10.8 / 22；PlugIns 包含 ShadowingLiveActivity.appex；devicectl 安装成功（Luna_iphone，com.kael.shadowingtalk.ios，installationURL file:///private/var/containers/Bundle/Application/AEF0B9C6-A8E2-46A7-ABD3-E61A177A760B/ShadowingTalk.app/）。
+- 未验证：真机运行时手工点击各区域回归（小节行、首页回顾/最近课程卡片、跟读课程行、学习库卡片）；代理仅完成构建与静态修改验证。
+
+## 历史：0.10.7 工程审计与稳定性/安全优化
+
+- 死代码与冗余清理：移除 `PracticeViews` 未使用的 `strict`；`FollowCountdownBadge` 只保留 `remaining`（移除上方进度条后遗留的 `total`/`tint` 参数）；移除 `AccountClient.logout` 中未使用的本地 `OKReply`。
+- 账号安全：`AccountClient.makeURL` 强制 `https`，并要求存在 host 且不得包含 user/password/query/fragment；账号请求使用 `SameOriginDelegate` 限制重定向同源并保留鉴权头；`AccountTokenVault.save` 返回 `Bool` 并检查 Keychain 删除/新增状态，`AccountSession.apply` 在保存失败时给出明确错误；`checkCloudProgress` 移除 `response.platform!` 强制解包。
+- 稳定性：`PlayerModel.resume()` 增加 `!seeking` 守卫；其余暂停/恢复/停止路径保持不变。
+- 工程配置：`project.yml` 补全 `UIInterfaceOrientationPortraitUpsideDown`，真机构建不再出现方向警告（运行时仍由 AppDelegate 控制锁定策略）。
+- 版本 0.10.7（build 21）；ProfileView 版本文案同步。
+- 验证：`xcodegen generate` exit 0；纯模型检查（含 AccountModels）PASS；模拟器 BUILD SUCCEEDED；真机签名构建 BUILD SUCCEEDED；Info.plist 0.10.7 / 21；PlugIns 包含 ShadowingLiveActivity.appex；devicectl 安装成功（Luna_iphone，com.kael.shadowingtalk.ios，installationURL file:///private/var/containers/Bundle/Application/7ADB455C-97BD-448B-B859-22832247B839/ShadowingTalk.app/）。
+- 未验证：代理未做真机运行时手工交互回归；iOS 本机进度与 /api/sync/progress 字段映射/跨端合并仍未启用。
+
+## 历史：0.10.6 播放暂停/停止分离与交互修复
+
+- 播放/暂停与停止分离：主播放按钮播放中显示暂停图标、点击调用 `PlayerModel.pause()` 原地暂停；暂停后点击调用 `resume()` 从暂停位置继续；独立停止按钮调用 `stopAndClear()` 清空本遍。`pause()` 不递增 generation、不移除观察者、保留 range/loop，`resume()` 重新激活 `.playback/.spokenAudio` 并 `playImmediately(atRate:)`；`stop()`/`load()`/`play()`/`finish()` 清理 paused。锁屏远程播放/暂停、系统中断、耳机断开、进入后台改为原地暂停，完整单元 97 遍恢复后继续而非从头开始。
+- 整页不能点击：根因是 `LibraryStore.refresh()` 的 catch 在 12 秒后台自动重试失败时写入 `store.error`，触发 `RootView` 全局「需要留意」弹窗并阻塞所有 Tab。已从 refresh catch 移除 `self.error` 赋值，只保留 `connectionError`/`status` 行内展示；已检查首页、课程列表、练习页、我的与主题背景无其他全屏阻塞浮层。
+- 跟读倒计时进度条：移除 `FocusStage` 内 `FollowCountdownBadge` 的上方重复 `ProgressView`，仅保留底部 `controlDock` 倒计时横幅的线性进度条。
+- 100LS 第 4 步句末跳句：`followPosition` 增加 `audio.playing`、`!audio.paused`、`!loopSentence`、`!(hundred && step == 3)` 守卫，片段听说循环阶段不再自动切换句子；确认复诵与自动重播留在当前句。
+- 100LS 第 5 步完整单元取消：`完整单元` 胶囊在完整单元激活时再次点击调用 `stopAndClear()` + `persist()` 取消；另新增独立停止按钮可取消播放/暂停并停止倒计时。
+- 版本 0.10.6（build 20）；ProfileView 版本文案同步。
+- 验证：`xcodegen generate` exit 0；纯模型检查（含 AccountModels）PASS；模拟器 BUILD SUCCEEDED；真机签名构建 BUILD SUCCEEDED；Info.plist 0.10.6 / 20；PlugIns 包含 ShadowingLiveActivity.appex；`xcrun devicectl device install app` 首次连接重置，重试后安装成功（Luna_iphone，com.kael.shadowingtalk.ios，installationURL file:///private/var/containers/Bundle/Application/82E90E82-CB51-4E5D-906F-E17E262063EC/ShadowingTalk.app/）。
+- 未验证：代理未做真机运行时的点按/音频回归（暂停恢复续播、全页可点击、第 4 步不跳句、第 5 步取消、双进度条显示）；iOS 本机进度与 /api/sync/progress 字段映射/跨端合并仍未启用。
+
+## 历史：0.10.5 片段听说遍数选择与重置当前阶段
+
+- 片段听说循环（100LS 第 4 步）新增每句遍数选择：默认 10 遍，可选 10 / 20 / 30 / 40 遍（`@AppStorage("settings.drillTarget")`）；本句计数、自动跟读倒计时、确认复诵与「全部句子完成」校验统一使用 `effectiveDrillTarget`。
+- 调低遍数时将本句已有 `drillLaps` 计数收束到新目标上限并停止播放/倒计时；倒计时横幅右侧改为线性 ProgressView（宽 70），适配 40 遍。
+- 新增「重置当前阶段」：顶部菜单破坏性项与正文「重置本阶段」按钮，带确认对话框；仅重置当前阶段——七步清 `sevenLaps`；100LS 片段听说清 `drillLaps`（保留 `blind:*`）；100LS 第 5 步清 `blindRounds` 与 `blind:*`；同时 `sentence=0`，停止播放/倒计时，保留其他阶段与离线课程。
+- 版本 0.10.5（build 19）。
+- 验证：`xcodegen generate` exit 0；纯模型检查（含 AccountModels）PASS；模拟器 BUILD SUCCEEDED；真机签名构建 BUILD SUCCEEDED；Info.plist 0.10.5 / 19；PlugIns 包含 ShadowingLiveActivity.appex；devicectl 安装成功（Luna_iphone，com.kael.shadowingtalk.ios）。
+- 未验证：真机运行时手工交互/视觉回归（遍数按钮、倒计时条、确认弹窗、重置后状态）；iOS 本机进度与 /api/sync/progress 字段映射/跨端合并仍未启用。
+
+## 历史：0.10.4 跟读倒计时样式强化
 
 - 针对用户反馈「播放按钮上边的跟读倒计时显示不够明显」：`PracticeViews.controlDock` 在 `followCountdown != nil` 时改为青蓝渐变（Brand.buttonFill → #2AA9E0）横幅，Brand.onPrimary 深色文字，34pt 计时器圆标，13pt「跟读倒计时」+ 28pt Rounded Bold 等宽秒数 + 13pt「秒」，副标题「完成后自动确认复诵并重播」，右侧「本句 n / 10 遍」与 10 段刻度进度；白色 1pt 描边、发光阴影、scale+opacity 过渡（0.18s，Reduce Motion 下关闭）、VoiceOver 合并标签。非倒计时提示保留原胶囊样式。
 - focusStage 的 `FollowCountdownBadge` 同步改为青蓝渐变高对比样式：onPrimary 深色文字、24pt 倒计时数字、onPrimary 进度条。
