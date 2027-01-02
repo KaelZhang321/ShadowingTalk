@@ -1,76 +1,6 @@
 import Foundation
 import Combine
 
-struct DailyTrendPoint: Identifiable, Equatable {
-    let id: String
-    let label: String
-    let seconds: Int
-    let isToday: Bool
-}
-
-struct LocalStudyStats: Codable, Equatable {
-    var dailySeconds: [String: Int] = [:]
-    var dailySentences: [String: Int] = [:]
-    var completedCourseIds: [String] = []
-
-    private static let dayFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.calendar = Calendar(identifier: .gregorian)
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = "yyyy-MM-dd"
-        return f
-    }()
-
-    private static let shortWeekdayFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "zh_CN")
-        f.dateFormat = "E"
-        return f
-    }()
-
-    static func dayKey(_ date: Date = Date()) -> String {
-        dayFormatter.string(from: date)
-    }
-
-    var todaySeconds: Int { dailySeconds[Self.dayKey()] ?? 0 }
-    var todaySentences: Int { dailySentences[Self.dayKey()] ?? 0 }
-    var completedCoursesCount: Int { completedCourseIds.count }
-
-    func last7Days() -> [DailyTrendPoint] {
-        let cal = Calendar.current
-        let today = cal.startOfDay(for: Date())
-        return (0..<7).reversed().compactMap { offset -> DailyTrendPoint? in
-            guard let date = cal.date(byAdding: .day, value: -offset, to: today) else { return nil }
-            let key = Self.dayKey(date)
-            let label = offset == 0 ? "今" : Self.shortWeekdayFormatter.string(from: date).replacingOccurrences(of: "周", with: "")
-            return DailyTrendPoint(id: key, label: label, seconds: dailySeconds[key] ?? 0, isToday: offset == 0)
-        }
-    }
-
-    var streakDays: Int {
-        let cal = Calendar.current
-        var streak = 0
-        var cursor = cal.startOfDay(for: Date())
-        let todayKey = Self.dayKey(cursor)
-        let hasToday = (dailySeconds[todayKey] ?? 0) > 0 || (dailySentences[todayKey] ?? 0) > 0
-        if !hasToday {
-            guard let yesterday = cal.date(byAdding: .day, value: -1, to: cursor) else { return 0 }
-            cursor = yesterday
-        }
-        while true {
-            let key = Self.dayKey(cursor)
-            if (dailySeconds[key] ?? 0) > 0 || (dailySentences[key] ?? 0) > 0 {
-                streak += 1
-                guard let prev = cal.date(byAdding: .day, value: -1, to: cursor) else { break }
-                cursor = prev
-            } else {
-                break
-            }
-        }
-        return streak
-    }
-}
-
 @MainActor final class LibraryStore: ObservableObject {
     @Published var address = AccountClient.defaultBaseURL
     @Published var localHTTP = false
@@ -89,6 +19,8 @@ struct LocalStudyStats: Codable, Equatable {
     @Published var lastMaterial: Material?
     @Published private(set) var studyStats = LocalStudyStats()
     @Published private(set) var favoriteCourseIds: Set<String> = []
+    private(set) var favoriteTombstones: [String: Double] = [:]
+    var onMutation: (() -> Void)?
     private var jobs: [String: Task<Void, Never>] = [:]
     private var retryTask: Task<Void, Never>?
     private let root: URL
@@ -123,6 +55,11 @@ struct LocalStudyStats: Codable, Equatable {
             if let data = try? Data(contentsOf: root.appendingPathComponent("favorites.json")),
                let ids = try? JSONDecoder().decode([String].self, from: data) {
                 favoriteCourseIds = Set(ids)
+            }
+            if let data = try? Data(contentsOf: root.appendingPathComponent("favorite_tombstones.json")),
+               let tomb = try? JSONDecoder().decode([String: Double].self, from: data) {
+                let cutoff = Date().timeIntervalSince1970 - 30 * 86_400
+                favoriteTombstones = tomb.filter { $0.value >= cutoff }
             }
         } catch { self.error = "本地资料读取失败：\(error.localizedDescription)" }
         if configured {
@@ -290,10 +227,14 @@ struct LocalStudyStats: Codable, Equatable {
     func toggleFavorite(_ materialId: String) {
         if favoriteCourseIds.contains(materialId) {
             favoriteCourseIds.remove(materialId)
+            favoriteTombstones[materialId] = Date().timeIntervalSince1970
         } else {
             favoriteCourseIds.insert(materialId)
+            favoriteTombstones.removeValue(forKey: materialId)
         }
         persistAsync(Array(favoriteCourseIds), "favorites.json")
+        persistAsync(favoriteTombstones, "favorite_tombstones.json")
+        onMutation?()
     }
     func saveProgress(_ value: LocalProgress, material: Material, scope: String) {
         progress[progressKey(material, scope: scope)] = value
@@ -302,6 +243,7 @@ struct LocalStudyStats: Codable, Equatable {
         let lastSnapshot = OfflineItem(material: material, serverKey: serverKey, relativeFile: "", downloadedAt: Date())
         persistAsync(progressSnapshot, "progress.json")
         persistAsync(lastSnapshot, "last.json")
+        onMutation?()
     }
     func recordPractice(seconds: Int = 0, sentences: Int = 0, completedMaterialId: String? = nil) {
         let key = LocalStudyStats.dayKey()
@@ -315,6 +257,28 @@ struct LocalStudyStats: Codable, Equatable {
             studyStats.completedCourseIds.append(completedMaterialId)
         }
         persistAsync(studyStats, "study_stats.json")
+        onMutation?()
+    }
+    func applySyncedState(
+        mergedProgress: [String: LocalProgress],
+        mergedStats: LocalStudyStats,
+        mergedFavorites: Set<String>,
+        mergedFavoriteTombstones: [String: Double]
+    ) {
+        if mergedProgress != progress {
+            progress = mergedProgress
+            persistAsync(progress, "progress.json")
+        }
+        if mergedStats != studyStats {
+            studyStats = mergedStats
+            persistAsync(studyStats, "study_stats.json")
+        }
+        if mergedFavorites != favoriteCourseIds || mergedFavoriteTombstones != favoriteTombstones {
+            favoriteCourseIds = mergedFavorites
+            favoriteTombstones = mergedFavoriteTombstones
+            persistAsync(Array(favoriteCourseIds), "favorites.json")
+            persistAsync(favoriteTombstones, "favorite_tombstones.json")
+        }
     }
     private func persistAsync<T: Encodable & Sendable>(_ value: T, _ name: String) {
         let target = root.appendingPathComponent(name)

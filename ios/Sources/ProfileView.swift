@@ -5,6 +5,7 @@ struct ProfileView: View {
     @EnvironmentObject private var store: LibraryStore
     @EnvironmentObject private var saved: SavedExpressionStore
     @EnvironmentObject private var account: AccountSession
+    @EnvironmentObject private var sync: CloudSyncManager
     @Environment(\.appReduceMotion) private var reduceMotion
     @Binding var tab: AppTab
 
@@ -35,7 +36,7 @@ struct ProfileView: View {
                 }
                 rowDivider
                 NavigationLink { SavedExpressionsView() } label: {
-                    settingsRow(icon: "bookmark.fill", tint: Brand.amber, title: "表达收藏与生词", value: "\(saved.count) 条", subtitle: "仅本机保存")
+                    settingsRow(icon: "bookmark.fill", tint: Brand.amber, title: "表达收藏与生词", value: "\(saved.count) 条", subtitle: account.isLoggedIn ? "已开启云端双向同步" : "登录后自动跨端同步")
                 }
                 rowDivider
                 NavigationLink { StorageView() } label: {
@@ -70,9 +71,9 @@ struct ProfileView: View {
                     HStack(spacing: 12) {
                         iconBadge(icon: "info.circle.fill", tint: Brand.muted)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("鹦鹉跟读 iOS 2.0")
+                            Text("鹦鹉跟读 iOS 2.1")
                                 .font(.system(size: 15, weight: .semibold)).foregroundStyle(Brand.ink)
-                            Text("版本 2.0.0 · 能力边界与 Mac 联动说明")
+                            Text("版本 2.1.0 · 跨端同步与能力说明")
                                 .font(.system(size: 12)).foregroundStyle(Brand.muted)
                         }
                         Spacer()
@@ -339,6 +340,19 @@ struct ProfileView: View {
 // MARK: - Subpages (Preserved & Styled in 2.0)
 
 struct MacLinkageView: View {
+    @EnvironmentObject private var sync: CloudSyncManager
+    @EnvironmentObject private var account: AccountSession
+
+    private var statusBadge: (text: String, color: Color) {
+        switch sync.linkageStatus {
+        case .synced: return ("已同步", Brand.success)
+        case .syncing: return ("同步中", Brand.cyan)
+        case .conflict: return ("有差异", Brand.amber)
+        case .pending, .offline: return ("待同步", Brand.amber)
+        default: return ("本机模式", Brand.muted)
+        }
+    }
+
     var body: some View {
         PageScroll(spacing: AppMetrics.section) {
             PaperCard {
@@ -346,10 +360,10 @@ struct MacLinkageView: View {
                     HStack(alignment: .firstTextBaseline) {
                         Text("当前状态").sectionTitle()
                         Spacer(minLength: 8)
-                        Badge("本机模式", color: Brand.muted)
+                        Badge(statusBadge.text, color: statusBadge.color)
                     }
-                    LinkageStatusView(status: LinkageEnvironment.current, compact: false)
-                    Text("真实课程、字幕、词级时间与连读/弱读标注从 Mac 导出到私人云库；学习位置、表达收藏与本地统计保存在本机。配对、进度跨端合并与 FSRS 复习同步等能力按阶段推进，未启用前界面保持透明。")
+                    LinkageStatusView(status: sync.linkageStatus, compact: false)
+                    Text("真实课程、字幕、词级时间与连读/弱读标注从 Mac 导出到私人云库；登录账号后，学习进度、100LS 累计遍数、课程收藏与生词表达会自动双向同步，并保留跨设备冲突选择与删除传播。")
                         .footnoteText().foregroundStyle(Brand.muted)
                         .fixedSize(horizontal: false, vertical: true).lineSpacing(4)
                 }
@@ -541,7 +555,7 @@ struct SavedExpressionsView: View {
                     }
                 }
             }
-            Notice(text: "仅保存在本机，不生成 FSRS 排期。")
+            Notice(text: "登录账号后，收藏的单词、短语与整句及删除记录会自动跨设备同步。")
         }
         .navigationTitle("表达收藏")
         .navigationBarTitleDisplayMode(.inline)

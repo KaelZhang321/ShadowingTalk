@@ -2,6 +2,7 @@ import SwiftUI
 
 struct AccountView: View {
     @EnvironmentObject private var account: AccountSession
+    @EnvironmentObject private var sync: CloudSyncManager
     @State private var mode = 0
     @State private var email = ""
     @State private var password = ""
@@ -65,7 +66,7 @@ struct AccountView: View {
             }
             .buttonStyle(PrimaryButtonStyle())
             .disabled(account.loading || email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || password.isEmpty)
-            Text("登录后可跨设备同步学习进度与收藏；同步功能将在后续版本启用。")
+            Text("登录后自动开启学习进度、表达收藏与课程收藏的跨设备双向同步。")
                 .footnoteText().foregroundStyle(Brand.muted)
                 .fixedSize(horizontal: false, vertical: true).lineSpacing(4)
         }
@@ -93,24 +94,73 @@ struct AccountView: View {
                 }
             }
             VStack(alignment: .leading, spacing: 10) {
-                Text("同步").sectionTitle().foregroundStyle(Brand.ink)
+                Text("跨端双向同步").sectionTitle().foregroundStyle(Brand.ink)
                 PaperCard {
                     VStack(alignment: .leading, spacing: 12) {
-                        Text("云端进度接口已就绪，本机学习进度的字段映射将在后续版本接入。")
-                            .listSub().foregroundStyle(Brand.muted)
-                            .fixedSize(horizontal: false, vertical: true).lineSpacing(4)
-                        if let info = account.cloudInfo {
-                            Text(info).font(.footnote.weight(.medium)).foregroundStyle(Brand.success)
+                        LinkageStatusView(status: sync.linkageStatus, compact: false)
+                        if sync.lastSyncedRevision > 0 || sync.lastSyncedAt > 0 {
+                            HStack(spacing: 12) {
+                                Text("云端版本 v\(sync.lastSyncedRevision)")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(Brand.cyan)
+                                if sync.lastSyncedAt > 0 {
+                                    Text(Date(timeIntervalSince1970: sync.lastSyncedAt).formatted(date: .abbreviated, time: .shortened))
+                                        .font(.caption)
+                                        .foregroundStyle(Brand.muted)
+                                }
+                            }
+                        } else {
+                            Text("已接入跨设备双向同步：课程进度、100LS 累计遍数、今日统计、课程收藏与生词表达会自动合并并保留删除记录。")
+                                .listSub().foregroundStyle(Brand.muted)
+                                .fixedSize(horizontal: false, vertical: true).lineSpacing(4)
+                        }
+                        if let syncErr = sync.lastError {
+                            Text(syncErr).font(.footnote).foregroundStyle(Brand.red)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
+                        if !sync.conflicts.isEmpty {
+                            Divider().overlay(Brand.line)
+                            ForEach(sync.conflicts) { conflict in
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Text("进度差异：\(conflict.materialTitle)")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(Brand.ink)
+                                    Text("\(conflict.remoteDevice) 第 \(conflict.remoteProgress.sentence + 1) 句 · 本机第 \(conflict.localProgress.sentence + 1) 句")
+                                        .font(.caption)
+                                        .foregroundStyle(Brand.muted)
+                                    HStack(spacing: 8) {
+                                        Button("使用远端进度") {
+                                            sync.resolveConflict(conflict, useRemote: true)
+                                        }
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(Brand.onPrimary)
+                                        .padding(.horizontal, 12)
+                                        .frame(minHeight: 34)
+                                        .background(Brand.buttonFill, in: Capsule())
+
+                                        Button("保留本机进度") {
+                                            sync.resolveConflict(conflict, useRemote: false)
+                                        }
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(Brand.ink)
+                                        .padding(.horizontal, 12)
+                                        .frame(minHeight: 34)
+                                        .background(Brand.surface2, in: Capsule())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
                         Button {
-                            Task { await account.checkCloudProgress() }
+                            Task { await sync.syncNow(forcePush: false, trigger: "manual") }
                         } label: {
                             HStack(spacing: 8) {
-                                if account.loading { ProgressView().controlSize(.small).tint(Brand.green) }
-                                Text("检查云端进度")
+                                if sync.isSyncing { ProgressView().controlSize(.small).tint(Brand.cyan) }
+                                Text(sync.isSyncing ? "正在同步…" : "立即双向同步")
                             }
-                        }.buttonStyle(SecondaryButtonStyle()).disabled(account.loading)
+                        }
+                        .buttonStyle(SecondaryButtonStyle())
+                        .disabled(sync.isSyncing || account.loading)
                     }
                 }
             }

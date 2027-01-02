@@ -82,7 +82,8 @@ do {
     precondition(LinkageStatus.allCasesForCheck.filter(\.isImplemented) == [.localOnly])
     precondition(LinkageCapability.allCases.count == 10)
     precondition(LinkageCapability.recording.stateLabel == "已上线")
-    precondition(LinkageCapability.progress.stateLabel.contains("v2.1"))
+    precondition(LinkageCapability.progress.stateLabel == "已上线")
+    precondition(LinkageCapability.expressions.stateLabel == "已上线")
     precondition(LinkageCapability.reviewSync.stateLabel.contains("v2.2"))
     precondition(LinkageCapability.sendToPhone.stateLabel.contains("v2.3"))
     precondition(LinkageCapability.allCases.allSatisfy { !$0.detail.isEmpty && !$0.title.isEmpty })
@@ -142,5 +143,51 @@ do {
     let pull = try JSONDecoder().decode(AccountSyncPullResponse.self, from: try JSONSerialization.data(withJSONObject: pullPayload))
     precondition(pull.hasData && pull.revision == 2 && pull.payload?.schemaVersion == 1)
 
-print("PASS: URL/root/HTTP credential rules; request contract; draft decoding; six original themes; length and SHA-256 integrity; full-unit training credit policy; subtitle rules; offline states; saved-expression migration; review reinsertion; linkage status copy and capability boundaries; Mac annotation manifest decoding; Mac lexicon lookup; SOE result decoding")
+    // P0: CloudSyncEngine bidirectional merge, conflict detection, tombstone delete, lossless Mac preservation
+    let baseTime = Date(timeIntervalSince1970: 1_800_000_000)
+    let localProg = LocalProgress(track: .hundred, step: 3, sentence: 5, sevenLaps: 1, drillLaps: ["s0": 8], blindRounds: 12, updatedAt: baseTime.addingTimeInterval(200))
+    let remoteProg = LocalProgress(track: .hundred, step: 3, sentence: 11, sevenLaps: 2, drillLaps: ["s0": 5, "s1": 10], blindRounds: 25, updatedAt: baseTime.addingTimeInterval(300))
+    var remoteStats = LocalStudyStats()
+    remoteStats.dailySeconds["2027-01-02"] = 900
+    let deletedWord = SavedExpression(id: UUID(), kind: .word, text: "obsolete", translation: "过时的", sourceTitle: "Test", createdAt: baseTime, updatedAt: baseTime)
+    let keptWord = SavedExpression(id: UUID(), kind: .word, text: "resilient", translation: "有韧性的", sourceTitle: "Test", createdAt: baseTime, updatedAt: baseTime.addingTimeInterval(50))
+    let remoteBuilt = CloudSyncEngine.buildSnapshot(
+        base: snapshot,
+        device: "Kael Mac",
+        mergedProgress: ["srvA:course1:__full__": remoteProg],
+        mergedStats: remoteStats,
+        mergedFavorites: ["course1", "course2"],
+        mergedFavoriteTombstones: [:],
+        mergedExpressions: [deletedWord, keptWord],
+        mergedExpressionTombstones: [:]
+    )
+    var localStats = LocalStudyStats()
+    localStats.dailySeconds["2027-01-02"] = 400
+    localStats.dailySeconds["2027-01-01"] = 600
+    let syncInput = CloudSyncEngine.SyncInput(
+        serverKey: "srvB",
+        localDevice: "Luna iPhone",
+        localProgress: ["srvB:course1:__full__": localProg],
+        localStats: localStats,
+        localFavorites: ["course1"],
+        localFavoriteTombstones: ["course2": baseTime.addingTimeInterval(400).timeIntervalSince1970],
+        localExpressions: [keptWord],
+        localExpressionTombstones: [deletedWord.normalizedKey: baseTime.addingTimeInterval(400).timeIntervalSince1970],
+        materialTitles: ["course1": "Daily Talk"],
+        lastSyncedAt: baseTime.addingTimeInterval(100).timeIntervalSince1970,
+        hasLocalDirtyChanges: true
+    )
+    let merged = CloudSyncEngine.merge(local: syncInput, remote: remoteBuilt, remoteDevice: "Kael Mac")
+    precondition(merged.conflicts.count == 1 && merged.conflicts[0].materialTitle == "Daily Talk")
+    precondition(merged.conflicts[0].localProgress.blindRounds == 25 && merged.conflicts[0].localProgress.drillLaps["s0"] == 8 && merged.conflicts[0].localProgress.drillLaps["s1"] == 10)
+    precondition(merged.mergedStats.dailySeconds["2027-01-02"] == 900 && merged.mergedStats.dailySeconds["2027-01-01"] == 600)
+    precondition(merged.mergedFavorites == ["course1"])
+    precondition(merged.mergedExpressions.map(\.text) == ["resilient"])
+    if case .object(let progressObj) = merged.snapshotToPush.progress {
+        precondition(progressObj["last"] != nil && progressObj["iosSync"] != nil)
+    } else {
+        fatalError("Mac progress.last was not preserved losslessly")
+    }
+
+print("PASS: URL/root/HTTP credential rules; request contract; draft decoding; six original themes; length and SHA-256 integrity; full-unit training credit policy; subtitle rules; offline states; saved-expression migration; review reinsertion; linkage status copy and capability boundaries; Mac annotation manifest decoding; Mac lexicon lookup; SOE result decoding; CloudSyncEngine bidirectional merge & conflict detection")
 } catch { fatalError(error.localizedDescription) }

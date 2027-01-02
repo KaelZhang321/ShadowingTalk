@@ -114,7 +114,7 @@ enum LearningTrack: String, Codable, CaseIterable, Identifiable {
     }
 }
 
-struct LocalProgress: Codable {
+struct LocalProgress: Codable, Equatable {
     var track: LearningTrack = .seven
     var step = 0
     var sentence = 0
@@ -195,11 +195,32 @@ struct SavedExpression: Codable, Identifiable, Hashable {
     let translation: String?
     let sourceTitle: String?
     let createdAt: Date
+    var updatedAt: Date
+
+    var normalizedKey: String {
+        "\(kind.rawValue)|\(text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())"
+    }
 
     init(id: UUID = UUID(), kind: Kind, text: String, translation: String? = nil,
-         sourceTitle: String? = nil, createdAt: Date = Date()) {
+         sourceTitle: String? = nil, createdAt: Date = Date(), updatedAt: Date? = nil) {
         self.id = id; self.kind = kind; self.text = text
-        self.translation = translation; self.sourceTitle = sourceTitle; self.createdAt = createdAt
+        self.translation = translation; self.sourceTitle = sourceTitle
+        self.createdAt = createdAt; self.updatedAt = updatedAt ?? createdAt
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, kind, text, translation, sourceTitle, createdAt, updatedAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        kind = try c.decode(Kind.self, forKey: .kind)
+        text = try c.decode(String.self, forKey: .text)
+        translation = try c.decodeIfPresent(String.self, forKey: .translation)
+        sourceTitle = try c.decodeIfPresent(String.self, forKey: .sourceTitle)
+        createdAt = try c.decode(Date.self, forKey: .createdAt)
+        updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? createdAt
     }
 
     static func decodeItems(_ data: Data?) -> [SavedExpression] {
@@ -218,12 +239,22 @@ struct SavedExpression: Codable, Identifiable, Hashable {
 
 @MainActor final class SavedExpressionStore: ObservableObject {
     @Published private(set) var items: [SavedExpression]
+    private(set) var deletedTombstones: [String: Double]
+    var onMutation: (() -> Void)?
     private let defaults: UserDefaults
     private let storageKey = "local.savedExpressions.v2"
+    private let tombstoneKey = "local.savedExpressions.tombstones.v1"
     private let legacyKey = "local.savedExpressions"
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        if let tData = defaults.data(forKey: tombstoneKey),
+           let decoded = try? JSONDecoder().decode([String: Double].self, from: tData) {
+            let cutoff = Date().timeIntervalSince1970 - 30 * 86_400
+            deletedTombstones = decoded.filter { $0.value >= cutoff }
+        } else {
+            deletedTombstones = [:]
+        }
         if let data = defaults.data(forKey: storageKey) {
             items = SavedExpression.decodeItems(data)
         } else if let legacy = defaults.string(forKey: legacyKey) {
@@ -238,17 +269,34 @@ struct SavedExpression: Codable, Identifiable, Hashable {
     @discardableResult func add(kind: SavedExpression.Kind, text: String,
                                 translation: String? = nil, sourceTitle: String? = nil) -> Bool {
         let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !value.isEmpty, !items.contains(where: { $0.kind == kind && $0.text == value }) else { return false }
-        items.append(SavedExpression(kind: kind, text: value, translation: translation, sourceTitle: sourceTitle))
+        guard !value.isEmpty else { return false }
+        let key = "\(kind.rawValue)|\(value.lowercased())"
+        guard !items.contains(where: { $0.normalizedKey == key }) else { return false }
+        let now = Date()
+        deletedTombstones.removeValue(forKey: key)
+        items.append(SavedExpression(kind: kind, text: value, translation: translation, sourceTitle: sourceTitle, createdAt: now, updatedAt: now))
         persist()
+        onMutation?()
         return true
     }
     func remove(_ item: SavedExpression) {
+        deletedTombstones[item.normalizedKey] = Date().timeIntervalSince1970
         items.removeAll { $0.id == item.id }
         persist()
+        onMutation?()
+    }
+    func applySynced(items mergedItems: [SavedExpression], tombstones mergedTombstones: [String: Double]) {
+        let cutoff = Date().timeIntervalSince1970 - 30 * 86_400
+        let pruned = mergedTombstones.filter { $0.value >= cutoff }
+        if mergedItems != items || pruned != deletedTombstones {
+            items = mergedItems
+            deletedTombstones = pruned
+            persist()
+        }
     }
     private func persist() {
         if let data = try? JSONEncoder().encode(items) { defaults.set(data, forKey: storageKey) }
+        if let tData = try? JSONEncoder().encode(deletedTombstones) { defaults.set(tData, forKey: tombstoneKey) }
     }
 }
 
@@ -327,5 +375,75 @@ enum FileIntegrity {
         guard actual.caseInsensitiveCompare(media.sha256) == .orderedSame else {
             throw LibraryError.message("文件校验失败，未保留下载。请重新获取资料。")
         }
+    }
+}
+
+struct DailyTrendPoint: Identifiable, Equatable {
+    let id: String
+    let label: String
+    let seconds: Int
+    let isToday: Bool
+}
+
+struct LocalStudyStats: Codable, Equatable {
+    var dailySeconds: [String: Int] = [:]
+    var dailySentences: [String: Int] = [:]
+    var completedCourseIds: [String] = []
+
+    private static let dayFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.calendar = Calendar(identifier: .gregorian)
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd"
+        return f
+    }()
+
+    private static let shortWeekdayFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = "E"
+        return f
+    }()
+
+    static func dayKey(_ date: Date = Date()) -> String {
+        dayFormatter.string(from: date)
+    }
+
+    var todaySeconds: Int { dailySeconds[Self.dayKey()] ?? 0 }
+    var todaySentences: Int { dailySentences[Self.dayKey()] ?? 0 }
+    var completedCoursesCount: Int { completedCourseIds.count }
+
+    func last7Days() -> [DailyTrendPoint] {
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: Date())
+        return (0..<7).reversed().compactMap { offset -> DailyTrendPoint? in
+            guard let date = cal.date(byAdding: .day, value: -offset, to: today) else { return nil }
+            let key = Self.dayKey(date)
+            let label = offset == 0 ? "今" : Self.shortWeekdayFormatter.string(from: date).replacingOccurrences(of: "周", with: "")
+            return DailyTrendPoint(id: key, label: label, seconds: dailySeconds[key] ?? 0, isToday: offset == 0)
+        }
+    }
+
+    var streakDays: Int {
+        let cal = Calendar.current
+        var streak = 0
+        var cursor = cal.startOfDay(for: Date())
+        let todayKey = Self.dayKey(cursor)
+        let hasToday = (dailySeconds[todayKey] ?? 0) > 0 || (dailySentences[todayKey] ?? 0) > 0
+        if !hasToday {
+            guard let yesterday = cal.date(byAdding: .day, value: -1, to: cursor) else { return 0 }
+            cursor = yesterday
+        }
+        while true {
+            let key = Self.dayKey(cursor)
+            if (dailySeconds[key] ?? 0) > 0 || (dailySentences[key] ?? 0) > 0 {
+                streak += 1
+                guard let prev = cal.date(byAdding: .day, value: -1, to: cursor) else { break }
+                cursor = prev
+            } else {
+                break
+            }
+        }
+        return streak
     }
 }

@@ -5,6 +5,7 @@ struct TodayView: View {
     @EnvironmentObject private var store: LibraryStore
     @EnvironmentObject private var saved: SavedExpressionStore
     @EnvironmentObject private var account: AccountSession
+    @EnvironmentObject private var sync: CloudSyncManager
     @Environment(\.colorScheme) private var scheme
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.appReduceMotion) private var reduceMotion
@@ -71,6 +72,10 @@ struct TodayView: View {
                 .staggeredEntrance(0)
             standaloneProgressRingHero
                 .staggeredEntrance(1)
+            if let conflict = sync.conflicts.first {
+                syncConflictBanner(conflict)
+                    .staggeredEntrance(2)
+            }
             if let material = continuation {
                 continueLearningHero(material)
                     .staggeredEntrance(2)
@@ -250,6 +255,51 @@ struct TodayView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(PressScaleButtonStyle(scale: 0.95))
+    }
+
+    private func syncConflictBanner(_ conflict: SyncConflict) -> some View {
+        PaperCard {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(Brand.amber)
+                    Text("发现跨设备学习进度差异")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(Brand.ink)
+                    Spacer()
+                    Badge(conflict.remoteDevice, color: Brand.amber)
+                }
+                Text("「\(conflict.materialTitle)」在 \(conflict.remoteDevice) 上学到了第 \(conflict.remoteProgress.sentence + 1) 句（本机第 \(conflict.localProgress.sentence + 1) 句），100LS 累计遍数已自动合并保留最大值。")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Brand.muted)
+                    .lineSpacing(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 10) {
+                    Button {
+                        sync.resolveConflict(conflict, useRemote: true)
+                    } label: {
+                        Text("从 \(conflict.remoteDevice) 继续")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Brand.onPrimary)
+                            .frame(maxWidth: .infinity, minHeight: 40)
+                            .background(Brand.buttonFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                    .buttonStyle(PressScaleButtonStyle(scale: 0.97))
+
+                    Button {
+                        sync.resolveConflict(conflict, useRemote: false)
+                    } label: {
+                        Text("保留本机进度")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Brand.ink)
+                            .frame(maxWidth: .infinity, minHeight: 40)
+                            .background(Brand.surface2, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                    .buttonStyle(PressScaleButtonStyle(scale: 0.97))
+                }
+            }
+        }
     }
 
     // MARK: - 3. Continue Learning Media Hero Card

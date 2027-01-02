@@ -29,8 +29,8 @@ targets:
       path: Info.plist
       properties:
         CFBundleDisplayName: 鹦鹉跟读
-        CFBundleShortVersionString: "2.0.0"
-        CFBundleVersion: "39"
+        CFBundleShortVersionString: "2.1.0"
+        CFBundleVersion: "40"
         UILaunchScreen: {}
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
@@ -54,8 +54,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.kael.shadowingtalk.ios
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         INFOPLIST_FILE: Info.plist
-        MARKETING_VERSION: "2.0.0"
-        CURRENT_PROJECT_VERSION: "39"
+        MARKETING_VERSION: "2.1.0"
+        CURRENT_PROJECT_VERSION: "40"
     scheme:
       testTargets: []
   ShadowingLiveActivity:
@@ -68,14 +68,14 @@ targets:
       path: LiveActivity/Info.plist
       properties:
         CFBundleDisplayName: 鹦鹉跟读
-        CFBundleShortVersionString: "2.0.0"
-        CFBundleVersion: "39"
+        CFBundleShortVersionString: "2.1.0"
+        CFBundleVersion: "40"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.kael.shadowingtalk.ios.ShadowingLiveActivity
         INFOPLIST_FILE: LiveActivity/Info.plist
-        MARKETING_VERSION: "2.0.0"
-        CURRENT_PROJECT_VERSION: "39"
+        MARKETING_VERSION: "2.1.0"
+        CURRENT_PROJECT_VERSION: "40"
         SKIP_INSTALL: YES

@@ -58,9 +58,14 @@ enum OrientationLock {
     @StateObject private var store = LibraryStore()
     @StateObject private var saved = SavedExpressionStore()
     @StateObject private var account = AccountSession()
+    @StateObject private var sync = CloudSyncManager()
     var body: some Scene {
         WindowGroup {
-            RootView().environmentObject(store).environmentObject(saved).environmentObject(account)
+            RootView()
+                .environmentObject(store)
+                .environmentObject(saved)
+                .environmentObject(account)
+                .environmentObject(sync)
         }
     }
 }
@@ -73,8 +78,11 @@ private struct ShortcutPracticeLaunch: Identifiable {
 
 struct RootView: View {
     @EnvironmentObject private var store: LibraryStore
+    @EnvironmentObject private var saved: SavedExpressionStore
     @EnvironmentObject private var account: AccountSession
+    @EnvironmentObject private var sync: CloudSyncManager
     @ObservedObject private var shortcutRouter = AppShortcutRouter.shared
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var systemSize
     @Environment(\.accessibilityReduceMotion) private var systemMotion
     @AppStorage("settings.largeText") private var large = false
@@ -106,12 +114,26 @@ struct RootView: View {
             #if DEBUG
             applyDebugCaptureArgsIfNeeded()
             #endif
+            sync.attach(account: account, store: store, saved: saved)
             await account.ensureCloudToken()
             store.bindAccountToken(account.activeCloudToken)
+            if account.isLoggedIn {
+                await sync.syncNow(trigger: "launch")
+            }
             handleShortcutIfNeeded()
         }
         .onChange(of: account.activeCloudToken) { _, newToken in
             store.bindAccountToken(newToken)
+            if account.isLoggedIn {
+                Task { await sync.syncNow(trigger: "login") }
+            } else {
+                sync.resetForLogout()
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active && account.isLoggedIn {
+                Task { await sync.syncNow(trigger: "foreground") }
+            }
         }
         .onChange(of: shortcutRouter.pendingAction) { _, _ in
             handleShortcutIfNeeded()
