@@ -460,6 +460,7 @@ struct AudioCoreView: View {
             }
         }
         .frame(width: diameter, height: diameter)
+        .contentShape(Circle())
         .onAppear {
             guard ambientAllowed else { return }
             withAnimation(.easeInOut(duration: 3.0).repeatForever(autoreverses: true)) {

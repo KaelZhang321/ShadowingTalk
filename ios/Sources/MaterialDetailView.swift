@@ -42,7 +42,7 @@ struct MaterialDetail: View {
                 Notice(text: "无逐句字幕：离线媒体仍可完整播放，不生成虚构句子。")
             }
             if material.media?.contentType == "video/mp4" {
-                Notice(text: "视频素材目前仅播放音轨，不显示视频画面。")
+                Notice(text: "视频素材支持在训练台切换原视频画面与画中画（PiP）播放。")
             }
             sectionsList
         }
@@ -191,7 +191,7 @@ struct MaterialDetail: View {
         case .ready: return "离线媒体已校验"
         case .stale(let v): return "离线快照 v\(v) · 云端有新版本"
         case .textOnly: return "纯文本课程"
-        case .notDownloaded: return "离线下载（前台校验）"
+        case .notDownloaded: return "离线下载（支持后台断点续传）"
         }
     }
 
@@ -226,7 +226,7 @@ struct MaterialDetail: View {
                 VStack(alignment: .leading, spacing: 8) {
                     ProgressView(value: fraction).tint(track.color)
                     HStack {
-                        Text("前台下载中，请保持 App 打开")
+                        Text("支持后台下载与断点续传")
                             .font(.system(size: 11)).foregroundStyle(Brand.muted)
                         Spacer()
                         Button("取消", role: .destructive) { store.cancelDownload(material.id) }

@@ -11,7 +11,7 @@ struct PracticeView: View {
     @StateObject private var vm: PracticeViewModel
     @State private var subtitleSwipeOffset: CGFloat = 0
     @State private var swipeThresholdReached = false
-    @GestureState private var playOrbPressed = false
+    @State private var playOrbLongPressed = false
 
     init(material: Material, section: Material.Section?, initialTrack: LearningTrack) {
         _vm = StateObject(wrappedValue: PracticeViewModel(material: material, section: section, initialTrack: initialTrack))
@@ -491,48 +491,56 @@ struct PracticeView: View {
                 .opacity((vm.playDisabled || vm.isRecordingBusy) ? 0.35 : 1)
                 .accessibilityLabel("重听")
 
-                // Hero Play / Pause Orb (Liquid specular rim + tactile spring press + long-press loop)
-                ZStack {
-                    Circle()
-                        .fill(
-                            LinearGradient(
-                                colors: vm.isPlaying
-                                    ? [vm.track.color, vm.track.color.opacity(0.84)]
-                                    : [Brand.buttonFill, Brand.buttonFillPressed],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
+                // Hero Play / Pause Orb (Native Button for 100% reliable tap + simultaneous long-press loop)
+                Button {
+                    if playOrbLongPressed {
+                        playOrbLongPressed = false
+                        return
+                    }
+                    vm.togglePlay()
+                } label: {
+                    ZStack {
+                        Circle()
+                            .fill(
+                                LinearGradient(
+                                    colors: vm.isPlaying
+                                        ? [vm.track.color, vm.track.color.opacity(0.84)]
+                                        : [Brand.buttonFill, Brand.buttonFillPressed],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
                             )
-                        )
-                    Circle()
-                        .strokeBorder(
-                            LinearGradient(
-                                colors: [Color.white.opacity(0.45), Color.clear],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            ),
-                            lineWidth: 1.0
-                        )
-                    Image(systemName: vm.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 25, weight: .semibold))
-                        .foregroundStyle(vm.isPlaying ? Color.white : Brand.onPrimary)
-                        .contentTransition(.symbolEffect(.replace))
+                        Circle()
+                            .strokeBorder(
+                                LinearGradient(
+                                    colors: [Color.white.opacity(0.45), Color.clear],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                ),
+                                lineWidth: 1.0
+                            )
+                        Image(systemName: vm.isPlaying ? "pause.fill" : "play.fill")
+                            .font(.system(size: 25, weight: .semibold))
+                            .foregroundStyle(vm.isPlaying ? Color.white : Brand.onPrimary)
+                            .contentTransition(.symbolEffect(.replace))
+                    }
+                    .frame(width: 64, height: 64)
+                    .shadow(color: Brand.floatShadow, radius: 14, y: 5)
+                    .contentShape(Circle())
+                    .scaleEffect(vm.isPlaying ? 1.03 : 1)
+                    .animation(AppMotion.springPop(reduceMotion), value: vm.isPlaying)
                 }
-                .frame(width: 64, height: 64)
-                .shadow(color: Brand.floatShadow, radius: playOrbPressed ? 6 : 14, y: playOrbPressed ? 2 : 5)
-                .contentShape(Circle())
+                .buttonStyle(PressScaleButtonStyle(scale: 0.92))
+                .disabled(vm.playDisabled || vm.isRecordingBusy)
                 .opacity((vm.playDisabled || vm.isRecordingBusy) ? 0.35 : 1)
-                .allowsHitTesting(!(vm.playDisabled || vm.isRecordingBusy))
-                .scaleEffect(playOrbPressed ? 0.92 : (vm.isPlaying ? 1.03 : 1))
-                .animation(AppMotion.snappyPress(reduceMotion), value: playOrbPressed)
-                .animation(AppMotion.springPop(reduceMotion), value: vm.isPlaying)
-                .gesture(
-                    LongPressGesture(minimumDuration: 0.45)
-                        .updating($playOrbPressed) { value, state, _ in state = value }
-                        .onEnded { _ in vm.startLoop() }
-                        .exclusively(before: TapGesture().onEnded { vm.togglePlay() })
+                .simultaneousGesture(
+                    LongPressGesture(minimumDuration: 0.48)
+                        .onEnded { _ in
+                            guard !vm.playDisabled, !vm.isRecordingBusy else { return }
+                            playOrbLongPressed = true
+                            vm.startLoop()
+                        }
                 )
-                .accessibilityElement(children: .ignore)
-                .accessibilityAddTraits(.isButton)
                 .accessibilityLabel(vm.playControlLabel)
                 .accessibilityHint("长按开启单句循环")
 

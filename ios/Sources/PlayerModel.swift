@@ -281,22 +281,35 @@ extension Notification.Name {
         isLooping = loop
     }
     func pause() {
-        guard playing, !seeking else { return }
+        guard playing else { return }
+        if seeking {
+            generation &+= 1
+            player.currentItem?.cancelPendingSeeks()
+            seeking = false
+        }
         player.pause()
         playing = false
         paused = true
         refreshNowPlaying(force: true)
     }
     func resume() {
-        guard paused, !seeking, let item = player.currentItem else { return }
+        guard paused, let item = player.currentItem else { return }
+        if seeking {
+            generation &+= 1
+            player.currentItem?.cancelPendingSeeks()
+            seeking = false
+        }
+        let currentSec = player.currentTime().seconds
+        let needsSeek = !currentSec.isFinite || abs(currentSec - clock.position) > 0.35 || observer == nil
+        if needsSeek {
+            play(from: clock.position, to: rangeEnd, full: fullPass, loop: loop)
+            return
+        }
         do {
             try ensureAudioSession()
         } catch { self.error = "音频会话无法启动：\(error.localizedDescription)"; return }
         paused = false
         playing = true
-        if observer == nil {
-            observePlayback(generation: generation, item: item)
-        }
         player.playImmediately(atRate: Float(speed))
         refreshNowPlaying(force: true)
     }

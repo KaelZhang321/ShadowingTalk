@@ -84,7 +84,7 @@ struct ProfileView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("鹦鹉跟读 iOS 2.3")
                                 .font(.system(size: 15, weight: .semibold)).foregroundStyle(Brand.ink)
-                            Text("版本 2.3.0 · 跨端同步、FSRS-6、AI 精讲与离线加速")
+                            Text("版本 2.3.1 · 跨端同步、FSRS-6、AI 精讲与离线加速")
                                 .font(.system(size: 12)).foregroundStyle(Brand.muted)
                         }
                         Spacer()

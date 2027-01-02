@@ -159,6 +159,7 @@ struct PracticeSeekSlider: View {
                 }
                 .frame(height: 24)
                 .contentShape(Rectangle())
+                .allowsHitTesting(!disabled)
                 .animation(AppMotion.springSettle(reduceMotion), value: isDragging)
                 .gesture(
                     DragGesture(minimumDistance: 0)
@@ -331,6 +332,7 @@ struct RecordMicButtonLeaf: View {
         .frame(width: 60, height: 60)
         .contentShape(Circle())
         .opacity(isEvaluating ? 0.6 : ((!isRecording && disabled) ? 0.35 : 1))
+        .allowsHitTesting(!isEvaluating && (isRecording || !disabled))
         .gesture(
             DragGesture(minimumDistance: 0)
                 .onChanged { _ in onPressBegan() }

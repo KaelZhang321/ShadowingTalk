@@ -365,7 +365,12 @@ final class PracticeViewModel: ObservableObject {
     func attach(store: LibraryStore, saved: SavedExpressionStore) {
         self.store = store
         self.saved = saved
-        guard !loaded else { return }
+        if loaded {
+            if audio.player.currentItem == nil, let url = store.localURL(for: material) {
+                audio.load(url)
+            }
+            return
+        }
         loaded = true
         progress = textOnly ? LocalProgress(track: initialTrack) : store.progress[store.progressKey(material, scope: scope)] ?? LocalProgress(track: initialTrack)
         progress.step = min(max(0, progress.step), progress.track.names.count - 1)
@@ -493,6 +498,9 @@ final class PracticeViewModel: ObservableObject {
 
     func seekInteractive(to seconds: Double) {
         guard hasMedia, preview == nil, !isRecordingBusy else { return }
+        if audio.player.currentItem == nil, let url = store?.localURL(for: material) {
+            audio.load(url)
+        }
         if !audio.playing && !audio.paused {
             // Start playing from the scrubbed point inside active range
             playbackArmed = true
@@ -519,6 +527,9 @@ final class PracticeViewModel: ObservableObject {
         guard hasMedia, preview == nil, !holdChinese else {
             message = !hasMedia ? "本机媒体不可用，请返回课程详情完成下载。" : "当前处于预览或等待字幕状态，不能播放。"
             return
+        }
+        if audio.player.currentItem == nil, let url = store?.localURL(for: material) {
+            audio.load(url)
         }
         if !hundred && step == 5 && hardSentences.isEmpty { message = "请先标记一个难句。"; return }
         if !hundred && step == 5 && !hardSentences.contains(index), let first = hardSentences.sorted().first {
