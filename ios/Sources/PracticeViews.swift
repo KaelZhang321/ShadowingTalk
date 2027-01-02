@@ -227,34 +227,23 @@ struct PracticeView: View {
 
             if let current = vm.current {
                 VStack(spacing: 14) {
-                    // Header row: sentence index on left, phrase/save safely ABOVE subtitle
+                    // Header row: compact sentence index on left, non-wrapping micro actions on right
                     HStack(spacing: 8) {
-                        RollingNumberText(text: String(format: "SENTENCE · %02d / %02d", vm.index + 1, max(vm.sentences.count, 1)))
-                            .font(.system(size: 10, weight: .bold, design: .rounded))
-                            .tracking(1.4)
+                        RollingNumberText(text: String(format: "%02d / %02d", vm.index + 1, max(vm.sentences.count, 1)))
+                            .font(.system(size: 11, weight: .bold, design: .rounded))
+                            .tracking(0.8)
                             .foregroundStyle(Brand.tertiary)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                         Spacer(minLength: 4)
                         if vm.showEnglishSubtitle {
-                            HStack(spacing: 6) {
-                                inlineMicroAction("精讲", icon: "sparkles", tint: Brand.violet) {
-                                    guard !vm.isRecordingBusy else { vm.message = "请先结束录音与评分。"; return }
-                                    vm.stopAndClear()
-                                    vm.sheet = .aiLesson
+                            ViewThatFits(in: .horizontal) {
+                                subtitleMicroActions(current)
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    subtitleMicroActions(current)
                                 }
-                                inlineMicroAction("选短语", icon: "text.cursor", tint: Brand.cyan) {
-                                    guard !vm.isRecordingBusy else { vm.message = "请先结束录音与评分。"; return }
-                                    vm.stopAndClear(); vm.phraseMode = false; vm.selectedWords = []; vm.collectionFeedback = nil; vm.sheet = .words
-                                }
-                                inlineMicroAction("收藏", icon: "bookmark", tint: Brand.cyan) {
-                                    vm.save(text: current.text, kind: .sentence, translation: current.translation)
-                                }
-                                if !vm.hundred && vm.step == 5 {
-                                    inlineMicroAction(vm.hardSentences.contains(vm.index) ? "已标" : "难点", icon: vm.hardSentences.contains(vm.index) ? "star.fill" : "star", tint: Brand.amber) {
-                                        if vm.hardSentences.contains(vm.index) { vm.hardSentences.remove(vm.index) }
-                                        else { vm.hardSentences.insert(vm.index) }
-                                        Haptics.selection()
-                                    }
-                                }
+                                .fixedSize(horizontal: false, vertical: true)
+                                .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
                             }
                         }
                     }
@@ -308,14 +297,41 @@ struct PracticeView: View {
         .simultaneousGesture(sentenceSwipeGesture)
     }
 
+    private func subtitleMicroActions(_ current: Material.Sentence) -> some View {
+        HStack(spacing: 6) {
+            inlineMicroAction("精讲", icon: "sparkles", tint: Brand.violet) {
+                guard !vm.isRecordingBusy else { vm.message = "请先结束录音与评分。"; return }
+                vm.stopAndClear()
+                vm.sheet = .aiLesson
+            }
+            inlineMicroAction("选短语", icon: "text.cursor", tint: Brand.cyan) {
+                guard !vm.isRecordingBusy else { vm.message = "请先结束录音与评分。"; return }
+                vm.stopAndClear(); vm.phraseMode = false; vm.selectedWords = []; vm.collectionFeedback = nil; vm.sheet = .words
+            }
+            inlineMicroAction("收藏", icon: "bookmark", tint: Brand.cyan) {
+                vm.save(text: current.text, kind: .sentence, translation: current.translation)
+            }
+            if !vm.hundred && vm.step == 5 {
+                inlineMicroAction(vm.hardSentences.contains(vm.index) ? "已标" : "难点", icon: vm.hardSentences.contains(vm.index) ? "star.fill" : "star", tint: Brand.amber) {
+                    if vm.hardSentences.contains(vm.index) { vm.hardSentences.remove(vm.index) }
+                    else { vm.hardSentences.insert(vm.index) }
+                    Haptics.selection()
+                }
+            }
+        }
+    }
+
     private func inlineMicroAction(_ title: String, icon: String, tint: Color, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 4) {
                 Image(systemName: icon).font(.system(size: 11, weight: .semibold))
-                Text(title).font(.system(size: 12, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
             }
             .foregroundStyle(tint)
-            .padding(.horizontal, 10).padding(.vertical, 6)
+            .padding(.horizontal, 9).padding(.vertical, 6)
             .background(tint.opacity(0.09), in: Capsule())
         }
         .buttonStyle(PressScaleButtonStyle(scale: 0.95))
