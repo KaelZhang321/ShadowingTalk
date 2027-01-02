@@ -84,7 +84,7 @@ struct ProfileView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("鹦鹉跟读 iOS 2.3")
                                 .font(.system(size: 15, weight: .semibold)).foregroundStyle(Brand.ink)
-                            Text("版本 2.3.1 · 跨端同步、FSRS-6、AI 精讲与离线加速")
+                            Text("版本 2.3.2 · 跨端同步、FSRS-6、AI 精讲与手势体验")
                                 .font(.system(size: 12)).foregroundStyle(Brand.muted)
                         }
                         Spacer()
@@ -639,6 +639,25 @@ struct SavedExpressionsView: View {
                                 .font(.footnote.weight(.semibold)).frame(minHeight: 36)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .contextMenu {
+                        Button {
+                            NaturalSpeechService.shared.speak(item.text, language: "en-US", owner: speechOwner)
+                            Haptics.selection()
+                        } label: {
+                            Label("朗读发音", systemImage: "speaker.wave.2.fill")
+                        }
+                        Button {
+                            UIPasteboard.general.string = item.text
+                            Haptics.selection()
+                        } label: {
+                            Label("复制英文", systemImage: "doc.on.doc")
+                        }
+                        Button(role: .destructive) {
+                            removal = item
+                        } label: {
+                            Label("删除收藏", systemImage: "trash")
+                        }
                     }
                 }
             }

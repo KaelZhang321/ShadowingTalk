@@ -116,6 +116,7 @@ struct PracticeView: View {
         .navigationBarBackButtonHidden()
         .toolbar(.hidden, for: .navigationBar)
         .toolbar(.hidden, for: .tabBar)
+        .simultaneousGesture(edgeBackSwipeGesture)
         .safeAreaInset(edge: .bottom) { floatingPlayerDock }
         .sheet(item: $vm.sheet) { item in sheetContent(item) }
         .confirmationDialog("保存位置并退出？", isPresented: $vm.exit) {
@@ -271,17 +272,51 @@ struct PracticeView: View {
                         .padding(.vertical, 8)
                         .offset(x: subtitleSwipeOffset)
                         .opacity(1.0 - min(0.16, abs(Double(subtitleSwipeOffset)) / 140.0))
-                    } else {
-                        VStack(spacing: 6) {
-                            Text("专注倾听声音")
-                                .font(.system(size: 18, weight: .semibold))
-                                .foregroundStyle(Brand.ink)
-                            Text(vm.postureMode ? "跟读姿势已开启 · 字幕隐藏" : "点下方 EN / CN 可随时开启字幕")
-                                .font(.system(size: 12))
-                                .foregroundStyle(Brand.tertiary)
+                        .contextMenu {
+                            Button {
+                                guard !vm.isRecordingBusy else { return }
+                                vm.stopAndClear(); vm.sheet = .aiLesson
+                            } label: {
+                                Label("AI 精讲本句", systemImage: "sparkles")
+                            }
+                            Button {
+                                vm.save(text: current.text, kind: .sentence, translation: current.translation)
+                            } label: {
+                                Label("收藏整句", systemImage: "bookmark")
+                            }
+                            if vm.showEnglishSubtitle {
+                                Button {
+                                    guard !vm.isRecordingBusy else { return }
+                                    vm.stopAndClear(); vm.phraseMode = false; vm.selectedWords = []; vm.collectionFeedback = nil; vm.sheet = .words
+                                } label: {
+                                    Label("选择单词 / 短语", systemImage: "text.cursor")
+                                }
+                            }
+                            Button {
+                                UIPasteboard.general.string = current.text
+                                Haptics.selection()
+                            } label: {
+                                Label("复制英文", systemImage: "doc.on.doc")
+                            }
                         }
-                        .frame(maxWidth: .infinity, minHeight: 108, alignment: .center)
-                        .padding(.vertical, 8)
+                    } else {
+                        Button {
+                            guard !vm.playDisabled, !vm.isRecordingBusy else { return }
+                            vm.togglePlay()
+                        } label: {
+                            VStack(spacing: 6) {
+                                Text("专注倾听声音")
+                                    .font(.system(size: 18, weight: .semibold))
+                                    .foregroundStyle(Brand.ink)
+                                Text(vm.postureMode ? "跟读姿势已开启 · 轻触此处播放/暂停" : "轻触此处播放/暂停 · 点下方 EN / CN 显示字幕")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(Brand.tertiary)
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 108, alignment: .center)
+                            .padding(.vertical, 8)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
                     }
 
                     if vm.allowedSentenceIndices.count > 1 {
@@ -372,9 +407,36 @@ struct PracticeView: View {
         .disabled(disabled)
     }
 
+    private var edgeBackSwipeGesture: some Gesture {
+        DragGesture(minimumDistance: 24)
+            .onEnded { value in
+                guard value.startLocation.x <= 26,
+                      !vm.isRecordingBusy,
+                      value.translation.width > 72,
+                      abs(value.translation.width) > abs(value.translation.height) * 1.5 else { return }
+                Haptics.selection()
+                vm.flushSessionTime()
+                vm.stopAndClear()
+                vm.persist()
+                dismiss()
+            }
+    }
+
+    private var dockSwipeUpGesture: some Gesture {
+        DragGesture(minimumDistance: 24)
+            .onEnded { value in
+                guard !vm.isRecordingBusy,
+                      value.translation.height < -42,
+                      abs(value.translation.height) > abs(value.translation.width) * 1.5 else { return }
+                vm.sheet = .controls
+                Haptics.selection()
+            }
+    }
+
     private var sentenceSwipeGesture: some Gesture {
         DragGesture(minimumDistance: 18)
             .onChanged { value in
+                guard value.startLocation.x > 26 else { return }
                 let horizontal = value.translation.width
                 let vertical = value.translation.height
                 guard abs(horizontal) > abs(vertical) * 1.25 else { return }
@@ -391,6 +453,10 @@ struct PracticeView: View {
                 }
             }
             .onEnded { value in
+                guard value.startLocation.x > 26 else {
+                    withAnimation(AppMotion.springSettle(reduceMotion)) { subtitleSwipeOffset = 0 }
+                    return
+                }
                 let horizontal = value.translation.width
                 let vertical = value.translation.height
                 let shouldSwitch = abs(horizontal) > 60 && abs(horizontal) > abs(vertical) * 1.35
@@ -598,6 +664,7 @@ struct PracticeView: View {
         .padding(.top, 6)
         .padding(.bottom, 6)
         .background(Brand.paper.opacity(0.92), ignoresSafeAreaEdges: .bottom)
+        .simultaneousGesture(dockSwipeUpGesture)
         .animation(AppMotion.micro(reduceMotion), value: vm.followCountdown)
     }
 
@@ -717,6 +784,7 @@ struct PracticeView: View {
                             Notice(text: "七步自动阶段需完整单元 1/2/1/3 遍；理解与难点手动推进。100LS 片段听说可选 10/20/30/40 遍（默认 10），读满自动停止，再点单遍重听。")
                             Notice(text: "100LS 第 5 步支持选择「全文 / 第 1 段 / 第 2 段…」盲跟，完整播放或单句循环均自动计入 97 遍。")
                             Notice(text: "支持拖动底部进度条定位、按住麦克风录音评分、声波图与一键 A/B 对比试听。")
+                            Notice(text: "手势快捷操作：字幕左右滑动切句 · 长按句子弹出精讲/收藏/复制菜单 · 盲听区轻触播放/暂停 · 长按播放键开启单句循环 · 底部控制栏上滑打开更多设置 · 屏幕左边缘右滑保存并返回。")
                         }
                     case .soe:
                         VoiceAnalysisView(

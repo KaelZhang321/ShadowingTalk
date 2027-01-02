@@ -92,6 +92,10 @@ struct TodayView: View {
                 .staggeredEntrance(5)
         }
         .toolbar(.hidden, for: .navigationBar)
+        .refreshable {
+            if store.configured { await store.refresh() }
+            if account.isLoggedIn { await sync.syncNow(trigger: "pull-refresh") }
+        }
         .navigationDestination(isPresented: $showReview) { ReviewView(tab: $tab) }
         .navigationDestination(item: $quickStartMaterial) { material in
             let chosen = studyMaterial(material)

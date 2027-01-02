@@ -42,6 +42,7 @@ struct PracticeHomeView: View {
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: selectedMethod)
         .toolbar(.hidden, for: .navigationBar)
+        .refreshable { if store.configured { await store.refresh() } }
         .navigationDestination(item: $launchTarget) { target in
             let study = studyMaterial(target.material)
             if store.availability(for: target.material) != .textOnly && store.availability(for: target.material).isUsable {

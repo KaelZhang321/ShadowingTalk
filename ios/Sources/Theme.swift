@@ -319,6 +319,7 @@ struct PageScroll<Content: View>: View {
                     .frame(maxWidth: .infinity, alignment: .center)
                     .padding(.vertical, 10)
             }
+            .scrollDismissesKeyboard(.interactively)
             .background(PageBackdrop(accent: accent))
         }
         .background(PageBackdrop(accent: accent))

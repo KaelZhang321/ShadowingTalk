@@ -189,21 +189,30 @@ struct ReviewView: View {
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(Brand.cyan)
                     }
-                    Text(card.text)
-                        .reviewSentence()
-                        .foregroundStyle(Brand.ink)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .textSelection(.enabled)
-                    if revealed {
-                        Divider().overlay(Brand.line)
-                        Text(card.translation?.isEmpty == false ? card.translation! : "暂无译文，可查看出处。")
-                            .chineseTranslation()
-                            .foregroundStyle(Brand.muted)
-                            .transition(.opacity.combined(with: .move(edge: .bottom)))
-                    } else {
-                        Text("轻触下方按钮揭晓释义")
-                            .font(.system(size: 13))
-                            .foregroundStyle(Brand.muted)
+                    VStack(alignment: .leading, spacing: 14) {
+                        Text(card.text)
+                            .reviewSentence()
+                            .foregroundStyle(Brand.ink)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .textSelection(.enabled)
+                        if revealed {
+                            Divider().overlay(Brand.line)
+                            Text(card.translation?.isEmpty == false ? card.translation! : "暂无译文，可查看出处。")
+                                .chineseTranslation()
+                                .foregroundStyle(Brand.muted)
+                                .transition(.opacity.combined(with: .move(edge: .bottom)))
+                        } else {
+                            Text("轻触卡片或下方按钮揭晓释义")
+                                .font(.system(size: 13))
+                                .foregroundStyle(Brand.muted)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        guard !revealed else { return }
+                        withAnimation(AppMotion.smoothMorph(reduceMotion)) { revealed = true }
+                        Haptics.selection()
                     }
                 }
                 .frame(maxWidth: .infinity, minHeight: 200, alignment: .topLeading)

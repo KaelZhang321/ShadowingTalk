@@ -23,6 +23,12 @@ struct AccountView: View {
         .navigationTitle("账号")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
+        .refreshable {
+            if account.isLoggedIn {
+                await account.loadSessions()
+                await sync.syncNow(trigger: "pull-refresh")
+            }
+        }
         .task(id: account.isLoggedIn) {
             if account.isLoggedIn {
                 await account.loadSessions()
